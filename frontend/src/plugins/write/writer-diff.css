@@ -1,0 +1,103 @@
+.wa-diff-card {
+  --wd-add: light-dark(#137639, #79dfa1);
+  --wd-remove: light-dark(#c33236, #ff989d);
+  margin-top: 10px;
+  border: 1px solid var(--ww-border);
+  border-radius: 12px;
+  background: var(--workspace);
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
+  container: diff-card / inline-size;
+}
+.wd-head, .wd-file > summary, .wd-counts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wd-head {
+  min-height: 38px;
+  padding: 5px 8px 5px 14px;
+  color: var(--secondary);
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.wd-head button { margin-left: auto; height: 26px; }
+.wd-head button:hover { color: var(--foreground); }
+.wd-head button svg { width: 14px; height: 14px; }
+.wd-counts {
+  gap: 6px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.wd-counts:empty { display: none; }
+.wd-counts > :first-child { color: var(--wd-add); }
+.wd-counts > :last-child { color: var(--wd-remove); }
+.wd-file { border-top: 1px solid var(--line); }
+.wd-file > summary {
+  padding: 9px 12px;
+  list-style: none;
+  cursor: pointer;
+}
+.wd-file > summary::-webkit-details-marker { display: none; }
+.wd-file > summary:hover { background: var(--hover); }
+.wd-file > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.wd-file > summary > svg { color: var(--secondary); }
+.wd-file[open] > summary > svg { transform: rotate(90deg); }
+.wd-icon {
+  width: 25px;
+  height: 25px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--hover);
+  display: grid;
+  place-items: center;
+}
+.wd-path, .wd-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wd-path { flex: 1; min-width: 0; font: 13px/1.5 Consolas, monospace; }
+.wd-type { color: var(--secondary); font-size: 12px; max-width: 7em; }
+.wd-body {
+  border-top: 1px solid var(--line);
+  max-height: min(46dvh, 420px);
+  overflow: auto;
+  scrollbar-width: thin;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.wd-body p { margin: 10px 14px; }
+.wd-body button { color: var(--ww-blue); margin: 4px 7px; }
+.wd-body table {
+  font: 12px/1.7 Consolas, monospace;
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--foreground);
+  user-select: text;
+}
+.wd-body td { padding: 1px 4px; vertical-align: top; }
+.wd-body .wd-insert { background: light-dark(#e5faec, #113423); }
+.wd-body .wd-delete { background: light-dark(#ffebec, #462326); }
+.wd-insert :is(.wd-number, .wd-sign) { color: var(--wd-add); }
+.wd-delete :is(.wd-number, .wd-sign) { color: var(--wd-remove); }
+.wd-number, .wd-sign {
+  width: 1%;
+  white-space: nowrap;
+  user-select: none;
+  color: var(--secondary);
+  text-align: right;
+}
+.wd-number { min-width: 4ch; }
+.wd-body .wd-hunk { color: var(--secondary); background: var(--hover); padding: 3px 10px; }
+.wd-body .wd-code { white-space: pre-wrap; tab-size: 2; padding-right: 10px; }
+@container diff-card (max-width: 340px) {
+  .wd-head { padding-inline: 9px 5px; }
+  .wd-file > summary { padding: 8px; gap: 5px; }
+  .wd-icon { width: 20px; height: 22px; }
+  .wd-path, .wd-counts { font-size: 12px; }
+  .wd-counts { gap: 4px; }
+  .wd-type { max-width: 4.5em; }
+  .wd-body td { padding-inline: 2px; }
+}

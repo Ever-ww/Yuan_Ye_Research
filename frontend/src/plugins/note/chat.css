@@ -1,0 +1,81 @@
+@import '../../shared/side-chat.css';
+.yn-layout {
+  --yn-accent: light-dark(#215bdb, #95bbff);
+  --yn-line: light-dark(#dfe3e8, #393b41);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--workspace);
+}
+.yn-layout [hidden] { display: none !important; }
+.yn-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 0 0 var(--yn-width, 34%);
+  background: var(--workspace);
+  overflow: hidden;
+  container: xiaoji / inline-size;
+}
+.yn-notebook { flex: 1; position: relative; min-width: 0; min-height: 0; }
+.yn-narrow .yn-chat { position: absolute; inset: 0; z-index: 3; }
+.yn-split {
+  position: relative;
+  flex: 0 0 9px;
+  margin-inline: -4px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+.yn-split::before, .yn-split::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  inset-block: 0;
+  width: 1px;
+  background: var(--yn-line);
+}
+.yn-split::after {
+  left: 3px;
+  width: 3px;
+  height: 36px;
+  margin: auto;
+  border-radius: 4px;
+  background: light-dark(#bcc3ce, #646a75);
+}
+.yn-split:hover::before, .yn-split:hover::after, .yn-sizing .yn-split::before,
+.yn-sizing .yn-split::after { background: var(--yn-accent); }
+.yn-sizing { user-select: none; cursor: col-resize; }
+.yn-sizing .yy-note-frame { pointer-events: none; }
+.yn-layout .yn-expand {
+  color: var(--foreground);
+  gap: 5px;
+  width: 38px;
+  border-right: 1px solid var(--yn-line);
+  border-radius: 0;
+  flex-direction: column;
+  justify-content: start;
+  font-size: 12px;
+  padding: 15px 0;
+  writing-mode: horizontal-tb;
+}
+.yn-expand svg:first-child { color: var(--secondary); margin-bottom: 17px; }
+.yn-expand svg:nth-child(2) {
+  color: var(--yn-accent);
+  background: var(--selected);
+  border-radius: 8px;
+  width: 30px;
+  height: 30px;
+  padding: 5px;
+}
+.yn-expand.yn-busy::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--yn-accent);
+}
+.yn-expand.yn-waiting::after { background: light-dark(#b85506, #ffb559); }
+.yn-layout .yn-expand:hover { background: var(--hover); }

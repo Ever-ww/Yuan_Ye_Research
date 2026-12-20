@@ -1,0 +1,113 @@
+.rs-create {
+  --rs-tint: light-dark(#deeffa, #1e3243);
+  margin: auto;
+  padding: 0;
+  width: min(552px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+  background: linear-gradient(var(--rs-tint), transparent 120px), var(--workspace);
+  color: var(--foreground);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 24px 84px #0004;
+  font-size: 14px;
+}
+.rs-create[open] { display: flex; flex-direction: column; }
+.rs-create [hidden] { display: none !important; }
+.rs-create::backdrop { background: rgb(0 0 0 / 42%); }
+.rs-create :is(header,footer,.rs-profile,.rs-label,.rs-computer,button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rs-create header { justify-content: space-between; padding: 14px 16px 6px 22px; font-size: 16px; }
+.rs-create button {
+  padding: 5px;
+  justify-content: center;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  line-height: 1.4;
+}
+.rs-create :is(button,textarea,input,select):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.rs-create button:enabled:hover { background: var(--hover); }
+.rs-create button:disabled, .rs-create select:disabled { opacity: .58; cursor: default; }
+.rs-create svg { width: 17px; height: 17px; flex: none; stroke-width: 1.8; }
+.rs-body { padding: 6px 22px 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.rs-profile { margin-bottom: 12px; }
+.rs-create .rs-profile { gap: 13px; }
+.rs-picture {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  flex: none;
+  border: 2px solid var(--workspace);
+  border-radius: 18px;
+  color: light-dark(#18569b, #b6dbff);
+  background: light-dark(#badefa, #254a72);
+  box-shadow: 0 1px 4px #0001;
+}
+.rs-picture svg { width: 32px; height: 32px; stroke-width: 1.65; }
+.rs-profile input {
+  display: block;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  font-size: 22px;
+  width: 4em;
+  padding: 0;
+}
+.rs-profile small, .rs-create .rs-computer { color: var(--secondary); font-size: 13px; }
+.rs-create .rs-computer { margin-left: auto; gap: 6px; }
+.rs-create .rs-label { margin: 0 0 4px; height: 28px; }
+.rs-label label { margin-right: auto; }
+.rs-create :is(.rs-reset,.rs-copy,.rs-revoke) { color: var(--secondary); font-size: 13px; }
+.rs-create .rs-revoke { color: var(--focus); }
+.rs-create :is(textarea,select,.rs-custom input) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--workspace);
+  color: inherit;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px #00000008;
+  font: inherit;
+}
+.rs-create textarea { resize: vertical; line-height: 1.65; field-sizing: content; min-height: min(7lh, 36dvh); max-height: 40dvh; }
+.rs-choices { margin-top: 15px; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0,1fr)); }
+.rs-choices label { display: grid; gap: 5px; font-size: 13px; color: var(--secondary); }
+.rs-choices .rs-custom { grid-column: 1 / -1; }
+.rs-choices :is(select,.rs-custom input) { font-size: 14px; color: var(--foreground); height: 38px; }
+.rs-review, .rs-info:not(:empty), .rs-warning { margin: 14px 0 0; font-size: 13px; line-height: 1.6; }
+.rs-review { padding: 12px; border-radius: 8px; background: var(--sidebar); border: 1px solid var(--line); }
+.rs-review p { margin: 4px 0 0; color: var(--secondary); }
+.rs-create :is(.rs-info.rs-error,.rs-warning) { color: light-dark(#ae4018, #ffbc93); }
+.rs-create footer { flex-wrap: wrap; gap: 8px; padding: 16px 22px 20px; }
+.rs-create footer .rs-native { padding-inline: 0; color: var(--secondary); font-size: 13px; }
+.rs-create footer .rs-check { margin-left: auto; color: var(--secondary); }
+.rs-create footer :is(.rs-cancel,.rs-primary) { height: 36px; padding-inline: 18px; border-color: var(--line); }
+.rs-create footer .rs-primary { background: var(--foreground); color: var(--workspace); }
+.rs-create footer .rs-primary:enabled:hover { background: var(--foreground); opacity: .85; }
+@media (max-width: 510px) {
+  .rs-create { max-height: calc(100dvh - 16px); width: calc(100vw - 16px); }
+  .rs-create header, .rs-create .rs-body, .rs-create footer { padding-inline: 14px; }
+  .rs-create header { padding-top: 8px; }
+  .rs-create footer { padding-block: 10px; gap: 4px; }
+  .rs-create footer :is(.rs-cancel,.rs-primary) { padding-inline: 10px; }
+  .rs-create .rs-profile { gap: 8px; flex-wrap: wrap; }
+  .rs-picture { width: 48px; height: 48px; }
+  .rs-picture svg { width: 25px; height: 25px; }
+  .rs-create .rs-computer { font-size: 12px; }
+  .rs-choices { gap: 10px; }
+  .rs-choices label { min-width: 0; }
+}

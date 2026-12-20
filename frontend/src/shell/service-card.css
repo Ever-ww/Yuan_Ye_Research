@@ -1,0 +1,77 @@
+.yy-service {
+  margin: 0 3px 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--workspace);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.yy-service header, .yy-service-actions, .yy-service [role="status"], .yy-service button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.yy-service header { justify-content: space-between; flex-wrap: wrap; }
+.yy-service h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.yy-service [role="status"] { color: var(--secondary); }
+.yy-service [role="status"]::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--switch-off);
+}
+.yy-service [data-state="online"]::before { background: light-dark(#14804a, #5ed095); }
+.yy-service [data-state="busy"]::before { background: light-dark(#bd7900, #f5b948); }
+.yy-service dl {
+  margin: 10px 0 12px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+}
+.yy-service dt, .yy-service-note { color: var(--secondary); }
+.yy-service dd { margin: 0; overflow-wrap: anywhere; text-align: right; }
+.yy-service code { font: 12px/1.5 Consolas, monospace; user-select: all; }
+.yy-service p { margin: 8px 0; overflow-wrap: anywhere; }
+.yy-service [role="alert"] { color: light-dark(#a52b24, #ffc2ba); }
+.yy-service button {
+  flex: 1;
+  justify-content: center;
+  min-height: 34px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--workspace);
+  color: var(--foreground);
+  font-weight: 500;
+}
+.yy-service button:hover:enabled { background: var(--hover); }
+.yy-service button:disabled { color: var(--secondary); opacity: .48; }
+.yy-service button[name="start"]:enabled {
+  color: var(--workspace);
+  background: var(--foreground);
+}
+.yy-service button[name="confirm"]:enabled { color: white; background: #b52d27; }
+.yy-service button:is([name="start"], [name="confirm"]):hover:enabled { opacity: .85; }
+.yy-service svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+  fill: none;
+}
+@media (max-width: 360px) {
+  .yy-service { padding: 9px; }
+  .yy-service button { gap: 3px; }
+}
+@media (pointer: coarse) {
+  .yy-service button { min-height: 44px; }
+}
+.yy-service [data-state="error"]::before { background: light-dark(#b52d27, #ef8881); }
+.yy-local-service [role="alert"]:last-child { margin-bottom: 0; }
+.yy-service-pause { text-align: center; }
+.yy-service-pause .empty-action { font: inherit; }
+.plugin-toggle:disabled { opacity: .55; cursor: wait; }

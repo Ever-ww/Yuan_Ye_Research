@@ -1,0 +1,109 @@
+.ys-chat {
+  --yn-accent: light-dark(#215bdb, #95bbff);
+  --yn-line: light-dark(#dfe3e8, #393b41);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--workspace);
+  container: xiaoji / inline-size;
+}
+.ys-chat [hidden], .ys-bot-settings [hidden] { display: none !important; }
+.ys-chat .yn-intro p { max-width: 280px; }
+.ys-chat .yn-head { gap: 3px; padding-inline: 12px 7px; }
+.ys-chat .yn-foot { max-height: 60%; overflow: auto; scrollbar-width: thin; }
+.ys-chat .yn-bar { gap: 3px; }
+.ys-chat .yn-bar .yn-picks { flex: 1; margin-left: 0; }
+.ys-chat .yn-bar > button { margin-left: 0; }
+.ys-chat .yn-bar > button:first-of-type:not(.wa-prompt *) { background: var(--selected); color: var(--yn-accent); }
+.ys-chat .yn-meta button:not(.wa-prompt *) { padding: 5px; }
+.ys-caption { color: var(--secondary); font-size: 12px; margin-bottom: 4px; }
+.ys-queued, .ys-attachment, .ys-history-head, .ys-bot-actions, .ys-bot-links, .ys-bot-settings summary,
+.ys-bot-settings strong, .ys-events summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ys-queue { max-height: 125px; overflow: auto; scrollbar-width: thin; }
+.ys-queued, .ys-attachment {
+  font-size: 13px;
+  padding: 2px 5px 2px 10px;
+  border-radius: 8px;
+  margin-bottom: 6px;
+  background: var(--hover);
+  color: var(--secondary);
+}
+.ys-queued span, .ys-attachment span {
+  flex: 1;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ys-queued svg, .ys-attachment svg { width: 14px; height: 14px; }
+.ys-events:not(:empty) { width: 100%; margin-bottom: 8px; }
+.ys-events details {
+  border-radius: 7px;
+  padding: 7px 9px;
+  background: var(--hover);
+  margin-bottom: 3px;
+  font-size: 13px;
+}
+.ys-events summary { cursor: pointer; }
+.ys-events summary::after { content: '›'; color: var(--secondary); font-size: 16px; }
+.ys-events [open] summary::after { transform: rotate(90deg); }
+.ys-events small { color: var(--secondary); margin-left: auto; }
+.ys-events details > :not(summary) { display: block; margin: 6px 0; overflow-wrap: anywhere; }
+.ys-history {
+  min-width: min(370px,90vw);
+  max-width: min(540px,92vw);
+  min-height: 155px;
+  max-height: 60vh;
+  padding: 12px;
+  color: var(--foreground);
+  background: var(--workspace);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 36px #1720341a;
+}
+.ys-history::backdrop { background: #12172a33; }
+.ys-history-head { justify-content: space-between; padding: 0 2px 8px 8px; }
+.ys-history .ys-session:not(.wa-prompt *) {
+  display: flex;
+  width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+  justify-content: space-between;
+  padding: 10px;
+  color: inherit;
+}
+.ys-history .ys-session[aria-current] { background: var(--selected); }
+.ys-bot-settings { line-height: 1.6; padding-block: 12px; }
+.ys-bot-settings summary { cursor: pointer; }
+.ys-bot-settings [role=status] { margin-left: auto; font-size: 13px; color: var(--secondary); }
+.ys-bot-links { flex-wrap: wrap; gap: 17px; margin-block: 12px; }
+.ys-bot-links a { color: var(--focus); }
+.ys-bot-actions { justify-content: end; flex-wrap: wrap; }
+.ys-bot-settings p { color: var(--secondary); }
+.ys-bot-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line);
+  padding: 7px 11px;
+  border-radius: 7px;
+}
+.ys-bot-actions button:hover { background: var(--hover); }
+.ys-bot-actions [aria-pressed=true] { color: var(--focus); }
+@container xiaoji (max-width: 419px) {
+  .ys-chat .yn-head { gap: 0; padding-inline: 8px 4px; }
+  .ys-chat .yn-head button:not(.wa-prompt *) { padding-inline: 4px; }
+  .ys-chat .yn-foot { padding-inline: 9px; }
+  .ys-chat .yn-compose { padding-inline: 7px; }
+  .ys-chat .yn-bar { flex-wrap: wrap; }
+  .ys-chat .yn-picks { order: -1; min-width: 100%; margin-bottom: 4px; }
+  .ys-chat .yy-chat-tools { margin-right: auto; }
+}

@@ -1,0 +1,3 @@
+interface:
+  display_name: "NoteDiscovery-markdown"
+  short_description: "为小记编写与整理 YY 科研笔记，规范元数据、双向链接和引用证据"

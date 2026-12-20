@@ -1,0 +1,3 @@
+interface:
+  display_name: "小记科研日记"
+  short_description: "汇总本机 Orca 每日聊天中的科研进展、实验结果和待办，按日期维护日记"

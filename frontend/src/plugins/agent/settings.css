@@ -1,0 +1,125 @@
+.agent-settings {
+  --ok: light-dark(#15714b, #7bdbb4);
+  --warning: light-dark(#9c441b, #ffba8d);
+  --caution: light-dark(#fff7ed, #36281d);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+  line-height: 1.55;
+  font-size: 13px;
+}
+
+.agent-settings h3 { font-size: 14px; font-weight: 600; margin: 0; }
+.agent-settings p { font-size: 13px; margin: 0; color: var(--secondary); overflow-wrap: anywhere; }
+.agent-settings .orca-service {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 16px;
+  margin: 0;
+  padding: 0 0 20px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.agent-settings .orca-service header { justify-content: flex-start; gap: 12px; }
+.agent-settings .orca-service dl { grid-column: 1; margin: 0; }
+.agent-settings .orca-service dd { text-align: left; }
+.agent-settings .orca-version { overflow-wrap: anywhere; }
+.agent-settings .orca-service > p,
+.agent-settings .orca-service-confirm { grid-column: 1 / -1; }
+.agent-settings .orca-service-confirm p,
+.agent-settings .orca-service [role="alert"], .agent-settings [data-warning] { color: var(--warning); }
+.agent-settings .orca-service-confirm .orca-service-actions { margin-top: 10px; }
+.agent-settings .orca-service > .orca-service-actions {
+  align-self: center;
+  grid-area: 1 / 2 / 3 / 3;
+}
+.agent-settings .orca-service button { padding-inline: 10px; white-space: nowrap; }
+.command-checks header, .command-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.command-checks button, .command-guide button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  padding: 6px 11px;
+  min-height: 34px;
+  color: var(--foreground);
+  background: var(--workspace);
+  border-radius: 6px;
+}
+.command-checks button:enabled:hover { background: var(--hover); }
+.command-checks button:disabled, .command-guide button:disabled { opacity: .55; }
+.agent-settings :is(.command-checks,.command-guide) button svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.command-checks .command-scope { margin-top: 4px; }
+.command-checks ul { margin: 14px 0 0; list-style: none; padding: 0; }
+.agent-settings[aria-busy="true"] .command-checks ul {
+  min-height: 145px;
+  opacity: .6;
+}
+.agent-settings[aria-busy="true"] .command-checks ul:empty {
+  border-radius: 9px;
+  background: repeating-linear-gradient(var(--hover) 0 44px, transparent 44px 50px);
+}
+.command-checks ul:not(:empty) { border: 1px solid var(--line); border-radius: 9px; }
+.command-checks li + li { border-top: 1px solid var(--line); }
+.command-checks summary {
+  cursor: pointer;
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(105px, 1fr) minmax(105px, 1fr) auto 14px;
+  align-items: center;
+  gap: 10px;
+  min-height: 47px;
+  padding: 8px 14px;
+  border-radius: 7px;
+}
+.command-checks summary::-webkit-details-marker { display: none; }
+.command-checks summary:hover { background: var(--hover); }
+.command-checks summary strong { font-weight: 550; }
+.command-checks summary svg, .command-source { color: var(--secondary); }
+.command-checks details[open] svg { transform: rotate(180deg); }
+.command-checks details p { padding: 0 14px 12px; }
+.command-state { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--secondary); }
+.command-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.command-checks [data-state="found"] .command-state { color: var(--ok); }
+.command-checks :is([data-state="missing"],[data-state="invalid"]) .command-state { color: var(--warning); }
+.command-checks :is([data-state="missing"],[data-state="invalid"]) details { background: var(--caution); border-radius: 8px; }
+.command-checks .check-result { font-size: 12px; margin-top: 9px; }
+.command-guide { padding-top: 18px; border-top: 1px solid var(--line); gap: 20px; }
+.command-guide p { margin-top: 5px; }
+.command-guide button { color: var(--workspace); background: var(--foreground); border-color: transparent; }
+.command-guide button:enabled:hover { opacity: .82; }
+.agent-settings .desktop-note { margin-top: -10px; color: var(--selected-ink); }
+@media (max-width: 565px) {
+  .agent-settings .orca-service { grid-template-columns: minmax(0, 1fr); }
+  .agent-settings .orca-service > .orca-service-actions { grid-area: auto; }
+  .agent-settings .orca-service button { padding-inline: 3px; }
+  .command-guide { flex-direction: column; align-items: stretch; gap: 12px; }
+  .command-checks summary { grid-template-columns: 1fr auto 14px; gap: 2px 8px; padding-inline: 10px; }
+  .command-source { grid-area: 2 / 1; font-size: 12px; }
+  .command-state, .command-checks summary svg { grid-row: 1 / 3; }
+  .command-state { grid-column: 2; }
+  .command-checks summary svg { grid-column: 3; }
+  .command-checks header { flex-wrap: wrap; }
+}
+@media (pointer: coarse) {
+  .command-checks button, .command-guide button { min-height: 44px; }
+}

@@ -1,0 +1,26 @@
+/* Leave the anchor coordinates and manual size intact. Override those inline
+   dimensions only while the bubble is in the browser's modal top layer. */
+.rq-bubble:modal {
+  position: fixed;
+  inset: 0 !important;
+  margin: auto;
+  width: clamp(760px, 70vw, 960px) !important;
+  height: 88dvh !important;
+  max-width: calc(100vw - clamp(24px, 8vw, 100px)) !important;
+  max-height: 1120px !important;
+  box-shadow: 0 18px 64px rgb(10 20 38 / 22%);
+}
+.rq-bubble:modal::backdrop { background: rgb(13 18 26 / 43%); }
+.rq-bubble:modal::before, .rq-bubble:modal [data-resize] { display: none; }
+.rq-bubble:modal .rq-card { flex: 1; min-height: 0; }
+.rq-bubble:modal .rq-scroll { flex: 1; max-height: none; scrollbar-gutter: stable; }
+@container (min-width: 431px) {
+  .rq-bubble:modal .rq-card header { padding: 12px 18px 12px 24px; gap: 6px; }
+  .rq-bubble:modal .rq-card header strong { font-size: 18px; }
+  .rq-bubble:modal .rq-scroll { padding: 16px clamp(20px, 3.5cqw, 34px) 8px; line-height: 1.8; }
+  .rq-bubble:modal .rq-scroll h3 { margin-bottom: 12px; font-size: 18px; }
+  .rq-bubble:modal .rq-answer { font-size: 16px; }
+  .rq-bubble:modal .rq-answer p { margin-block: 0 12px; }
+  .rq-bubble:modal .rq-answer :is(h1, h2, h3) { font-size: 18px; margin: 18px 0 8px; }
+  .rq-bubble:modal .rq-compose { padding: 12px 18px 14px; }
+}

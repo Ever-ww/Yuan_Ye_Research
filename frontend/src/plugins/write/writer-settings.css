@@ -1,0 +1,65 @@
+.ww-writer-settings {
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.ww-writer-settings summary {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 6px;
+  border-radius: 6px;
+  list-style: none;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.ww-writer-settings summary::-webkit-details-marker { display: none; }
+.ww-writer-settings summary:hover { background: var(--hover); }
+.ww-writer-settings summary svg, .ww-bot-plug { color: var(--secondary); }
+.ww-writer-settings[open] summary svg { transform: rotate(90deg); }
+.ww-bot-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--secondary);
+  font-weight: 400;
+  font-size: 12px;
+}
+.ww-bot-state::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: var(--switch-off);
+  border-radius: 50%;
+}
+.ww-bot-state.ready { color: light-dark(#15714b, #7bdbb4); }
+.ww-bot-state.ready::before { background: currentColor; }
+.ww-writer-settings form { padding: 2px 6px 16px 30px; }
+.ww-writer-settings fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 10px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.ww-writer-settings .ww-bot-links { gap: 6px 18px; }
+.ww-bot-links a { display: inline-flex; align-items: center; gap: 4px; color: var(--selected-ink); }
+.ww-bot-actions { justify-content: flex-end; }
+.ww-bot-actions button { min-width: 36px; height: 36px; }
+.ww-bot-actions button.primary { padding-inline: 10px; }
+.ww-bot-plug.on { color: var(--ww-blue); }
+.ww-bot-feedback:not(:empty) { padding-top: 8px; }
+.ww-writer-settings .ww-bot-feedback.error { color: light-dark(#a33827, #ffc2ba); }
+@media (max-width: 520px) {
+  .ww-writer-settings form { padding-inline: 4px; }
+  .ww-writer-settings summary { padding-inline: 0; gap: 4px; font-size: 13px; }
+}
+@media (pointer: coarse) {
+  .ww-bot-actions button { min-height: 44px; }
+}

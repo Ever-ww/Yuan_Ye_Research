@@ -1,0 +1,240 @@
+import { returningUser } from '../fixtures/returning-user.mjs'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, mkdtempDisposableSync, readFileSync, realpathSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
+import { dirname, join, resolve } from 'node:path'
+import test from 'node:test'
+import { chromium } from 'playwright-core'
+import { samplePDF } from '../fixtures/sample-pdf.mjs'
+
+// Run separately after packaging, against the archive a user would unpack.
+test('Windows 包可独立运行，重复启动复用同一工作台', { timeout: 200000 }, async t => {
+  const temp = realpathSync(tmpdir())
+  const stage = mkdtempDisposableSync(join(temp, 'YY 科研工作台-'))
+  assert.equal(dirname(realpathSync(stage.path)), temp)
+  let server
+  t.after(async () => {
+    // Windows locks the extracted runtime until the child process has exited.
+    if (server?.pid && server.exitCode === null && server.signalCode === null) {
+      const closed = once(server, 'close')
+      server.kill()
+      await closed
+    }
+    // The frozen Read process exits on EOF a moment after a forced parent exit.
+    for (let i = 0; ; i++) {
+      try { stage.remove(); break } catch (error) {
+        if (i === 24 || !['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) throw error
+        await delay(200)
+      }
+    }
+  })
+  const zip = resolve(process.env.YY_PACKAGE_DIR || resolve(import.meta.dirname, '../../release'),
+    'YY-Research-Windows-' + process.arch + '.zip')
+  execFileSync(join(process.env.SystemRoot, 'System32/tar.exe'), ['-xf', zip, '-C', stage.path])
+  const root = join(stage.path, 'YY-Research')
+  const app = join(root, 'app')
+  const helper = join('extensions', 'xiaoyi-form')
+  assert.ok(readFileSync(join(root, '使用说明.txt'), 'utf8').includes(helper))
+  for (const file of ['manifest.json', 'content.js', 'README.md']) {
+    assert.deepEqual(readFileSync(join(root, helper, file)),
+      readFileSync(resolve(import.meta.dirname, '../..', helper, file)), file)
+  }
+  for (const item of ['download-orca.cmd', 'backend/src/orca/windows.ps1', 'backend/src/orca/agent-diagnostics.mjs',
+    'runtime/LICENSE', 'dist/index.html', 'runtime/yy-read/yy-read.exe', 'backend/src/read/orca-bot.cjs',
+    'runtime/yy-read/_internal/tzdata/zoneinfo/Asia/Shanghai',
+    'backend/src/write/orca-writer.cjs', 'backend/src/write/orca-workspace.cjs', 'backend/src/write/orca-journal.cjs',
+    'backend/src/write-proxy.mjs', 'dist/codemirror-LICENSES.txt',
+    'backend/src/skills-proxy.mjs', 'backend/src/orca/skills-agent.mjs',
+    'backend/src/yy/skills/yy-note-read/SKILL.md',
+    'runtime/yy-note/yy-note.exe', 'backend/src/note/service.mjs',
+    'backend/src/note/agent.mjs', 'backend/src/note/automations.mjs',
+    'backend/src/note/skills/yy-agent-diary/SKILL.md',
+    'backend/src/orca/bot.cjs', 'backend/src/orca/orca-live.cjs', 'backend/src/orca/orca-live-text.cjs',
+    'backend/src/orca/orca-bot-options.cjs',
+    'dist/pdfjs/wasm/openjpeg.wasm', 'dist/pdfjs/LICENSE', 'dist/lucide-LICENSE.txt',
+    'dist/marked-LICENSE.txt', 'dist/dompurify-LICENSE.txt', 'dist/dompurify-LICENSE-MPL.txt', 'dist/katex-LICENSE.txt']) {
+    assert.ok(existsSync(join(app, item)), item)
+  }
+  for (const item of ['dist/agent-web', 'backend/src/orca/web-client.mjs', 'docs', 'backend/src/read/__pycache__']) {
+    assert.equal(existsSync(join(app, item)), false, item)
+  }
+
+  const listener = createServer().listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const port = listener.address().port
+  listener.close()
+  await once(listener, 'close')
+  const origin = 'http://127.0.0.1:' + port
+  // Only OS programs are available. No development Node, Python, TeX, uv or Git on PATH.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(SystemRoot|WINDIR|PATHEXT|TEMP|TMP|COMSPEC|PROGRAMFILES|PROGRAMFILES\(X86\)|PROCESSOR_ARCHITECTURE|SYSTEMDRIVE)$/i.test(key)))
+  const system = join(process.env.SystemRoot, 'System32')
+  Object.assign(env, {
+    PATH: [system, process.env.SystemRoot, join(system, 'WindowsPowerShell/v1.0')].join(';'),
+    YY_PORT: String(port), YY_NO_OPEN: '1', USERPROFILE: stage.path, HOME: stage.path,
+    APPDATA: join(stage.path, 'Roaming'), LOCALAPPDATA: join(stage.path, 'Local'),
+    YY_NOTE_DATA: join(stage.path, '测试笔记'), YY_NOTE_PORT: '0', YY_NOTE_ORCA_DISABLED: '1',
+    YY_SKILLS_DATA: join(stage.path, '测试技能'), YY_SKILLS_PORT: '0', YY_SKILLS_CATALOG_REPO: '',
+    YY_SHARED_SKILLS_DATA: join(stage.path, '共享技能'),
+  })
+  env.YY_WRITE_DATA = join(stage.path, '测试论文')
+  env.YY_WRITE_PORT = '0'
+  env.YY_WRITE_ORCA_DISABLED = '1'
+  env.YY_READ_DATA = join(stage.path, '测试文献')
+  env.YY_READ_PORT = '0'
+  env.YY_READ_ORCA_DISABLED = '1'
+  // Keep the child handle for cleanup. The second launch goes through the compiled entry point.
+  server = spawn(join(app, 'runtime/node.exe'), ['scripts/launch-yy.mjs'], {
+    cwd: app, env, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const [line] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(10000) })
+  assert.ok(line.toString().includes(origin))
+  const launch = execFileSync(join(root, 'YY-Research.exe'), [], {
+    env, windowsHide: true, timeout: 10000, encoding: 'utf8',
+  })
+  assert.ok(launch.includes(origin))
+  assert.equal((await fetch(origin + '/api/yy/health').then(r => r.json())).app, 'yy-research')
+  assert.deepEqual(await fetch(origin + '/api/read/orca/live').then(r => r.json()), { connected: false })
+  assert.deepEqual(await fetch(origin + '/api/write/projects').then(r => r.json()), [])
+  const sample = await fetch(origin + '/api/write/sample').then(r => r.json())
+  assert.equal(sample.main, 'main.tex')
+  assert.ok(sample.files['sections/analysis.tex'])
+  const directory = await fetch(origin + '/api/skills/catalog?grouped=true').then(r=>r.json())
+  assert.ok(directory.total > 0 && directory.items.length, 'The bundled catalog should work offline')
+  const note = await fetch(origin + '/api/yy/services/note', {
+    method:'POST', headers:{origin,'x-yy-action':'1','content-type':'application/json'},
+    body:JSON.stringify({action:'start'}),
+  }).then(r=>r.json())
+  assert.equal(note.state, 'running', note.detail)
+  assert.match(note.address, /^127\.0\.0\.1:\d+$/)
+  const notebook = 'http://' + note.address
+  assert.equal((await fetch(notebook + '/health').then(r=>r.json())).app,'NoteDiscovery')
+  const guide = await fetch(notebook + '/api/notes/AGENTS.md').then(r=>r.json())
+  assert.equal(guide.frontmatter.type,'指南')
+  assert.match(guide.content,/Read个人笔记/)
+  assert.equal((await fetch(notebook + '/')).status,200)
+  const readNotes = await fetch(origin + '/api/note/read-notes/'+'a'.repeat(32)).then(r=>r.json())
+  assert.deepEqual(readNotes.items,[])
+  const input = [
+    {id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'YY Release Test',version:'1'}}},
+    {method:'notifications/initialized'}, {id:2,method:'tools/list'},
+    {id:3,method:'tools/call',params:{name:'health_check',arguments:{}}},
+  ].map(v=>JSON.stringify({jsonrpc:'2.0',...v})).join('\n')+'\n'
+  const output = execFileSync(join(app,'runtime/yy-note/yy-note.exe'),['--mcp',new URL(notebook).port],{
+    input,env,windowsHide:true,encoding:'utf8',timeout:15000,
+  })
+  const [init,tools,check] = output.trim().split(/\r?\n/).map(line=>JSON.parse(line).result)
+  assert.equal(init.serverInfo.name,'notediscovery-mcp')
+  assert.ok(tools.tools.some(tool=>tool.name==='search_notes'))
+  assert.ok(!tools.tools.some(tool=>tool.name==='create_note'))
+  assert.equal(check.content[0].text,'NoteDiscovery OK')
+  t.diagnostic('Offline Skills, Write sample, Note vault, Read notes and read-only Note MCP passed')
+  assert.ok(Array.isArray((await fetch(origin + '/api/write/compilers').then(r => r.json())).engines))
+  const xiaoshi = await fetch(origin + '/api/read/xiaoshi').then(r => r.json())
+  assert.equal(xiaoshi.state, 'unavailable')
+  assert.equal(xiaoshi.paperContext, true)
+  assert.ok(xiaoshi.hint)
+  assert.deepEqual(await fetch(origin + '/api/read/xiaoshi/live').then(r => r.json()), { connected: false })
+  const state = await fetch(origin + '/api/orca/status').then(r => r.json())
+  assert.equal(typeof state.available, 'boolean')
+  const pairRoute = await fetch(origin + '/api/orca/pair')
+  assert.equal(pairRoute.status, 405)
+  assert.equal(pairRoute.headers.get('allow'), 'POST')
+  assert.equal('webClientReady' in state, false)
+  assert.equal((await fetch(origin + '/agent-web/web-index.html')).status, 404)
+  const browser = await chromium.launch({ executablePath: process.env.YY_TEST_CHROMIUM || undefined })
+  try {
+    const page = await browser.newPage()
+    await returningUser(page)
+    let settingsRequests = 0
+    page.on('request', request => {
+      if (request.url() === origin + '/api/read/settings') settingsRequests++
+    })
+    await page.goto(origin)
+    if (state.available) {
+      const frame = page.frameLocator('.orca-frame')
+      await frame.locator('#web-runtime-pairing-code').waitFor({ timeout: 30000 })
+      await page.getByRole('button', { name: '连接本机 Orca', exact: true }).waitFor()
+      assert.equal(await page.locator('.orca-frame').getAttribute('src'), 'http://127.0.0.1:6768/web-index.html')
+      assert.equal(await frame.locator('title').textContent(), 'Orca Web')
+    } else {
+      await page.locator('.orca-actions:visible').waitFor()
+    }
+    const diagnostics = page.waitForResponse(origin + '/api/orca/diagnostics')
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    const response = await diagnostics
+    assert.equal(response.status(), 200)
+    const report = await response.json()
+    assert.deepEqual(report.agents.map(a => a.id), ['codex', 'claude', 'gemini'])
+    const dialog = page.getByRole('dialog', { name: 'YY 设置 Agent' })
+    await dialog.getByRole('button', { name: '重新检测' }).waitFor()
+    await dialog.getByText('Codex', { exact: true }).waitFor()
+    assert.equal(await dialog.getByRole('listitem').count(), 3)
+    if (report.desktop.version) await dialog.getByText('v' + report.desktop.version, { exact: true }).waitFor()
+    t.diagnostic('Desktop version=' + report.desktop.version + ', profile=' + report.profile)
+    t.diagnostic('Orca Web available=' + state.available)
+    // Once the workbench is open, an update may remove the old UI chunks.
+    assert.equal(settingsRequests, 0)
+    const oldAssets = /\/assets\/(settings|provider-guides)-[^/]+\.(js|css)$/
+    await page.route(oldAssets, route => route.fulfill({ status: 404 }))
+    await dialog.getByLabel('选择设置页面').selectOption({ label: 'Read' })
+    const readSettings = page.getByRole('dialog', { name: 'YY 设置 Read' })
+    await readSettings.locator('details[data-provider="orca"]').waitFor()
+    await page.unroute(oldAssets)
+    assert.equal(settingsRequests, 1)
+    assert.equal(await readSettings.locator('details[data-provider]:not([data-provider=xiaoshi])').count(), 12)
+    assert.equal(await readSettings.locator('details[data-provider=xiaoshi]').count(), 1)
+    assert.equal(await readSettings.locator('details[data-provider="orca"] :is(input, select)').count(), 0)
+    assert.equal(await readSettings.locator('details[data-provider="baidu"] select[name="proxyMode"]').inputValue(), 'direct')
+    assert.equal(await readSettings.locator('details[data-provider="google"] select[name="proxyMode"]').inputValue(), 'system')
+    await readSettings.getByRole('button', { name: '关闭设置' }).click()
+    const read = page.getByRole('button', { name: 'Read', exact: true })
+    await read.click()
+    await page.getByText('还没有文献', { exact: true }).waitFor()
+    await page.locator('.rl-library input[type=file]').setInputFiles({
+      name: '便携阅读.pdf', mimeType: 'application/pdf', buffer: samplePDF('Package smoke'),
+    })
+    const paper = page.getByRole('option', { name: '便携阅读.pdf' })
+    await paper.dblclick()
+    const text = page.locator('[data-page-number="1"] .textLayer').getByText('Research on sparse')
+    await text.waitFor()
+    await text.dblclick()
+    await page.locator('.rt-message').getByText(/当前服务未配置/).waitFor()
+    const selected = await page.locator('.rt-input').textContent()
+    assert.ok(selected.length > 0)
+    const toolbar = page.getByRole('toolbar', { name: '选段工具' })
+    await toolbar.getByRole('button', { name: '重新检测小释' }).waitFor()
+    const saved = page.waitForResponse('**/annotations/highlight')
+    await toolbar.getByRole('button', { name: '高亮', exact: true }).click()
+    const group = await (await saved).json()
+    assert.equal(group.text, selected)
+    assert.equal(group.highlighted, true)
+    assert.equal(group.color, 'yellow')
+    assert.deepEqual(group.answers, [])
+    const mark = page.locator('[data-page-number="1"] .yy-pdf-highlight i').first()
+    await mark.waitFor()
+    const button = name => page.getByRole('button', { name, exact: true })
+    await button('高亮管理').click()
+    await button('更改高亮颜色，当前为黄色').click()
+    const changed = page.waitForResponse('**/annotations/highlight')
+    await button('改为橙色').click()
+    assert.equal((await (await changed).json()).color, 'orange')
+    await page.reload()
+    await read.click()
+    await paper.dblclick()
+    await text.waitFor()
+    await mark.waitFor()
+    assert.equal(await mark.evaluate(el => el.parentElement.dataset.color), 'orange')
+    t.diagnostic('Bundled Python, Xiaoshi detection, PDF worker and persistent multi-color highlights work offline')
+    await page.close()
+    await delay(9000)
+    assert.equal((await fetch(origin + '/api/yy/health').then(r => r.json())).app, 'yy-research')
+    t.diagnostic('Closing the browser tab kept YY running')
+  } finally {
+    await browser.close()
+  }
+})

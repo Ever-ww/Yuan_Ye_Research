@@ -1,0 +1,2 @@
+.orca-service-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; color: var(--secondary); }
+.orca-service-pair button[name="showPair"] { flex: none; font-size: 12px; min-height: 26px; padding: 3px 8px; color: var(--selected-ink); }

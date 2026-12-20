@@ -1,0 +1,165 @@
+.yn-chat button:not(.wa-prompt *), .yn-layout .yn-expand {
+  border: 0;
+  color: var(--secondary);
+  border-radius: 7px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 6px;
+  padding: 6px;
+}
+.yn-chat button:disabled { opacity: .52; }
+.yn-chat button:not(.wa-prompt *):enabled:hover, .yn-expand:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.yn-head, .yn-speaker, .yn-bar, .yn-shortcuts, .yn-meta, .yn-status {
+  display: flex;
+  align-items: center;
+}
+.yn-head {
+  padding: 0 10px 0 17px;
+  gap: 5px;
+  flex: 0 0 49px;
+  border-bottom: 1px solid var(--line);
+}
+.yn-head > svg, .yn-speaker > svg { color: var(--yn-accent); }
+.yn-name { font-size: 16px; font-weight: 650; margin: 0 2px 0 4px; white-space: nowrap; }
+.yn-new { margin-left: auto; }
+.yn-chat .yn-plug[aria-pressed="true"],
+.yn-chat .yn-head .yn-mcp-toggle[aria-pressed="true"] { color: var(--yn-accent); }
+.yn-chat .yn-head .yn-mcp-toggle { gap: 4px; font-size: 12px; font-weight: 600; }
+.yn-head .yn-recheck:disabled svg, .yn-head .yn-mcp-toggle[aria-busy] svg { animation: yn-turn 1.2s linear infinite; }
+.yn-scroll { min-height: 0; overflow: auto; scrollbar-width: thin; flex: 1; overscroll-behavior: contain; }
+.yn-intro {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 20px 10px;
+  text-align: center;
+}
+.yn-intro svg { width: 84px; color: var(--yn-accent); margin-bottom: 17px; }
+.yn-intro strong { font-size: 19px; font-weight: 620; }
+.yn-intro p { font-size: 13px; line-height: 1.8; color: var(--secondary); margin: 9px 0 0; }
+.yn-log:not(:empty) { padding: 20px 18px 4px; }
+.yn-user, .yn-assistant { display: flex; flex-direction: column; align-items: start; margin-bottom: 18px; }
+.yn-user { align-items: end; }
+.yn-speaker { gap: 7px; font-weight: 650; margin-bottom: 7px; }
+.yn-text { line-height: 1.72; max-width: 100%; overflow-wrap: anywhere; user-select: text; }
+.yn-text:not(:has(*)) { white-space: pre-wrap; }
+.yn-user .yn-text { background: var(--hover); padding: 9px 13px; border-radius: 15px; max-width: 94%; }
+.yn-meta { color: var(--secondary); gap: 4px; font-size: 12px; margin-top: 4px; }
+.yn-meta svg { height: 14px; width: 14px; }
+.yn-text :is(p, pre, ul, ol, table, blockquote, h1, h2, h3, h4, h5, h6) { margin: .65em 0; }
+.yn-text :is(h1,h2,h3,h4,h5,h6) { font-size: 1.08em; line-height: 1.5; }
+.yn-text > :first-child { margin-top: 0; }
+.yn-text > :last-child { margin-bottom: 0; }
+.yn-text :is(ul,ol) { padding-left: 1.45em; }
+.yn-text :is(pre,code) { font: 13px/1.6 Consolas, monospace; background: var(--hover); border-radius: 4px; padding: .1em .25em; }
+.yn-text :is(table,pre,.katex-display) { display: block; max-width: 100%; overflow: auto; }
+.yn-text pre { padding: 10px; }
+.yn-text blockquote { padding-left: 10px; border-left: 3px solid var(--yn-line); color: var(--secondary); }
+.yn-text table { border-collapse: collapse; }
+.yn-text :is(th,td) { border: 1px solid var(--yn-line); padding: 5px 8px; }
+.yn-chat .yn-text .yn-link:not(.wa-prompt *) {
+  display: inline;
+  font: inherit;
+  color: var(--yn-accent);
+  padding: 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.yn-foot { padding: 10px 14px 14px; flex: none; }
+.yn-status { font-size: 12px; color: var(--secondary); gap: 7px; padding: 0 4px 9px; }
+.yn-working::before {
+  content: "";
+  flex: 0 0 11px;
+  height: 11px;
+  border: 1.5px solid var(--yn-accent);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: yn-turn .9s linear infinite;
+}
+@keyframes yn-turn { to { transform: rotate(1turn); } }
+.yn-shortcuts { gap: 7px; margin: 0 0 10px; flex-wrap: wrap; }
+.yn-chat .yn-shortcuts button:not(.wa-prompt *) {
+  font-size: 13px;
+  color: var(--foreground);
+  border: 1px solid var(--yn-line);
+  border-radius: 18px;
+  padding: 6px 11px;
+}
+.yn-shortcuts svg { color: var(--yn-accent); width: 15px; height: 15px; }
+.yn-compose {
+  padding: 11px 10px 9px 13px;
+  border-radius: 15px;
+  border: 1px solid var(--yn-line);
+  box-shadow: 0 2px 10px #14203b09;
+}
+.yn-compose:focus-within { border-color: var(--focus); }
+.yn-compose textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.6;
+  min-height: 51px;
+  max-height: 22vh;
+  scrollbar-width: thin;
+}
+.yn-setup, .yn-picks { display: flex; align-items: center; }
+.yn-setup { margin-bottom: 10px; gap: 8px; justify-content: space-between; }
+.yn-hint { font-size: 12px; line-height: 1.6; color: var(--secondary); }
+.yn-chat .yn-setup button:not(.wa-prompt *) {
+  background: var(--selected);
+  color: var(--yn-accent);
+  padding: 7px 11px;
+  font-size: 13px;
+}
+.yn-bar { gap: 6px; margin-top: 6px; }
+.yn-picks { min-width: 0; gap: 3px; margin-left: -6px; }
+.yn-picks .yy-agent-choice:first-child span { color: var(--secondary); }
+.yn-bar > button { margin-left: auto; }
+.yn-chat .yn-bar > button:not(.wa-prompt *) {
+  color: var(--workspace);
+  background: var(--foreground);
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+}
+.yn-chat .yn-bar > button:not(.wa-prompt *):enabled:hover { background: var(--yn-accent); color: var(--workspace); }
+.yn-bar > button:disabled { opacity: .38; }
+.yn-bar > button:last-child svg { fill: currentColor; width: 12px; }
+.yn-user > .yy-chat-images { justify-content: end; margin-bottom: 5px; }
+@container xiaoji (max-width: 419px) {
+  .yn-picks { gap: 0; margin-left: -3px; }
+  .yn-picks .yy-agent-choice { padding-inline: 3px; gap: 3px; font-size: 12px; }
+  .yn-head { gap: 2px; padding-inline: 10px 6px; }
+}
+@container xiaoji (max-width: 361px) {
+  .yn-picks .yy-agent-choice > svg:first-child { display: none; }
+  .yn-head .yn-mcp-toggle svg { display: none; }
+  .yn-chat .yn-head button:not(.wa-prompt *) { padding-inline: 4px; }
+}
+@container xiaoji (max-width: 325px) {
+  .yn-picks .yy-agent-choice > svg:last-of-type { display: none; }
+  .yn-picks .yy-agent-choice { gap: 0; }
+  .yn-head { gap: 0; padding-inline: 7px 3px; }
+  .yn-foot { padding-inline: 10px; }
+  .yn-chat .yn-shortcuts button:not(.wa-prompt *) { padding-inline: 8px; font-size: 12px; }
+}
+@media (max-height: 490px) {
+  .yn-intro svg { display: none; }
+  .yn-foot { padding-block: 5px; }
+  .yn-compose textarea { min-height: 26px; max-height: 11vh; }
+}

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 232 140" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <g stroke="#2c3447" stroke-width="1.8" fill="#fff">
+    <rect x="45" y="22" width="77" height="99" rx="4" transform="rotate(-18 83 72)"/>
+    <rect x="114" y="26" width="72" height="92" rx="4" transform="rotate(20 150 72)"/>
+    <rect x="91" y="9" width="75" height="102" rx="4" transform="rotate(5 129 60)"/>
+  </g>
+  <g stroke="#cdd3de" stroke-width="3"><path d="m48 46 32-11M51 56l28-9M58 76l31-10M172 48l12 4M171 59l10 4M103 61l42 4M101 71l30 3"/></g>
+  <path stroke="#ffdc4b" stroke-width="5" d="m55 66 25-8"/>
+  <g stroke="#255ee2" stroke-width="2">
+    <path d="M106 49l10-9 10 4 17-15 9 6"/>
+    <g fill="#fff"><circle cx="106" cy="49" r="2.4"/><circle cx="116" cy="40" r="2.4"/><circle cx="126" cy="44" r="2.4"/><circle cx="143" cy="29" r="2.4"/><circle cx="152" cy="35" r="2.4"/></g>
+    <path fill="#fff" stroke-width="2.6" d="M68 132a6 6 0 0 1-6-6V85a6 6 0 0 1 6-6h34c7 0 6 11 14 11h44a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6z"/>
+    <path d="M20 70q0-9 8-9-8 0-8-9 0 9-8 9 8 0 8 9zM201 14q0 9-8 9 8 0 8 9 0-9 8-9-8 0-8-9zM188 123v8m-4-4h8"/>
+  </g>
+  <g stroke="#333c51" stroke-width="2" transform="rotate(48 174 99)">
+    <path fill="#333c51" d="M170 120V67a4 4 0 1 1 8 0v53z"/><path fill="#fff" d="m170 120 4 10 4-10z"/><path d="M178 70h4v20"/><path d="M171 113h6" stroke="#fff"/>
+  </g>
+</svg>

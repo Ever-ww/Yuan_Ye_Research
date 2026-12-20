@@ -1,0 +1,92 @@
+.read-settings {
+  --rs-success: light-dark(#15714b, #7bdbb4);
+  --rs-error: light-dark(#a33827, #ffc2ba);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.read-settings h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+.read-settings p { margin: 0; color: var(--secondary); }
+.read-settings details { border-top: 1px solid var(--line); scroll-margin-block-start: 8px; }
+.read-settings details:last-child { border-bottom: 1px solid var(--line); }
+.read-settings summary {
+  list-style: none;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 6px;
+  font-weight: 550;
+  font-size: 14px;
+  border-radius: 6px;
+}
+.read-settings summary::-webkit-details-marker { display: none; }
+.read-settings summary:hover { background: var(--hover); }
+.read-settings summary svg { color: var(--secondary); }
+.read-settings details[open] > summary svg { transform: rotate(90deg); }
+.read-settings .rs-state { display: flex; gap: 6px; align-items: center; color: var(--secondary); font-weight: 400; font-size: 12px; }
+.read-settings .rs-state::before { content: ''; background: var(--switch-off); width: 7px; height: 7px; border-radius: 50%; }
+.read-settings .rs-ready, .read-settings .rs-result[data-state="ok"] { color: var(--rs-success); }
+.read-settings .rs-ready::before { background: currentColor; }
+.read-settings form { padding: 2px 6px 16px 30px; }
+.read-settings fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  margin: 0;
+}
+.read-settings .rs-links, .read-settings .rs-actions, .read-settings .rs-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.read-settings .rs-links { flex-wrap: wrap; gap: 6px 18px; }
+.read-settings a { display: inline-flex; align-items: center; gap: 4px; color: var(--selected-ink); text-decoration: none; }
+.read-settings a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.read-settings .rs-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.read-settings label { display: block; font-weight: 500; margin-bottom: 4px; }
+.read-settings .rs-field:has(:required) label::after { content: ' *'; color: var(--rs-error); }
+.read-settings :is(button, input, select) {
+  font: inherit;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--foreground);
+  background: var(--workspace);
+}
+.read-settings .rs-line > :is(input, select) { flex: 1; min-width: 0; width: 100%; }
+.read-settings :is(input, select)[aria-invalid] { border-color: var(--rs-error); }
+.read-settings button { display: inline-flex; align-items: center; justify-content: center; flex: none; font-weight: 500; }
+.read-settings button:enabled:hover { background: var(--hover); }
+.read-settings button:disabled { opacity: .55; }
+.read-settings .rs-line { position: relative; }
+.read-settings input[name=key] { padding-right: 40px; }
+.read-settings .rs-reveal { min-height: 30px; width: 32px; position: absolute; right: 3px; color: var(--secondary); padding: 0; border: 0; }
+.read-settings .rs-note { font-size: 12px; }
+.read-settings .rs-actions .rt-live-feedback { flex-basis: 100%; }
+.read-settings .rs-actions { justify-content: flex-end; flex-wrap: wrap; }
+.read-settings .rs-actions span { flex: 1 1 200px; }
+.read-settings .rs-clear, .read-settings .rs-result[data-state="error"] { color: var(--rs-error); }
+.read-settings .rs-actions > .rs-clear:first-child { margin-right: auto; border-color: transparent; }
+.read-settings .rs-primary { min-width: 68px; color: var(--workspace); background: var(--foreground); border-color: transparent; }
+.read-settings .rs-primary:enabled:hover { background: var(--foreground); opacity: .84; }
+.read-settings .rs-result:not(:empty) { margin-top: 10px; }
+@media (max-width: 520px) {
+  .read-settings form { padding-left: 4px; padding-right: 4px; }
+  .read-settings .rs-actions,.read-settings .rs-line { gap: 6px; }
+  .read-settings summary { padding-inline: 0; gap: 4px; font-size: 13px; }
+  .read-settings .rs-actions button { min-width: auto; padding-inline: 8px; }
+}
+@media (pointer: coarse) {
+  .read-settings :is(button, input, select) { min-height: 44px; }
+  .read-settings .rs-reveal { width: 38px; min-height: 38px; }
+}

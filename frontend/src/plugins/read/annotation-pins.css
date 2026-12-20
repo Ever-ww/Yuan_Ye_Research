@@ -1,0 +1,10 @@
+.yy-pdf-reader .rq-pin[data-compact] {
+  min-width: 24px;
+  padding-inline: 4px;
+  font-size: 11px;
+}
+.yy-pdf-reader .rq-pin[data-compact] svg { display: none; }
+.yy-pdf-reader .rq-pin:enabled:hover {
+  background: var(--selected);
+  color: var(--selected-ink);
+}

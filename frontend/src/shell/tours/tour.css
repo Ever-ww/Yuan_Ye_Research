@@ -1,0 +1,120 @@
+.yy-tour-layer, .yy-tour-layer *, .yt-menu * {box-sizing:border-box}
+.yy-tour-layer {
+  position:fixed; inset:0; margin:0; padding:0; border:0; max-width:none; max-height:none;
+  width:100%; height:100%; background:transparent; pointer-events:none; overflow:visible; z-index:2147483646;
+  font:14px/1.55 system-ui,"Segoe UI","Microsoft YaHei UI",sans-serif; color:var(--foreground);
+  --yt-shade: rgb(16 22 34 / 32%);
+}
+.yy-tour-layer::backdrop {background:transparent;pointer-events:none}
+.yy-tour-layer [hidden] { display:none!important }
+.yy-tour-layer.yy-tour-center { background:var(--yt-shade); pointer-events:auto }
+.yy-tour-ring,.yy-tour-arrow,.yy-tour-card {position:fixed}
+.yy-tour-ring {
+  border:2px solid var(--focus); border-radius:11px;
+  box-shadow:0 0 0 2px var(--workspace) inset,0 0 0 200vmax var(--yt-shade);
+}
+.yy-tour-arrow {
+  width:16px; height:16px; transform:translate(-50%,-50%) rotate(45deg);
+  background:var(--workspace); z-index:2;
+}
+.yy-tour-card {
+  pointer-events:auto; background:var(--workspace); color:var(--foreground); isolation:isolate;
+  border-radius:15px; box-shadow:0 12px 45px #06102926,0 1px 7px #06102912;
+  outline:1px solid var(--line); padding:21px 23px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+  text-align:left; font:inherit; overflow-wrap:anywhere;
+}
+.yy-tour-card :is(button,h2,p),.yt-menu :is(button,p) { margin:0; font:inherit }
+.yy-tour-card :is(button, .yt-quiet),.yt-menu button {
+  background:var(--workspace); color:var(--foreground); cursor:pointer;
+  border-radius:7px; border:1px solid var(--line); padding:7px 13px; font-size:14px;
+  min-height:35px; line-height:1.4; white-space:nowrap;
+}
+:is(.yy-tour-card,.yt-menu) button:enabled:hover {background:var(--hover)}
+:is(.yy-tour-card,.yt-menu) button:disabled {opacity:.55;cursor:wait}
+:is(.yy-tour-card,.yt-menu) :focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+.yy-tour-card .yt-primary {background:var(--foreground);color:var(--workspace);border-color:transparent;font-weight:550}
+.yy-tour-card .yt-primary:enabled:hover {background:var(--foreground);opacity:.86}
+.yy-tour-card :is(.yt-quiet,.yt-close,.yt-story-link) {border:0;background:none;color:var(--secondary)}
+.yy-tour-card .yt-quiet {padding-inline:6px}
+.yy-tour-card .yt-close {width:30px; min-height:30px; margin:-4px -6px -4px auto; font-size:22px;line-height:1;padding:0}
+.yt-top {display:flex;align-items:center;gap:10px;color:var(--secondary);font-size:13px}
+.yt-top strong {color:var(--focus);font-size:14px;font-weight:600}
+.yy-tour-card h2 {font-size:21px; font-weight:650; letter-spacing:-.02em; line-height:1.35; margin:12px 0 9px}
+.yy-tour-card .yt-main>p {color:var(--secondary);line-height:1.75;font-size:14px}
+.yy-tour-card .yt-main .yt-error {color:var(--focus)}
+.yy-tour-card footer,.yt-menu footer,.yt-actions {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.yy-tour-card footer {margin:22px 0 0;justify-content:space-between}
+.yt-actions {margin-left:auto;justify-content:flex-end}
+.yy-tour-card .yt-forward::after {content:' →'; margin-left:6px}
+.yt-diagram {display:flex;align-items:center;gap:6px; flex-wrap:wrap; margin-top:16px;font-size:12px;color:var(--secondary)}
+.yt-diagram strong {padding:4px 8px;border-radius:5px;color:var(--selected-ink);background:var(--selected);font-weight:550}
+.yt-large {padding:22px 30px 24px}
+.yt-large h2 {font-size:25px;margin-top:14px}
+.yt-welcome .yt-main {text-align:center}
+.yt-welcome .yt-top {position:absolute;right:25px;top:22px}
+.yt-welcome .yt-hero {width:186px;height:114px;max-height:18vh;object-fit:contain;margin:3px auto 0}
+.yt-welcome h2 {display:flex;align-items:center;justify-content:center;gap:10px;font-size:clamp(20px,3.4vw,30px);margin:7px 0}
+.yt-welcome h2 img {width:31px;height:31px;object-fit:cover;border-radius:7px}
+.yt-welcome .yt-main>p {font-size:15px}
+.yt-large footer {border-top:1px solid var(--line);padding-top:18px;margin-top:20px;position:relative}
+.yt-dots {position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:8px}
+.yt-dots i {width:7px;height:7px;background:var(--line);border-radius:100%}
+.yt-dots i:first-child {background:var(--focus)}
+.yt-choices {display:grid;gap:2px;max-width:465px;margin:19px auto 4px}
+.yt-choices :is(span,strong) {min-width:0;overflow-wrap:anywhere}
+.yy-tour-card .yt-choices button {
+  display:grid;grid-template-columns:23px 65px 1fr;text-align:left;align-items:center;gap:12px;
+  padding:8px 11px;border:0;white-space:normal;background:transparent;line-height:1.55;
+}
+:is(.yt-choices,.yt-menu) img {width:20px;height:20px;object-fit:contain;filter:var(--selected-icon)}
+.yt-choices strong {font-weight:650;font-size:16px}
+.yt-choices span {color:var(--secondary)}
+.yt-choices button:enabled:hover {background:var(--selected)}
+.yy-tour-card .yt-story-link {color:var(--focus);margin-top:8px;padding-left:10px}
+.yt-example {margin:17px 0 12px; border-radius:10px; border:1px solid var(--line); overflow:hidden}
+.yt-caption {display:flex;align-items:center;gap:12px;background:var(--sidebar);padding:10px 14px;color:var(--secondary);font-size:13px}
+.yt-caption strong {color:var(--focus)}
+.yt-preview {padding:16px;white-space:pre-line;line-height:1.75}
+.yy-tour-card small {color:var(--secondary)}
+.yt-menu {font-size:14px;color:var(--foreground)}
+.yt-menu label,.yt-menu .yt-row,.yt-menu details button {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.yt-menu label {font-weight:600;cursor:pointer}
+.yt-menu input {appearance:none;flex:none;width:34px;height:20px;padding:3px;border-radius:10px;background:var(--switch-off);cursor:pointer}
+.yt-menu input:checked {background:var(--switch-on)}
+.yt-menu input::after {content:'';display:block;width:14px;height:14px;border-radius:50%;background:white}
+.yt-menu input:checked::after {transform:translateX(14px)}
+.yt-menu p,.yt-menu small {font-size:13px;color:var(--secondary);line-height:1.55;margin:5px 0 12px}
+.yt-entry {border-top:1px solid var(--line);padding:14px 0}
+.yt-row {flex-wrap:wrap}
+.yt-row>div {flex:1; min-width:75px}
+.yt-row small {display:block;margin:3px 0 0}
+.yt-menu details {margin:7px 0 0 30px;color:var(--secondary);font-size:13px}
+.yt-menu summary {cursor:pointer}
+.yt-menu details button {text-align:left;width:100%;background:transparent;border:none;padding:6px 10px;white-space:normal}
+.yt-menu details span {color:var(--secondary);flex:none;font-size:12px}
+.yt-menu footer {padding:14px 0;border-top:1px solid var(--line)}
+@media(prefers-color-scheme:dark) {
+  .yy-tour-layer {--yt-shade:rgb(0 0 0 / 56%)}
+  .yt-welcome .yt-hero {filter:brightness(.88)}
+}
+@media(max-width:480px),(max-height:550px) {
+  .yy-tour-card {padding:15px 16px;border-radius:12px}
+  .yy-tour-card h2 {font-size:18px;margin:9px 0 5px}
+  .yy-tour-card footer {margin-top:12px}
+  .yy-tour-card :is(button,.yt-quiet) {font-size:13px;padding-inline:8px}
+  .yt-welcome .yt-hero {width:130px;height:83px}
+  .yt-welcome .yt-main>p {font-size:13px}
+  .yt-welcome .yt-top {top:16px;right:16px}
+  .yt-welcome h2 img {display:none}
+  .yt-choices {margin:12px 0;gap:0}
+  .yy-tour-card .yt-choices button {grid-template-columns:18px 44px 1fr;gap:8px;padding:5px 2px}
+  .yt-choices strong {font-size:14px}
+  .yt-dots {display:none}
+  .yt-actions {gap:5px}
+  .yt-menu button {padding:6px 9px;font-size:13px}
+}
+@media(forced-colors:active) {
+  .yt-menu input {appearance:auto}
+  .yt-menu input::after {display:none}
+  .yy-tour-ring {outline:3px solid Highlight}
+}

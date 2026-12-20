@@ -1,0 +1,42 @@
+{
+  "name": "yy-research-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "setup:read": "node scripts/setup-read.mjs",
+    "setup:write": "node scripts/setup-read.mjs",
+    "setup:skills": "node scripts/setup-read.mjs",
+    "setup:note": "node scripts/setup-note.mjs",
+    "setup:write:ieee": "node scripts/setup-write-ieee.mjs",
+    "start": "vite",
+    "build": "tsc -p frontend/tsconfig.json --noEmit && vite build",
+    "package:windows": "node scripts/setup-read.mjs --package && npm run build && node scripts/package-windows.mjs",
+    "test:package": "node --test tests/windows/package-smoke.mjs",
+    "preview": "vite preview",
+    "test": "node --test --test-concurrency=4 \"tests/**/*.test.mjs\""
+  },
+  "devDependencies": {
+    "playwright-core": "1.63.0",
+    "sirv": "3.0.2",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
+    "codemirror": "6.0.2",
+    "dompurify": "3.5.1",
+    "katex": "0.19.1",
+    "lucide": "1.91.0",
+    "marked": "18.4.1",
+    "pdfjs-dist": "6.5.438"
+  }
+}

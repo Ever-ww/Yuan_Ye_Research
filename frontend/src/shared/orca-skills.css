@@ -1,0 +1,23 @@
+.yy-orca-settings { border-bottom:1px solid var(--line); padding-bottom:18px; }
+.yy-orca-settings > summary { font-weight:600; font-size:14px; cursor:pointer; }
+.yy-orca-settings[open] > summary { margin-bottom:12px; }
+.yy-orca-skills { font-size:13px; display:grid; gap:10px; line-height:1.55; grid-template-columns:minmax(0,1fr); }
+.yy-orca-skills > div { display:flex; gap:8px; }
+.yy-orca-skills button, .yy-orca-skills select, .yy-orca-skills input[type=search] {
+  border:1px solid var(--line); background:var(--workspace); color:inherit; font:inherit; min-height:34px; padding:5px 9px; border-radius:7px;
+}
+.yy-orca-skills select { flex:1; min-width:0; text-overflow:ellipsis; }
+.yy-orca-skills button { cursor:pointer; }
+.yy-orca-skills .yy-reader-copy { margin:0 6px 8px; color:var(--secondary); min-height:28px; font-size:12px; }
+.yy-orca-skills button:hover { background:var(--hover); }
+.yy-orca-skills :disabled { opacity:.55; cursor:default; }
+.yy-orca-skills section { max-height:40dvh; overflow:auto; scrollbar-width:thin; }
+.yy-orca-skills label { display:flex; align-items:center; padding:10px 6px; gap:8px; border-top:1px solid var(--line); cursor:pointer; }
+.yy-orca-skills label span { flex:1; overflow-wrap:anywhere; min-width:0; }
+.yy-orca-skills small { display:block; }
+.yy-orca-skills section input { width:16px; height:16px; }
+.yy-orca-skills p, .yy-orca-skills small { color:var(--secondary); overflow-wrap:anywhere; margin:0; }
+.yy-orca-skills p:empty { display:none; }
+.yy-orca-skills aside { padding:12px; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
+.yy-orca-skills aside p { margin:7px 0; }
+.yy-orca-skills aside button:last-child { margin-left:8px; background:var(--foreground); color:var(--workspace); }

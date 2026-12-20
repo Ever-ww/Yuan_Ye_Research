@@ -1,0 +1,119 @@
+import { returningUser } from '../fixtures/returning-user.mjs'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright-core'
+import { createServer } from 'vite'
+
+test('首次打开 Agent 时按本机状态下载、安装、启动并自动连接', { timeout: 60000 }, async t => {
+  const server = await createServer({
+    configFile: false,
+    root: fileURLToPath(new URL('../../frontend/', import.meta.url)),
+    publicDir: false,
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false },
+    logLevel: 'error',
+  })
+  await server.listen()
+  t.after(() => server.close())
+  const browser = await chromium.launch({ executablePath: process.env.YY_TEST_CHROMIUM || undefined })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, colorScheme: 'dark' })
+  await returningUser(page)
+  page.setDefaultTimeout(10000)
+  await page.route('**/api/read/providers*', route => {
+    if (route.request().method() !== 'GET') return route.abort()
+    return route.fulfill({ json: [
+      { id: 'deepl', name: 'DeepL', kind: 'engine', configured: false, local: false, models: [], revision: 'mock', agent: '' },
+    ] })
+  })
+  const url = 'http://127.0.0.1:' + server.httpServer.address().port
+  const state = {
+    installed: false, downloaded: false, running: false, available: false,
+    supported: true, operation: null,
+  }
+  const commands = []
+  const errors = []
+  let frameLoads = 0
+  let statusUnavailable = false
+  let denied = true
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/api/orca/**', route => {
+    const request = route.request()
+    const action = new URL(request.url()).pathname.split('/').pop()
+    if (action === 'status') {
+      if (denied) return route.fulfill({ status: 503, json: { code: 'access-denied', error: '安装目录不可读。' } })
+      if (statusUnavailable) return route.fulfill({ status: 503, json: { error: '本机检测服务暂时不可用。' } })
+      return route.fulfill({ json: state })
+    }
+    assert.equal(request.method(), 'POST')
+    assert.equal(request.headers()['x-yy-action'], '1')
+    commands.push(action)
+    if (commands.length === 1) return route.fulfill({ status: 503, json: { error: '下载失败，请稍后重试。' } })
+    delete state.error
+    state.operation = action
+    return route.fulfill({ status: 202, json: { ok: true } })
+  })
+  await page.route('http://127.0.0.1:6768/web-index.html', route => {
+    frameLoads++
+    return route.fulfill({ contentType: 'text/html; charset=UTF-8', body: '<textarea aria-label="草稿"></textarea>' })
+  })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const heading = name => page.getByRole('heading', { name, exact: true })
+  async function runAction(name, operation) {
+    await Promise.all([
+      page.waitForResponse(async response =>
+        response.url().endsWith('/api/orca/status') && (await response.json()).operation === operation),
+      button(name).click(),
+    ])
+    await heading('正在' + name).waitFor()
+  }
+  async function recheckSession() {
+    const checked = page.waitForResponse('**/api/orca/status')
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await (await checked).finished()
+    assert.equal(await draft.inputValue(), '测试内容')
+    assert.equal(frameLoads, 1)
+    assert.ok(await draft.isVisible())
+  }
+  const draft = page.frameLocator('iframe').getByRole('textbox', { name: '草稿' })
+  await page.goto(url)
+  await heading('无法检查 Orca 安装目录').waitFor()
+  assert.ok(await button('下载 Orca').isHidden())
+  denied = false
+  state.installed = true
+  await button('重新检测').click()
+  await button('启动 Orca 后台').waitFor()
+  await page.getByText(/不打开 Orca 窗口/).waitFor()
+  await page.getByText(/关闭网页后服务继续运行，关闭 YY 启动窗口时服务会停止/).waitFor()
+  assert.ok(await button('下载 Orca').isHidden())
+  state.installed = false
+  await button('重新检测').click()
+  await button('下载 Orca').waitFor()
+  assert.deepEqual(commands, [])
+  assert.ok(await page.locator('.orca-panel').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await button('下载 Orca').click()
+  await page.getByText('下载失败，请稍后重试。').waitFor()
+  assert.equal(await page.getByRole('link', { name: '前往官网下载' }).getAttribute('href'), 'https://orca.dev/download')
+  await runAction('下载 Orca', 'download')
+  assert.ok(await button('下载 Orca').isHidden())
+  Object.assign(state, { operation: null, error: '安装包下载中断，请稍后再试。' })
+  await page.getByText('安装包下载中断，请稍后再试。').waitFor()
+  await runAction('下载 Orca', 'download')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  Object.assign(state, { operation: null, downloaded: true })
+  await runAction('安装 Orca', 'install')
+  Object.assign(state, { operation: null, installed: true })
+  await runAction('启动 Orca 后台', 'start')
+  Object.assign(state, { operation: null, running: true })
+  await heading('等待 Orca 网页服务').waitFor()
+  state.available = true
+  await draft.fill('测试内容')
+  assert.deepEqual(commands, ['download', 'download', 'download', 'install', 'start'])
+  statusUnavailable = true
+  await recheckSession()
+  statusUnavailable = false
+  await recheckSession()
+  assert.deepEqual(errors, [])
+})

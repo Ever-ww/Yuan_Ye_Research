@@ -1,0 +1,271 @@
+import { execFile, fork } from 'node:child_process'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+const helper = fileURLToPath(new URL('./windows.ps1', import.meta.url))
+const system = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+const options = { cwd: root, windowsHide: true }
+// Store only the PID and UTC creation ticks returned by our own launcher.
+const cache = join(root, '.cache')
+const record = join(cache, 'orca-serve.instance')
+const validInstance = /^[1-9]\d{0,9}-\d{18,19}$/
+let volatileInstance
+let owner
+const messages = {
+  unsupported: '仅支持 Windows x64 和 ARM64。',
+  'detect-failed': '检测 Orca 失败，请检查 Windows PowerShell 是否可用。',
+  'access-denied': 'YY 无法读取 Orca 安装目录。请用安装 Orca 的 Windows 账户启动 YY。',
+  'not-installed': '未找到 Orca，请重新检测。',
+  'invalid-executable': '无法验证 Orca 程序的数字签名，请检查安装来源。',
+  'unverified-listener': '未能确认本机 6768 端口由已安装的 Orca 提供，请检查运行状态。',
+  'pair-failed': '未能取得本机 Orca 访问链接，请检查 Orca 版本及运行状态，或使用手动配对。',
+  'desktop-failed': '无法打开 Orca 桌面端，请从 Windows 开始菜单打开 Orca。',
+  'start-failed': '无法启动 Orca 后台服务。请检查程序权限并重新检测。',
+  'not-managed': '后台实例已变化或不属于当前 YY 项目，未执行操作。请重新检测。',
+  'stop-failed': '未能确认 Orca 后台已停止。请检查运行状态。',
+  'download-failed': '下载失败，请检查网络和下载目录的写入权限。',
+  'invalid-installer': '未找到通过签名校验的 Orca 安装包，请重新下载。',
+  'install-failed': '安装向导未完成，请重新打开安装包。',
+}
+
+function failure(code) {
+  return Object.assign(new Error(messages[code]), { code })
+}
+
+async function invoke(action, instance) {
+  if (process.platform !== 'win32') throw failure('unsupported')
+  const powershell = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  // A PowerShell 7 parent can point Windows PowerShell 5.1 at incompatible
+  // modules, breaking Get-AuthenticodeSignature. Let 5.1 build its own path.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'))
+  try {
+    const { stdout } = await run(powershell, [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper, '-Action', action,
+      ...(instance ? ['-Instance', instance] : []),
+    ], { ...options, env, timeout: ({ install: 0, release: 50000, 'pair-target': 8500 })[action] ?? 30000 })
+    if (action === 'detect' || action === 'info' || action === 'pair-target') return JSON.parse(stdout)
+    if (action === 'start') return stdout.trim()
+  } catch (error) {
+    const code = {
+      10: 'unsupported', 11: 'not-installed', 12: 'invalid-executable', 13: 'invalid-installer',
+      15: 'access-denied', 16: 'not-managed', 17: 'stop-failed', 18: 'unverified-listener',
+    }[error.code]
+    if (action === 'release') throw failure(code ?? 'stop-failed')
+    if (action === 'pair-target') throw failure(code ?? 'unverified-listener')
+    throw failure(code ?? (action === 'verify' || action === 'info' ? 'detect-failed' : action + '-failed'))
+  }
+}
+
+export async function detectOrca() {
+  if (process.platform !== 'win32') {
+    return { supported: false, installed: false, running: false, downloaded: false }
+  }
+  return invoke('detect')
+}
+
+export async function getOrcaDesktopInfo() {
+  return invoke('info')
+}
+
+export async function openOrcaDesktop() {
+  await invoke('desktop')
+}
+
+export async function verifiedOrcaTarget() {
+  const target = await invoke('pair-target')
+  if (!validInstance.test(target?.instance) || !target.launcher) throw failure('unverified-listener')
+  return target
+}
+
+export async function pairOrca() {
+  const target = await verifiedOrcaTarget()
+  let url
+  try {
+    // Use the signed native companion, never PATH, a shell, or a link supplied by the web client.
+    // The CLI's local selector overrides any ambient remote environment in the parent terminal.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+      !/^(NODE_OPTIONS|NODE_PATH|ELECTRON_RUN_AS_NODE|ORCA_ENVIRONMENT|ORCA_PAIRING_CODE)$/i.test(name)))
+    const { stdout } = await run(target.launcher, [
+      'pair', '--environment', 'local', '--address', '127.0.0.1', '--json',
+    ], { ...options, env, timeout: 8000, maxBuffer: 65536 })
+    const { ok, result } = JSON.parse(stdout)
+    if (ok !== true || result?.available !== true || result.scope !== 'runtime' ||
+        result.endpoint !== 'ws://127.0.0.1:6768' || typeof result.pairingUrl !== 'string' ||
+        !/^orca:\/\/pair\?code=[A-Za-z0-9_-]+={0,2}$/.test(result.pairingUrl)) throw failure('pair-failed')
+    url = result.pairingUrl
+  } catch {
+    // Never pass through execFile's exception: both output streams may contain credentials.
+    throw failure('pair-failed')
+  }
+  const current = await invoke('pair-target')
+  if (current?.instance !== target.instance || current.launcher !== target.launcher) {
+    throw failure('unverified-listener')
+  }
+  return url
+}
+
+function rememberInstance(id) {
+  try {
+    mkdirSync(cache, { recursive: true })
+    const temp = record + '.' + process.pid + '.tmp'
+    writeFileSync(temp, id, { flag: 'wx' })
+    renameSync(temp, record)
+    volatileInstance = undefined
+  } catch {
+    // Read-only installations can still manage an instance for the lifetime of YY.
+    volatileInstance = id
+  }
+}
+
+function recordedInstance() {
+  try {
+    const id = volatileInstance ?? readFileSync(record, 'utf8')
+    return validInstance.test(id) ? id : null
+  } catch {
+    return null
+  }
+}
+
+export async function identifyOrca() {
+  const id = recordedInstance()
+  if (!id || process.platform !== 'win32') return null
+  try {
+    await invoke('inspect', id)
+    return id
+  } catch {
+    return null
+  }
+}
+
+// A console close can kill the YY process without giving its JS handlers time to run.
+// Start the server *inside* a detached helper. IPC disconnect and an explicit stop
+// resolve the same promise, including when YY exits during the initial launch.
+async function serveOwner() {
+  const send = message => {
+    if (process.connected) process.send(message, () => {})
+  }
+  let timer
+  let id
+  try {
+    const request = new Promise(resolve => {
+      process.once('disconnect', () => resolve('release'))
+      process.once('message', action => resolve(action === 'stop' ? 'stop' : 'release'))
+    })
+    id = await invoke('start')
+    if (!id) return
+    if (!validInstance.test(id)) throw failure('start-failed')
+    rememberInstance(id)
+    send({ id, volatile: volatileInstance === id })
+    // Signal zero only tests for existence. A PID is never sufficient to authorize a stop.
+    const pid = Number(id.split('-')[0])
+    const exited = new Promise(resolve => {
+      timer = setInterval(() => {
+        try { process.kill(pid, 0) } catch (error) {
+          if (error.code === 'ESRCH') resolve(null)
+        }
+      }, 3000)
+    })
+    const action = await Promise.race([request, exited])
+    if (!action) return
+    if (recordedInstance() !== id) throw failure('not-managed')
+    await invoke(action, id)
+  } catch (error) {
+    send({ error: error.code })
+    process.exitCode = 1
+  } finally {
+    clearInterval(timer)
+    if (process.connected) process.disconnect()
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '--serve-owner' && process.send) {
+  process.once('message', action => {
+    if (process.connected && action === 'start') void serveOwner()
+    else if (process.connected) process.disconnect()
+  })
+}
+
+export async function startOrca() {
+  if (process.platform !== 'win32') throw failure('unsupported')
+  const child = fork(fileURLToPath(import.meta.url), ['--serve-owner'], {
+    ...options, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: [],
+  })
+  return new Promise((resolve, reject) => {
+    let id
+    let error
+    const finished = new Promise(done => {
+      child.once('error', () => { error = id ? 'stop-failed' : 'start-failed' })
+      child.once('close', code => {
+        if (code !== 0) error ??= id ? 'stop-failed' : 'start-failed'
+        if (!id && error) reject(failure(error))
+        else resolve(id)
+        done(error)
+      })
+    })
+    child.on('message', message => {
+      if (message.error && Object.hasOwn(messages, message.error)) error = message.error
+      if (id || !validInstance.test(message.id)) return
+      id = message.id
+      volatileInstance = message.volatile ? id : undefined
+      owner = { id, child, finished }
+      // Parent shutdown is allowed to close the IPC channel naturally.
+      child.unref()
+      child.channel?.unref()
+      resolve(id)
+    })
+    child.send('start')
+  })
+}
+
+async function stopInstance(expected, ownedOnly) {
+  const id = recordedInstance()
+  if (!id || expected !== id || (ownedOnly && owner?.id !== id)) throw failure('not-managed')
+  if (owner?.id === id) {
+    const current = owner
+    if (!current.requested && current.child.connected) {
+      current.requested = true
+      current.child.ref()
+      current.child.channel?.ref()
+      current.child.send(ownedOnly ? 'release' : 'stop', () => {})
+    }
+    const error = await current.finished
+    if (owner === current) owner = undefined
+    if (error) throw failure(error)
+  } else {
+    // Explicitly confirmed manual operation on an instance from a previous run.
+    await invoke('stop', id)
+  }
+  if (volatileInstance === id) volatileInstance = undefined
+}
+
+export function stopOrca(expected) {
+  return stopInstance(expected, false)
+}
+
+export function stopOwnedOrca(expected) {
+  return stopInstance(expected, true)
+}
+
+export async function downloadOrca() {
+  try {
+    await invoke('verify')
+    return
+  } catch (error) {
+    if (error.code !== 'invalid-installer') throw error
+  }
+  // Keep the batch command constant, including when the project path contains spaces.
+  try {
+    await run(join(system, 'cmd.exe'), ['/d', '/c', '.\\download-orca.cmd', '--for-workspace'], options)
+  } catch {
+    throw failure('download-failed')
+  }
+  await invoke('verify')
+}
+
+export async function installOrca() {
+  await invoke('install')
+}

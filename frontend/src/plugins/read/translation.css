@@ -1,0 +1,69 @@
+.read-translation {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto;
+  border-left: 1px solid var(--line); background: var(--workspace);
+  --rt-pad: clamp(12px, 1.4vw, 24px);
+}
+.read-translation :is(header, strong, button), .rt-line, .rt-size, .rt-langs, .rt-kinds, .rt-picker {
+  display: flex; align-items: center;
+}
+.read-translation header {
+  flex: none; height: 48px; padding: 0 var(--rt-pad); justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.read-translation strong { font-size: 16px; font-weight: 600; gap: 9px; }
+.rt-title { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.read-translation button {
+  font-size: 13px; border: none; background: transparent; color: inherit;
+  border-radius: 6px; justify-content: center; padding: 6px; gap: 5px;
+}
+.read-translation button:enabled:hover { background: var(--hover); }
+.read-translation button:disabled { opacity: .5; }
+.rt-options { flex: none; padding: 14px var(--rt-pad) 10px; display: grid; gap: 10px; border-bottom: 1px solid var(--line); }
+.rt-langs, .rt-picker { gap: 10px; min-width: 0; }
+.rt-langs svg { flex: none; }
+.rt-options select {
+  flex: 1; min-width: 0; width: 100%; font: inherit; font-size: 13px;
+  border: 1px solid var(--line); color: inherit; border-radius: 6px;
+  background: var(--workspace); padding: 5px; height: 34px; cursor: pointer;
+}
+.rt-kinds { border: 1px solid var(--line); border-radius: 6px; }
+.rt-kinds button { padding-inline: clamp(7px, .8vw, 16px); height: 32px; white-space: nowrap; }
+.read-translation button[aria-pressed=true] { color: var(--selected-ink); background: var(--selected); }
+.rt-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--secondary); line-height: 1.3; font-size: 12px; }
+.read-translation .rt-note button { color: var(--focus); font-size: inherit; padding: 3px 5px; margin-block: -3px; }
+.read-translation .rt-note button:hover { text-decoration: underline; }
+.read-translation .rt-note .rt-create-bot { margin-inline-start: auto; border: 1px solid var(--line); padding: 4px 8px; color: var(--foreground); }
+.rt-sections {
+  flex: 1; display: grid; grid-template-rows: minmax(110px, var(--rt-split, 50%)) 18px minmax(96px, 1fr);
+  min-height: 248px; padding: 0 var(--rt-pad); padding-bottom: 12px;
+}
+.rt-sections section { display: flex; flex-direction: column; min-height: 0; padding-top: 12px; }
+.rt-line { gap: 10px; flex: none; min-height: 30px; }
+.rt-line span { color: var(--secondary); font-size: 13px; }
+.rt-line strong { margin-right: auto; }
+.read-translation .rt-pin { border: 1px solid var(--line); padding: 4px 9px; }
+.rt-pin svg { color: var(--focus); }
+.rt-scroll { flex: 1; overflow: auto; margin-block: 12px; scrollbar-width: thin; }
+.rt-scroll p { margin: 0; font-size: 18px; line-height: 1.72; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rt-scroll .rt-input { font-size: 16px; line-height: 1.6; }
+.rt-output[data-streaming]::after {
+  content: ''; display: inline-block; width: 2px; height: 1em; margin-inline-start: 3px;
+  vertical-align: -.12em; background: var(--focus);
+}
+.rt-input:empty:before { content: '尚未选择原文'; }
+.rt-input:empty:before, .rt-message { font-size: 14px; line-height: 1.7; color: var(--secondary); }
+.rt-message { overflow-wrap: anywhere; }
+.rt-size { gap: 10px; font-size: 13px; color: var(--secondary); margin-bottom: 8px; }
+.read-translation .rt-retry { color: var(--focus); }
+.read-translation .rt-approve { background: var(--selected); color: var(--selected-ink); padding: 7px 12px; margin-top: 10px; }
+.rt-handle { display: flex; align-items: center; cursor: row-resize; touch-action: none; gap: 6px; }
+.rt-handle:before, .rt-handle:after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.rt-handle { background: linear-gradient(var(--switch-off) 0 25%, transparent 25% 75%, var(--switch-off) 75%) no-repeat center / 24px 6px; }
+.rt-handle:before { margin-right: 15px; }
+.rt-handle:after { margin-left: 15px; }
+.rt-handle:hover { --switch-off: var(--focus); }
+@media (max-width: 390px) {
+  .rt-picker { flex-direction: column; align-items: stretch; }
+  .rt-kinds button { flex: 1; }
+  .rt-picker select { flex: auto; }
+}

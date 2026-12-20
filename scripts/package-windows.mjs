@@ -1,0 +1,154 @@
+import { execFileSync } from 'node:child_process'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { packageNote } from './package-note-windows.mjs'
+
+if (process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch)) {
+  throw new Error('请使用 Windows x64 或 ARM64 的 Node.js 打包。')
+}
+const root = fileURLToPath(new URL('../', import.meta.url))
+const windows = process.env.SystemRoot
+const csc = ['Framework64', 'Framework']
+  .map(folder => join(windows, 'Microsoft.NET', folder, 'v4.0.30319', 'csc.exe')).find(existsSync)
+if (!csc) throw new Error('打包需要 Windows .NET Framework 的 C# 编译器。')
+
+const cache = join(root, '.cache')
+const release = resolve(process.env.YY_PACKAGE_DIR || join(root, 'release'))
+mkdirSync(cache, { recursive: true })
+mkdirSync(release, { recursive: true })
+const stage = mkdtempSync(join(cache, 'package-'))
+const folder = join(stage, 'YY-Research')
+const app = join(folder, 'app')
+const name = 'YY-Research-Windows-' + process.arch + '.zip'
+
+function copy(source, dest) {
+  if (!lstatSync(source).isFile()) throw Error('便携包只接受普通文件：' + source)
+  cpSync(source, dest)
+}
+function freeze(python, service, entry, options, extra = {}) {
+  const env = { ...process.env, PYINSTALLER_CONFIG_DIR: join(stage, 'pyinstaller'), PYTHONNOUSERSITE: '1' }
+  for (const key of Object.keys(env)) if (/^(?:PYTHONPATH|PYTHONHOME)$/i.test(key)) delete env[key]
+  execFileSync(python, [
+    '-B', '-s', '-m', 'PyInstaller', '--onedir', '--noupx', '--name', service, '--log-level', 'WARN',
+    '--distpath', join(app, 'runtime'), '--workpath', join(stage, 'work'), '--specpath', stage,
+    '--collect-submodules', 'uvicorn', ...options, entry,
+  ], { cwd: stage, windowsHide: true, stdio: 'inherit', env: { ...env, ...extra } })
+}
+function licenses(python, site, suffix = '') {
+  const output = join(app, 'runtime/licenses', suffix)
+  mkdirSync(output, { recursive: true })
+  const base = execFileSync(python, ['-I', '-B', '-X', 'utf8', '-c', 'import sys; print(sys.base_prefix)'], { encoding: 'utf8' }).trim()
+  copy(join(base, 'LICENSE.txt'), join(output, 'Python.txt'))
+  for (const dir of readdirSync(site).filter(name => name.endsWith('.dist-info'))) {
+    const pkg = join(site, dir)
+    cpSync(pkg, join(output, 'packages', dir), {
+      recursive: true, filter: file => file === pkg || /\\(?:licenses?|copying|notice)(?:[.-][\w.-]+)?(?:\\|$)/i.test(file),
+    })
+  }
+}
+
+try {
+  // Bundle the application and the optional form helper, never the entire checkout.
+  mkdirSync(join(app, 'runtime'), { recursive: true })
+  cpSync(process.execPath, join(app, 'runtime/node.exe'))
+  cpSync(join(dirname(process.execPath), 'LICENSE'), join(app, 'runtime/LICENSE'))
+  const include = entry => copy(join(root, entry), join(app, entry))
+  include('download-orca.cmd')
+  include('scripts/launch-yy.mjs')
+  for (const [name, files] of [
+    ['sirv', ['build.mjs']], ['@polka/url', ['build.mjs']],
+    ['mrmime', ['index.mjs', 'license']], ['totalist', ['sync/index.mjs', 'dist/index.mjs', 'license']],
+  ]) for (const file of ['package.json', ...files]) include(join('node_modules', name, file))
+  const dist = join(root, 'dist')
+  cpSync(dist, join(app, 'dist'), { recursive: true, filter: path => {
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink()) throw Error('dist 中不允许链接。')
+    const file = relative(dist, path).replaceAll('\\', '/')
+    if (stat.isDirectory()) return !file || file === 'assets' || /^pdfjs(?:\/[a-z_]+)?$/.test(file)
+    return /^(?:index\.html|[\w-]+-LICENSE[\w.-]*\.txt)$/.test(file) ||
+      /^assets\/[\w.-]+-[\w-]{8}\.(?:m?js|css|png|svg|woff2?|ttf)$/.test(file) ||
+      /^pdfjs\/(?:[a-z_]+\/)?(?:LICENSE[\w.-]*|[\w.-]+\.(?:ttf|bcmap|icc|pfb|wasm|js))$/.test(file)
+  } })
+  // The Python implementations are frozen. Only include Node worker bridges,
+  // the Windows helper and the three built-in skill descriptors alongside them.
+  for (const [dir, files] of [
+    ['', ['python-proxy.mjs', 'read-proxy.mjs', 'shared-skills.mjs', 'skill-paths.mjs',
+      'skills-proxy.mjs', 'workspace.mjs', 'write-proxy.mjs']],
+    ['orca', ['agent-diagnostics.mjs', 'bot-creator.mjs', 'bot.cjs', 'orca-bot-options.cjs',
+      'orca-commands.cjs', 'orca-images.cjs', 'orca-journal.cjs', 'orca-live-text.cjs', 'orca-live.cjs',
+      'orca-prompts.cjs', 'orca-steer.cjs', 'orca-switch.cjs', 'orca-workspace.cjs', 'project-observer.cjs',
+      'service.mjs', 'side-chat.mjs', 'skill-projects.mjs', 'skills-agent.mjs', 'status.mjs', 'windows.mjs']],
+    ['read', ['orca-bot.cjs']],
+    ['write', ['orca-journal.cjs', 'orca-prompts.cjs', 'orca-recovery.cjs', 'orca-steer.cjs',
+      'orca-switch.cjs', 'orca-tools.cjs', 'orca-workspace.cjs', 'orca-writer.cjs']],
+    ['note', ['agent-creation.mjs', 'agent-mcp.mjs', 'agent-orca.mjs', 'agent-prompt.mjs', 'agent.mjs',
+      'automation-files.mjs', 'automations.mjs', 'diary-binding.mjs', 'diary-cron.mjs', 'diary-history.mjs',
+      'diary-prompt.mjs', 'markdown-binding.mjs', 'paper-subscription.mjs', 'service.mjs',
+      'shared-skills.mjs', 'skill-binding.mjs']],
+  ]) for (const file of files) include(join('backend/src', dir, file))
+  for (const file of ['orca/windows.ps1', 'yy/skills/yy-note-read/SKILL.md',
+    'note/skills/notediscovery-markdown/SKILL.md', 'note/skills/yy-agent-diary/SKILL.md',
+    'note/skills/yy-agent-diary/scripts/diary.mjs']) include(join('backend/src', file))
+  // Keep the unpacked browser extension next to the launcher, outside the web root.
+  const helper = 'extensions/xiaoyi-form'
+  for (const file of ['manifest.json', 'content.js', 'README.md']) {
+    cpSync(join(root, helper, file), join(folder, helper, file))
+  }
+  const python = join(root, '.venv/Scripts/python.exe')
+  if (!existsSync(python)) throw new Error('请先执行 npm run setup:read -- --package。')
+  packageNote({ root, stage, app, copy, freeze, licenses })
+  freeze(python, 'yy-read', join(root, 'backend/src/serve-read.py'), [
+    '--collect-data', 'tzdata', '--hidden-import', 'anyio._backends._asyncio',
+    ...['catalog.json.gz', 'manifest.json', 'source.txt'].flatMap(file => [
+      '--add-data', join(root, 'backend/src/skills/bundled', file) + ';skills/bundled',
+    ]),
+  ])
+  licenses(python, join(root, '.venv/Lib/site-packages'))
+  cpSync(join(root, 'node_modules/vite/LICENSE.md'), join(app, 'LICENSES.md'))
+  writeFileSync(join(folder, '使用说明.txt'), '\uFEFF' + [
+    '完整解压后双击 YY-Research.exe。使用期间保留启动窗口。关闭启动窗口或按 Ctrl+C 退出。',
+    '浏览器未打开时，请访问 http://127.0.0.1:5173/ 。',
+    '五个插件均随包提供，解压后无需安装 Python、uv 或 Node.js。Orca 和 LaTeX 编译器按需另装。',
+    'Note 使用独立服务，笔记保存在 %LOCALAPPDATA%\\YY-Research\\Note。小记、只读 MCP 和每日总结按需连接本机 Orca。',
+    'Skills 可离线搜索附带的公共目录。更新目录、预览和下载需要联网。启用第三方技能前，请先检查其指令与脚本。',
+    '第三方声明见 app\\LICENSES.md、app\\dist、app\\runtime\\licenses、app\\runtime\\LICENSE 和 app\\runtime\\yy-note\\LICENSES.md。',
+    'Read 内置 Python 服务。首次打开 Read 后，可在文献库上传 PDF、双击阅读及划词翻译。',
+    'Write 可新建论文或导入 ZIP 模板。项目位于 %LOCALAPPDATA%\\YY-Research\\Write。编译需另装 TeX，请在「设置 → Write」查看。',
+    '文献和书签保存在 %LOCALAPPDATA%\\YY-Research\\Read。打开「设置 → Read」选择并配置翻译服务，保存后立即生效。',
+    '启动 Orca 后在 Read 翻译栏选「Orca · 小译」。没有同名 Bot 时可使用内置小译，也可点击创建按钮，核对信息并在 Orca 中亲自确认创建。',
+    '在 PDF 中选中文字后可以复制、高亮、创建小释或向它提问。问答可收起、逐页查看和删除。小释沿用 Orca 中的模型、权限与推理设置。',
+    '点击「创建小释」可直接填写表单。确认「连接并创建」后，YY 使用一次独立的本机配对并尝试撤销。首次对话可能计费。使用已配对的浏览器和表单助手时，也可选「使用原生表单」。',
+    '可选的「YY 小译与小释表单助手」预填名称和身份。仅小译会尝试选中「请求批准」和 Low。在 Edge 或 Chrome 扩展管理页选择「加载已解压的扩展程序」，选中 extensions\\xiaoyi-form 文件夹。安装步骤见该文件夹的 README.md。',
+    '已有小译时，右键「小译」→「Bot 设置…」→「权限」，选择「请求批准」。使用提供 Low 推理强度的模型，在 YY 中点「重新检测」。',
+    '点小译旁边的插头可切换实时译文。单独授权本机运行时配对后，新选段会按 Orca 的正文更新显示。如异常退出，可在 Orca 的「共享此电脑」中撤销。',
+    '根据 Agent 页提示下载、安装或点击「启动 Orca 后台」。后台服务仅监听 127.0.0.1:6768。',
+    'Agent 直接使用本机 Orca 自带的网页。升级 Orca 后重启后台并刷新 YY 即可。',
+    '从旧版 YY 独立网页切换过来时，可能需要重新配对一次。',
+    '看到 Connect to Orca 时，点击 Agent 顶部「连接本机 Orca」，授权当前浏览器在本机执行命令。',
+    '已有有效配对会自动复用。需要重新配对，可在「插件 → Agent」点「显示配对提示」。',
+    '如已打开 Orca 桌面端，请用「共享此电脑 → 此电脑」的访问链接手动配对。',
+    '仅在 YY 启动的本机后台需要手动配对时，才在本机 PowerShell 运行下列命令。',
+    '若安装在其他位置，请将路径替换为对应安装目录下的 resources\\bin\\orca.cmd。',
+    '& "$env:LOCALAPPDATA\\Programs\\Orca\\resources\\bin\\orca.cmd" pair --environment local --address 127.0.0.1',
+    '此命令会产生访问链接。只粘贴到你自己的 Agent 配对框，请勿将链接发给他人。',
+    '关闭或刷新网页不会停止服务。退出 YY 启动窗口时会停止本次 YY 启动的无窗口 Orca 后台。',
+    '请先保存工作并等待任务完成。独立启动、已打开桌面窗口或无法确认身份的实例会保留。',
+    '从左下角「插件 → Agent」可查看前端来源和服务状态。YY 只管理本项目启动的后台。',
+    '从左下角「设置 → Agent」可查看桌面版本，检查 Codex、Claude Code 和 Gemini CLI 的程序位置。',
+    '若路径失效，点「打开 Orca 桌面端」，在「设置 → AI 能力 → 代理」展开对应 Agent，重置「命令」后返回复检。',
+    '检测只读取本机默认配置中的启动命令并检查文件。换电脑后请在新电脑上重新检测。',
+    '停止和重启将直接结束后台进程，可能中断任务。请保存工作后再确认。',
+  ].join('\r\n'))
+  execFileSync(csc, [
+    '/nologo', '/codepage:65001', '/target:exe', '/optimize+', '/out:' + join(folder, 'YY-Research.exe'),
+    join(root, 'scripts/YY-Research.cs'),
+  ], { stdio: 'inherit' })
+  execFileSync(join(windows, 'System32/tar.exe'), ['-a', '-cf', name, 'YY-Research'], {
+    cwd: stage, stdio: 'inherit',
+  })
+  renameSync(join(stage, name), join(release, name))
+  console.log(join(release, name))
+} finally {
+  if (dirname(stage) === cache) rmSync(stage, { recursive: true, force: true })
+}

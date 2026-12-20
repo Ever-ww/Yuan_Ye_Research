@@ -1,0 +1,237 @@
+param(
+    [Parameter(Mandatory)][ValidateSet('detect', 'info', 'desktop', 'start', 'verify', 'install', 'inspect', 'stop', 'release', 'pair-target')][string]$Action,
+    [ValidatePattern('^[1-9][0-9]{0,9}-[0-9]{18,19}$')][string]$Instance
+)
+$ErrorActionPreference = 'Stop'
+$script:accessDenied = $false
+$serveArgs = @(
+    '--serve', '--serve-bind', '127.0.0.1', '--serve-port', '6768',
+    '--serve-no-pairing', '--serve-refuse-public'
+)
+
+function Test-OrcaDesktop([string]$Path) {
+    # Exclude the daemon's private copy and Microsoft's unrelated Orca.exe.
+    if ($Path -notmatch '^[A-Z]:\\.*\\Orca\.exe$' -or $Path -match '\\daemon-host-profiles\\') { return $false }
+    try {
+        $exe = Test-Path -LiteralPath $Path -PathType Leaf -ErrorAction Stop
+        if (!$exe) { return $false }
+        $asar = Join-Path (Split-Path -Parent $Path) 'resources\app.asar'
+        $present = Test-Path -LiteralPath $asar -PathType Leaf -ErrorAction Stop
+        return $present
+    } catch [System.UnauthorizedAccessException] {
+        $script:accessDenied = $true
+        return $false
+    } catch [System.Management.Automation.DriveNotFoundException] {
+        return $false
+    }
+}
+
+function Find-OrcaDesktop {
+    foreach ($directory in @(($env:LOCALAPPDATA + '\Programs'), $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432)) {
+        if (!$directory) { continue }
+        $candidate = Join-Path $directory 'Orca\Orca.exe'
+        if (Test-OrcaDesktop $candidate) { return $candidate }
+    }
+    foreach ($hive in 'HKCU:', 'HKLM:') {
+        foreach ($view in 'Software', 'Software\WOW6432Node') {
+            $key = "$hive\$view\Microsoft\Windows\CurrentVersion\Uninstall\*"
+            $apps = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue
+            foreach ($app in $apps) {
+                if ($app.DisplayName -ne 'Orca') { continue }
+                if ($app.InstallLocation -match '^[A-Z]:\\') {
+                    $candidate = [System.IO.Path]::Combine($app.InstallLocation, 'Orca.exe')
+                    if (Test-OrcaDesktop $candidate) { return $candidate }
+                }
+                if ($app.DisplayIcon) {
+                    $candidate = ($app.DisplayIcon -replace ',\s*-?\d+$', '').Trim('"')
+                    if (Test-OrcaDesktop $candidate) { return $candidate }
+                }
+            }
+        }
+    }
+}
+
+function Test-OrcaSignature([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf -ErrorAction SilentlyContinue)) { return $false }
+    try {
+        $signature = Get-AuthenticodeSignature -LiteralPath $Path
+        $simpleName = [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName
+        return $signature.Status -eq 'Valid' -and
+            $signature.SignerCertificate.GetNameInfo($simpleName, $false) -eq 'SignPath Foundation' -and
+            (Get-Item -LiteralPath $Path).VersionInfo.ProductName -eq 'Orca'
+    } catch {
+        # A damaged or locked copy should not block a verified replacement.
+        return $false
+    }
+}
+
+function Get-OrcaDesktopVersion([string]$Path) {
+    # The desktop EXE can report 1.4.0.0 for multiple releases. Read the exact
+    # version from its signed companion launcher without running the CLI.
+    $launcher = Join-Path (Split-Path -Parent $Path) 'resources\bin\orca.exe'
+    if (!(Test-OrcaSignature $launcher)) { return $null }
+    $version = (Get-Item -LiteralPath $launcher -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+    if ($version.Length -le 64 -and $version -cmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.+-]+)?\z') {
+        return $version
+    }
+    return $null
+}
+
+function Start-OrcaProgram([string]$Path, [switch]$Serve) {
+    $launch = @{
+        FilePath = $Path
+        WorkingDirectory = Split-Path -Parent $Path
+        PassThru = $true
+    }
+    if ($Serve) {
+        # Native serve mode skips the desktop UI. Only the user's existing pairings apply.
+        $launch.ArgumentList = $serveArgs
+        $launch.WindowStyle = 'Hidden'
+    }
+    # Editor terminals can otherwise make Electron run as Node instead of starting Orca.
+    $inherited = $env:ELECTRON_RUN_AS_NODE
+    try {
+        $env:ELECTRON_RUN_AS_NODE = $null
+        return Start-Process @launch
+    } finally {
+        $env:ELECTRON_RUN_AS_NODE = $inherited
+    }
+}
+
+function Get-OrcaInstanceId($Process) {
+    return '{0}-{1}' -f $Process.Id, $Process.StartTime.ToUniversalTime().Ticks
+}
+
+function Test-OrcaServeCommand($Server) {
+    # Compare the exact launch flags locally. PowerShell can append a trailing space.
+    $line = (Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($Server.Id)" -Property CommandLine).CommandLine
+    $flags = $serveArgs -join ' '
+    $expected = @('"' + $Server.Path + '" ' + $flags; $Server.Path + ' ' + $flags)
+    return $line -and $line.Trim() -in $expected
+}
+
+function Get-OrcaPairTarget {
+    # --address only sets the advertised address. Pairing an unpinned desktop
+    # can widen its listener, so verify the fixed serve binding before calling the CLI.
+    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 6768 -ErrorAction Stop)
+    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1') { exit 18 }
+    $server = Get-Process -Id $listeners[0].OwningProcess -ErrorAction Stop
+    if ($server.ProcessName -ne 'Orca' -or $server.SessionId -ne $session) { exit 18 }
+    $null = $server.Handle
+    $path = Find-OrcaDesktop
+    if (!$path -and $script:accessDenied) { exit 15 }
+    if (!$path -or $server.Path -ne $path) { exit 18 }
+    if (!(Test-OrcaServeCommand $server)) { exit 18 }
+    $launcher = Join-Path (Split-Path -Parent $path) 'resources\bin\orca.exe'
+    if (!(Test-OrcaSignature $path) -or !(Test-OrcaSignature $launcher)) { exit 12 }
+    if ($server.HasExited) { exit 18 }
+    [pscustomobject]@{ launcher = $launcher; instance = Get-OrcaInstanceId $server }
+}
+
+function Get-ManagedOrca {
+    if (!$Instance) { return }
+    $ownerId = [int]($Instance.Split('-')[0])
+    $server = Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+    if (!$server -or $server.ProcessName -ne 'Orca' -or $server.SessionId -ne $session) { return }
+    # Keep a handle to this particular process across checks and termination, even if its PID is reused.
+    $null = $server.Handle
+    if ((Get-OrcaInstanceId $server) -ne $Instance -or [long]$server.MainWindowHandle -ne 0) { return }
+    if ($server.Path -ne (Find-OrcaDesktop) -or !(Test-OrcaSignature $server.Path)) { return }
+
+    if (!(Test-OrcaServeCommand $server)) { return }
+    # Closing YY immediately after Start can precede Electron binding its listener.
+    # Wait only for the original launch window. Never retry a termination.
+    $deadline = $server.StartTime.ToUniversalTime().AddSeconds(30)
+    do {
+        $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 6768 })
+        if ($listeners.Count -or $Action -ne 'release' -or [DateTime]::UtcNow -ge $deadline) { break }
+        if ($server.HasExited) { return }
+        Start-Sleep -Milliseconds 300
+    } while ($true)
+    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or
+        $listeners[0].OwningProcess -ne $ownerId) { return }
+    $server.Refresh()
+    if (!$server.HasExited -and [long]$server.MainWindowHandle -eq 0) { return $server }
+}
+
+function Find-OrcaInstaller {
+    $downloads = Join-Path $env:USERPROFILE 'Downloads'
+    $defaultPath = Join-Path $downloads $asset
+    if (Test-OrcaSignature $defaultPath) { return $defaultPath }
+    # download-orca.cmd gives the replacement a unique name if the default is occupied.
+    $copies = Get-ChildItem -LiteralPath $downloads -File -Filter "YY-*-*-$asset" -ErrorAction SilentlyContinue
+    foreach ($copy in $copies) {
+        if (Test-OrcaSignature $copy.FullName) { return $copy.FullName }
+    }
+}
+
+$architecture = $env:PROCESSOR_ARCHITECTURE
+if ($env:PROCESSOR_ARCHITEW6432) { $architecture = $env:PROCESSOR_ARCHITEW6432 }
+$asset = switch ($architecture) {
+    'AMD64' { 'orca-windows-setup.exe' }
+    'ARM64' { 'orca-windows-setup-arm64.exe' }
+}
+if (!$asset -and $Action -ne 'detect') { exit 10 }
+
+if ($Action -eq 'verify' -or $Action -eq 'install') {
+    $installer = Find-OrcaInstaller
+    if (!$installer) { exit 13 }
+    if ($Action -eq 'install') {
+        $setup = Start-OrcaProgram $installer
+        # Do not wait for the Orca app if the wizard starts it on completion.
+        $setup.WaitForExit()
+        if ($setup.ExitCode -ne 0) { exit 14 }
+    }
+    exit 0
+}
+
+$session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+if ($Action -eq 'pair-target') {
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    try { Get-OrcaPairTarget | ConvertTo-Json -Compress } catch { exit 18 }
+    exit 0
+}
+if ($Action -in 'inspect', 'stop', 'release') {
+    $managed = Get-ManagedOrca
+    if (!$managed) { exit 16 }
+    if ($Action -in 'stop', 'release') {
+        # No desktop window or attached Ctrl+C console. End this process only, never a tree.
+        $managed.Kill()
+        if (!$managed.WaitForExit(10000)) { exit 17 }
+        if (Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 6768 }) { exit 17 }
+    }
+    exit 0
+}
+$candidates = @(Get-Process -Name Orca -ErrorAction SilentlyContinue |
+    Where-Object { $_.SessionId -eq $session -and (Test-OrcaDesktop $_.Path) })
+# The crash handler can outlive the desktop, using the very same executable.
+# Once the web probe has failed, only an actual window should block a relaunch.
+$active = $candidates | Where-Object { [long]$_.MainWindowHandle -ne 0 } | Select-Object -First 1
+$executable = if ($active) { $active.Path } else { Find-OrcaDesktop }
+if (!$executable -and $candidates.Count) { $executable = $candidates[0].Path }
+if (!$executable -and $script:accessDenied) { exit 15 }
+if ($Action -eq 'detect') {
+    [pscustomobject]@{
+        supported = [bool]$asset
+        running = [bool]$active
+        installed = [bool]$executable
+        downloaded = $asset -and !$executable -and [bool](Find-OrcaInstaller)
+    } | ConvertTo-Json -Compress
+    exit 0
+}
+if ($active -and $Action -eq 'start') { exit 0 }
+if ($executable -and !(Test-OrcaSignature $executable)) { exit 12 }
+if ($Action -eq 'info') {
+    $version = $null
+    if ($executable) { $version = Get-OrcaDesktopVersion $executable }
+    [pscustomobject]@{ installed = [bool]$executable; version = $version } | ConvertTo-Json -Compress
+    exit 0
+}
+if (!$executable) { exit 11 }
+if ($Action -eq 'desktop') {
+    # Orca handles activating the desktop of an existing serve instance.
+    $null = Start-OrcaProgram $executable
+    exit 0
+}
+$launched = Start-OrcaProgram $executable -Serve
+Get-OrcaInstanceId $launched

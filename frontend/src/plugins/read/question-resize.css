@@ -1,0 +1,35 @@
+/* Adapt the header to the actual bubble width even in a wide PDF pane. */
+.rq-bubble { container-type: inline-size; }
+.rq-bubble[data-sized] .rq-card { flex: 1; min-height: 0; }
+.rq-bubble[data-sized] .rq-scroll { flex: 1; max-height: none; }
+.rq-bubble[data-sized] .rq-scroll[hidden] ~ .rq-compose { display: flex; flex-direction: column; flex: 1; }
+.rq-bubble[data-sized] .rq-scroll[hidden] ~ .rq-compose .rq-field { flex: 1; }
+.rq-bubble[data-sized] .rq-scroll[hidden] ~ .rq-compose textarea { align-self: stretch; max-height: none; }
+.rq-bubble [data-resize] {
+  position: absolute;
+  user-select: none;
+  touch-action: none;
+  width: 15px;
+  height: 15px;
+}
+.rq-bubble [data-resize^=n] { top: -6px; }
+.rq-bubble [data-resize^=s] { bottom: -6px; }
+.rq-bubble [data-resize$=e] { right: -6px; }
+.rq-bubble [data-resize$=w] { left: -6px; }
+.rq-bubble :is([data-resize=n], [data-resize=s]) { left: 9px; right: 9px; height: 9px; width: auto; }
+.rq-bubble :is([data-resize=e], [data-resize=w]) { top: 9px; bottom: 9px; width: 9px; height: auto; }
+.rq-bubble [data-resize=se]::after {
+  position: absolute;
+  content: '';
+  width: 9px;
+  height: 9px;
+  bottom: 10px;
+  right: 10px;
+  background: linear-gradient(135deg, transparent 45%, currentColor 45% 55%, transparent 55% 70%, currentColor 70% 80%, transparent 80%);
+  color: var(--secondary);
+  opacity: .5;
+}
+.rq-bubble:is([data-resizing], :has([data-resize]:hover)) [data-resize=se]::after {
+  color: var(--focus);
+  opacity: 1;
+}

@@ -1,0 +1,221 @@
+import icon from './icon.svg?url'
+import './style.css'
+import { mountPairing } from './pairing'
+import { orcaWeb, serviceChanged, submitAction, type Operation, type OrcaStatus } from './service'
+
+const labels = { start: '启动 Orca 后台', download: '下载 Orca', install: '安装 Orca' }
+type Action = keyof typeof labels
+const progress = {
+  start: ['正在启动 Orca 后台', '服务就绪后将自动打开 Orca，复用已保存的配对。'],
+  stop: ['正在停止 Orca 后台', '停止后，你可以随时重新启动。'],
+  restart: ['正在重启 Orca 后台', '本机服务就绪后，YY 将自动连接。'],
+  download: ['正在下载 Orca', '安装包将保存到 Windows 的“下载”文件夹。'],
+  install: ['正在安装 Orca', '请在 Orca 安装向导中完成安装。YY 会自动检测安装结果。'],
+}
+
+export function mount(container: HTMLElement): () => void {
+  const panel = document.createElement('div')
+  panel.className = 'orca-panel'
+  panel.innerHTML = `
+    <div class="orca-status">
+      <div class="orca-status-card" data-guide="agent-status">
+        <div class="orca-status-header">
+          <div class="orca-status-icon"><img alt="" /></div>
+          <div role="status">
+            <h2 class="orca-status-title">正在检测本机 Orca</h2>
+            <p class="orca-status-detail">正在检查安装和运行状态。</p>
+          </div>
+        </div>
+        <div class="orca-error" hidden>
+          <span role="alert"></span>
+          <a href="https://orca.dev/download" target="_blank" rel="noreferrer" hidden>前往官网下载</a>
+        </div>
+        <div class="orca-actions" hidden>
+          <button type="button" class="orca-retry">重新检测</button>
+          <button type="button" class="orca-primary" data-guide="agent-start" hidden></button>
+        </div>
+      </div>
+    </div>`
+  panel.querySelector('img')!.src = icon
+  const status = panel.querySelector<HTMLElement>('.orca-status')!
+  const title = panel.querySelector<HTMLElement>('.orca-status-title')!
+  const detail = panel.querySelector<HTMLElement>('.orca-status-detail')!
+  const errorBox = panel.querySelector<HTMLElement>('.orca-error')!
+  const errorText = errorBox.querySelector('span')!
+  const official = errorBox.querySelector('a')!
+  const actions = panel.querySelector<HTMLElement>('.orca-actions')!
+  const retry = panel.querySelector<HTMLButtonElement>('.orca-retry')!
+  const primary = panel.querySelector<HTMLButtonElement>('.orca-primary')!
+  let frame: HTMLIFrameElement | undefined
+  const workspace = document.createElement('div')
+  workspace.className = 'orca-workspace'
+  workspace.dataset.guide = 'agent-online'
+  workspace.hidden = true
+  panel.append(workspace)
+  const disposePairing = mountPairing(workspace, url => {
+    if (!frame || workspace.hidden) throw new Error('Orca offline')
+    // Only changing the current hash would not re-run Orca's startup logic.
+    // Navigate a fresh blank frame without retaining the offer in a DOM attribute.
+    const next = createFrame()
+    workspace.append(next)
+    try {
+      if (!next.contentWindow) throw new Error('Missing frame')
+      next.contentWindow.location.replace(url)
+    } catch (error) {
+      next.remove()
+      throw error
+    }
+    frame.remove()
+    frame = next
+  })
+  let action: Action | undefined
+  let request: AbortController | undefined
+  let checkAgain = false
+  let timer: number
+  let failed: { action: Action; message: string } | undefined
+
+  function show(heading: string, description: string, next?: Action, error?: string) {
+    workspace.hidden = true
+    if (frame) frame.hidden = true
+    status.hidden = false
+    if (title.textContent !== heading) title.textContent = heading
+    if (detail.textContent !== description) detail.textContent = description
+    action = next
+    if (failed?.action !== next) failed = undefined
+    const message = failed?.message || error || ''
+    if (errorText.textContent !== message) errorText.textContent = message
+    errorBox.hidden = !message
+    official.hidden = next !== 'download'
+    actions.hidden = false
+    primary.hidden = !next
+    primary.textContent = next ? labels[next] : ''
+  }
+
+  function showProgress(operation: Operation) {
+    const [heading, description] = progress[operation]
+    show(heading, description)
+    actions.hidden = true
+  }
+
+  function createFrame() {
+    const child = document.createElement('iframe')
+    child.className = 'orca-frame'
+    child.title = 'Orca Agent 工作区'
+    child.referrerPolicy = 'no-referrer'
+    child.allow = ['clipboard-read', 'clipboard-write', 'microphone', 'fullscreen']
+      .map(feature => feature + ' ' + orcaWeb.origin)
+      .join('; ')
+    return child
+  }
+
+  function connect() {
+    if (frame && !frame.hidden) return
+    // Keep the same document across service restarts so Orca can reconnect with the draft intact.
+    if (!frame) {
+      frame = createFrame()
+      frame.src = orcaWeb.href
+      workspace.append(frame)
+    }
+    workspace.hidden = false
+    frame.hidden = false
+    failed = undefined
+    status.hidden = true
+    panel.dispatchEvent(new CustomEvent('agent:ready', { bubbles:true }))
+  }
+
+  function render(state: OrcaStatus) {
+    if (state.operation === 'stop' || state.operation === 'restart') {
+      showProgress(state.operation)
+    } else if (state.available) {
+      connect()
+    } else if (state.operation) {
+      showProgress(state.operation)
+    } else if (state.running) {
+      show('等待 Orca 网页服务', '检测到已打开的 Orca 窗口。服务就绪后将自动连接。如需仅在后台运行，请先退出桌面端。', undefined, state.error)
+    } else if (!state.supported) {
+      show('未连接到 Orca', '请在本机启动 Orca。自动下载和启动支持 Windows x64 和 ARM64。', undefined, state.error)
+    } else if (state.installed) {
+      show('Orca 已安装', '仅启动后台服务，不打开 Orca 窗口。关闭网页后服务继续运行，关闭 YY 启动窗口时服务会停止。', 'start', state.error)
+    } else if (state.downloaded) {
+      show('Orca 已下载', '安装包已保存到“下载”文件夹。请打开安装向导完成安装。', 'install', state.error)
+    } else {
+      show('本机尚未安装 Orca', 'Agent 需要 Orca 提供本机服务。点击下载适用于这台电脑的 Windows 安装包。', 'download', state.error)
+    }
+  }
+
+  async function refresh(submit?: Action) {
+    if (request && !submit) return
+    window.clearTimeout(timer)
+    request?.abort()
+    const current = new AbortController()
+    request = current
+    const signal = () => AbortSignal.any([current.signal, AbortSignal.timeout(10000)])
+    let delay = 5000
+    try {
+      if (submit) {
+        showProgress(submit)
+        const error = await submitAction(submit, signal())
+        if (error) failed = { action: submit, message: error }
+        if (current.signal.aborted) return
+      }
+      const response = await fetch('/api/orca/status', { cache: 'no-store', signal: signal() })
+      if (!response.ok) {
+        const result = await response.json()
+        if (current.signal.aborted) return
+        if (result.code === 'access-denied') {
+          show('无法检查 Orca 安装目录', result.error)
+          return
+        }
+        throw new Error('YY status unavailable')
+      }
+      const state: OrcaStatus = await response.json()
+      if (current.signal.aborted) return
+      if (typeof state?.available !== 'boolean') throw new Error('Invalid status result')
+      render(state)
+      if (state.operation) delay = 1500
+      else if (state.available) delay = 20000
+      else if (state.running) delay = 1500
+    } catch {
+      // Losing the YY status endpoint should never tear down an active Orca session.
+      if (!current.signal.aborted && (!frame || frame.hidden)) {
+        show('无法检测本机 Orca', '请确认 YY 本机服务正在运行，然后重新检测。')
+      }
+    } finally {
+      if (!current.signal.aborted) {
+        request = undefined
+        timer = window.setTimeout(checkVisible, checkAgain ? 0 : delay)
+        checkAgain = false
+      }
+    }
+  }
+
+  function checkVisible() {
+    if (!document.hidden && panel.getClientRects().length) void refresh()
+  }
+
+  function onServiceChange() {
+    if (request) checkAgain = true
+    else checkVisible()
+  }
+
+  primary.addEventListener('click', () => { if (action) void refresh(action) })
+  retry.addEventListener('click', () => {
+    failed = undefined
+    void refresh()
+  })
+  document.addEventListener('visibilitychange', checkVisible)
+  serviceChanged.addEventListener('change', onServiceChange)
+  const observer = new IntersectionObserver(checkVisible)
+  container.append(panel)
+  observer.observe(panel)
+  void refresh()
+  return () => {
+    disposePairing()
+    request?.abort()
+    window.clearTimeout(timer)
+    document.removeEventListener('visibilitychange', checkVisible)
+    serviceChanged.removeEventListener('change', onServiceChange)
+    observer.disconnect()
+    panel.remove()
+  }
+}

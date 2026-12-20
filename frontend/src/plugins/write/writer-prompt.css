@@ -1,0 +1,13 @@
+.ww .wa-prompt {
+  --prompt-accent: var(--ww-blue);
+  --prompt-header: var(--ww-bar);
+  --prompt-border: var(--ww-border);
+}
+.ww-project[data-mode=refine] .wa-prompt { margin: 0 11px 6px; max-height: min(42vh, 360px); }
+@container writer (max-width: 360px) {
+  .ww .wa-prompt { margin-inline: 6px; }
+}
+@media (max-height: 560px) {
+  .ww-assistant:has(.wa-prompt:not([hidden])) { overflow: auto; }
+  .ww-project[data-mode=refine] .ww-assistant { max-height: 78vh; }
+}

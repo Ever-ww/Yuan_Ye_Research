@@ -1,0 +1,189 @@
+.yy-pdf-reader {
+  container-type: inline-size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  color: var(--foreground);
+  background: var(--workspace);
+  font-size: 14px;
+  --pdf-paper-bed: light-dark(#e9edf2, #282b30);
+  --pdf-shadow: 0 4px 16px rgb(15 23 42 / 13%), 0 1px 3px rgb(15 23 42 / 8%);
+}
+
+.yy-pdf-reader button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  min-width: 28px;
+  padding: 0 5px;
+  background: none;
+  color: inherit;
+  border: 0;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.yy-pdf-reader button:enabled:hover { background: var(--hover); }
+.yy-pdf-reader button:is([aria-expanded=true], [aria-pressed=true]) { background: var(--selected); color: var(--selected-ink); }
+.yy-pdf-reader button:disabled { opacity: .45; }
+.yy-pdf-reader svg { width: 17px; height: 17px; stroke-width: 1.8; flex-shrink: 0; }
+.yy-pdf-reader input {
+  min-width: 0;
+  background: var(--workspace);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.yy-pdf-toolbar, .yy-pdf-toolbar > div, .yy-pdf-search, .yy-pdf-index > div:first-child {
+  display: flex;
+  align-items: center;
+}
+.yy-pdf-toolbar {
+  justify-content: space-between;
+  padding: 0 15px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.yy-pdf-toolbar [data-action="index"] { font-size: 15px; }
+.yy-pdf-toolbar [data-action="index"] svg { width: 20px; height: 20px; }
+.yy-pdf-toolbar [data-action="star"][aria-pressed=true] svg { fill: currentColor; }
+.yy-pdf-toolbar [data-action="find"] { border: 1px solid var(--line); }
+.yy-pdf-rule { width: 1px; height: 17px; margin: 0 9px; background: var(--line); }
+.yy-pdf-toolbar input { width: 4.3ch; padding: 1px 3px; margin: 0 5px; text-align: center; }
+.yy-pdf-total { margin-right: 5px; }
+.yy-pdf-zoom { min-width: 6ch; }
+
+.yy-pdf-stage { position: relative; min-height: 0; min-width: 0; }
+.yy-pdf-scroller {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--pdf-paper-bed);
+}
+.yy-pdf-scroller:focus-visible { outline-offset: -2px; }
+.yy-pdf-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  padding: 12px;
+}
+.yy-pdf-page {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color-scheme: only light;
+  background: white;
+  box-shadow: 0 3px 12px rgb(19 27 42 / 16%), 0 0 2px rgb(19 27 42 / 8%);
+}
+.yy-pdf-page canvas { display: block; width: 100%; height: 100%; user-select: none; }
+
+/* PDF.js 6 TextLayer emits font metrics as CSS properties. Keep its transforms
+   scoped to Read instead of loading global viewer styles into the YY host. */
+.yy-pdf-page .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  transform-origin: 0 0;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+}
+.yy-pdf-page .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.yy-pdf-page .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.yy-pdf-page .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.yy-pdf-page .textLayer :is(span,br) {
+  position: absolute;
+  transform-origin: left top;
+  white-space: pre;
+  color: transparent;
+  font-size: calc(var(--font-height, 0px) * var(--total-scale-factor) * var(--min-font-size));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+  user-select: text;
+  cursor: text;
+}
+.yy-pdf-page .textLayer ::selection { background: rgb(69 145 244 / 25%); }
+.yy-pdf-page:has(.yy-pdf-selection) .textLayer ::selection { background: transparent; }
+.yy-pdf-selection i, .yy-pdf-match i {
+  position: absolute;
+  pointer-events: none;
+  background: rgb(69 145 244 / 27%);
+  mix-blend-mode: multiply;
+}
+.yy-pdf-match i { background: rgb(255 184 33 / 55%); }
+
+.yy-pdf-index, .yy-pdf-search, .yy-pdf-notice {
+  position: absolute;
+  z-index: 1;
+  padding: 6px;
+  background: var(--workspace);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--pdf-shadow);
+}
+.yy-pdf-index {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 16px);
+  top: 8px;
+  left: 8px;
+  width: min(300px, 100% - 16px);
+}
+.yy-pdf-index > div:first-child { gap: 3px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.yy-pdf-index > div:first-child button { padding-inline: 12px; }
+.yy-pdf-index [data-action=closeIndex] { margin-left: auto; }
+.yy-pdf-outline, .yy-pdf-bookmarks { overflow: auto; padding: 8px 4px; color: var(--secondary); }
+.yy-pdf-index :is(.yy-pdf-outline,.yy-pdf-bookmarks) button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-align: left;
+  color: var(--foreground);
+  text-overflow: ellipsis;
+}
+.yy-pdf-search { right: 8px; top: 8px; max-width: calc(100% - 16px); }
+.yy-pdf-search input { flex: 1; height: 28px; padding: 0 6px; }
+.yy-pdf-search span { color: var(--secondary); font-size: 12px; white-space: nowrap; margin-inline: 5px; }
+.yy-pdf-notice {
+  bottom: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--secondary);
+  pointer-events: none;
+}
+
+@container (max-width: 520px) {
+  .yy-pdf-toolbar { min-height: 42px; padding: 0 4px; font-size: 13px; }
+  .yy-pdf-toolbar [data-action=index] { font-size: 0; gap: 0; }
+  .yy-pdf-rule { margin-inline: 3px; }
+  .yy-pdf-toolbar button { min-width: 24px; padding: 0 3px; }
+}
+@container (max-width: 355px) {
+  .yy-pdf-toolbar { display: grid; grid-template-columns: 1fr auto; row-gap: 2px; padding-block: 3px; }
+  .yy-pdf-toolbar > div:nth-child(2) { grid-row: 2; grid-column: 1 / -1; justify-content: center; }
+  .yy-pdf-toolbar [data-action=index] { font-size: 13px; gap: 6px; }
+}

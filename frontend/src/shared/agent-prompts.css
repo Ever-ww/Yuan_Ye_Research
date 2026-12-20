@@ -1,0 +1,133 @@
+.wa-prompt[hidden] { display: none; }
+.wa-prompt {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: min(130px, 24vh);
+  max-height: min(42vh, 410px);
+  margin: 8px 14px 0;
+  border: 1px solid var(--prompt-border, var(--line));
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--workspace);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  user-select: text;
+}
+.wa-prompt-title, .wa-prompt-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+.wa-prompt-title { background: color-mix(in srgb, var(--prompt-header, var(--hover)) 52%, var(--workspace)); }
+.wa-prompt-title svg { color: var(--prompt-accent, var(--focus)); }
+.wa-prompt-title small { margin-left: auto; }
+.wa-prompt fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+/* Let the card constrain its scrolling body directly. The fieldset still
+   disables every control together while the user's response is in flight. */
+.wa-prompt-fields { display: contents; }
+.wa-prompt:not(:has(.wa-prompt-fields)) { min-height: auto; }
+.wa-prompt-body {
+  padding: 10px 12px;
+  min-height: 70px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  scroll-padding-block: 10px;
+}
+.wa-prompt-body :is(legend, strong, p, pre, small, .wa-pick span) {
+  display: block;
+  white-space: pre-wrap;
+  margin: 0;
+  max-width: 100%;
+}
+.wa-prompt-body :is(p, pre, .wa-decision-info) { margin-top: 6px; }
+.wa-prompt-body pre {
+  background: var(--hover);
+  color: var(--foreground);
+  border-radius: 6px;
+  padding: 8px;
+  font: 12px/1.55 Consolas, monospace;
+  tab-size: 2;
+}
+.wa-prompt-body legend { font-weight: 600; padding: 0 0 6px; }
+.wa-prompt-body legend small { font-weight: 400; margin-bottom: 2px; }
+.wa-prompt-body .wa-question + .wa-question { margin-top: 14px; }
+.wa-pick {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+  border-radius: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.wa-pick input { margin: 3px 0 0; flex: none; accent-color: var(--prompt-accent, var(--focus)); }
+.wa-pick span { min-width: 0; }
+.wa-pick:hover { background: var(--hover); }
+.wa-pick + .wa-pick { margin-top: 2px; }
+.wa-pick:has(:checked) { background: var(--selected); color: var(--selected-ink); }
+.wa-prompt small { color: var(--secondary); font-size: 12px; }
+.wa-prompt svg { flex-shrink: 0; }
+.wa-prompt textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--workspace);
+  min-width: 0;
+  border: 1px solid var(--prompt-border, var(--line));
+  border-radius: 7px;
+  padding: 6px 9px;
+  display: block;
+  field-sizing: content;
+  margin-top: 6px;
+  width: 100%;
+  max-height: 110px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.wa-prompt-actions {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  background: var(--workspace);
+}
+.wa-prompt-actions span { margin-right: auto; color: var(--secondary); }
+.wa-prompt-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  padding-inline: 8px;
+  min-height: 30px;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 4px;
+}
+.wa-prompt-actions button.outline { border: 1px solid var(--prompt-border, var(--line)); }
+.wa-prompt-actions button:enabled:hover { background: var(--hover); }
+.wa-prompt-actions button.primary {
+  color: var(--workspace);
+  background: var(--foreground);
+  padding-inline: 13px;
+}
+.wa-prompt-actions button.primary:enabled:hover { background: color-mix(in srgb, var(--foreground) 84%, var(--workspace)); }
+.wa-prompt-actions button:disabled { opacity: .48; cursor: default; }
+.wa-prompt-info { flex: none; color: var(--secondary); padding: 8px 12px; }
+.wa-prompt-info:empty { display: none; }
+.wa-prompt-info.error { color: light-dark(#b12328,#ffaba7); }
+@container (max-width: 360px) {
+  .wa-prompt { margin-inline: 6px; }
+  .wa-prompt-body, .wa-prompt-title, .wa-prompt-actions { padding: 8px; }
+}

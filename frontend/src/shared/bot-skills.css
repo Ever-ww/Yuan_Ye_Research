@@ -1,0 +1,37 @@
+.yy-bot-skills {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding-block: 10px;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+  grid-template-columns: minmax(0, 1fr);
+}
+.yy-bs-heading { font-weight: 600; }
+.yy-bs-source, .yy-bs-builtin {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.yy-bs-source {
+  max-height: 220px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.yy-bs-row {
+  display: grid;
+  grid-template-columns: minmax(84px, 23%) minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.yy-bs-label, .yy-bs-muted { color: var(--secondary); }
+.yy-bs-items { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.yy-bs-item { width: fit-content; min-width: 0; max-width: 100%; padding: 1px 6px; background: var(--hover); border-radius: 4px; }
+.yy-bs-problem { color: light-dark(#a33827, #ffc2ba); }
+.yy-bs-item .yy-bs-problem { display: inline; margin-left: 6px; }
+@media (max-width: 420px) {
+  .yy-bs-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

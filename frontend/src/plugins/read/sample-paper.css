@@ -1,0 +1,7 @@
+.read-example .rt-sections hr { align-self: center; width: 100%; border: 0; border-top: 1px solid var(--line); }
+.read-example .rt-note { line-height: 1.6; }
+@media (max-width: 840px) {
+  .read-example .rt-options { display: none; }
+  .read-example .rt-sections { min-height: 0; }
+  .read-example .rt-scroll p { font-size: 15px; }
+}
