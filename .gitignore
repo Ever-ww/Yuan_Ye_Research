@@ -9,6 +9,8 @@ test-results/
 /.npmrc
 /tmp/
 *.log
+*.jsonl
+*.jsonl.[123]
 *.sqlite
 *.sqlite3
 *.db

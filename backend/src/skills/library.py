@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
 
 from yy import skill_library
+from yy.diagnostics import log_event, span
 from yy.shared_skills import SharedSkills, bound_consumers
 from yy.skill_sources import MAX_INSTRUCTIONS, MAX_SIZE, Source, github_url, require, safe_name
 from . import github
@@ -312,6 +313,9 @@ def router(data: Path, index: Index | None = None):
         with lock:
             lookup(body)
             session.reviewed.update((item["path"], item["version"]) for item in items)
+        if batch:
+            log_event("skills", "library.preview", level="warn" if errors else "info",
+                      total=len(paths), done=len(items), errors=len(errors))
         return {"items": items, "errors": errors}
 
     @routes.post("/preview")
@@ -351,19 +355,22 @@ def router(data: Path, index: Index | None = None):
 
     @routes.post("/install")
     async def install(body: Install, request: Request):
-        session = lookup(body, reviewed=True)
-        info, files = await run_in_threadpool(_selected, session, body.path, store)
-        if await request.is_disconnected():
-            raise HTTPException(409, "下载已取消。")
+        with span("skills", "library.install") as metrics:
+            session = lookup(body, reviewed=True)
+            info, files = await run_in_threadpool(_selected, session, body.path, store)
+            metrics["files"] = len(files)
+            if await request.is_disconnected():
+                metrics["cancelled"] = True
+                raise HTTPException(409, "下载已取消。")
 
-        def commit():
-            with lock:
-                lookup(body, reviewed=True)
-                require(info["version"] == body.version)
-                skill_library.save(store, info, files)
+            def commit():
+                with lock:
+                    lookup(body, reviewed=True)
+                    require(info["version"] == body.version)
+                    skill_library.save(store, info, files)
 
-        await run_in_threadpool(commit)
-        return {"ok": True, "name": info["name"], "version": info["version"]}
+            await run_in_threadpool(commit)
+            return {"ok": True, "name": info["name"], "version": info["version"]}
 
     @routes.post("/check")
     def check(body: Version):

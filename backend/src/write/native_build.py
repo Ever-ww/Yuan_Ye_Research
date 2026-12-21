@@ -9,6 +9,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from yy.diagnostics import log_event
+
 from . import build_feedback, compiler, manuscript as ms, tex
 
 
@@ -156,8 +158,8 @@ def observe(store, uid, project, *, baseline=False, engine=None):
         temp = marker.with_suffix(".tmp")
         temp.write_text(json.dumps(config), encoding="utf-8")
         temp.replace(marker)
-    except (HTTPException, OSError, tex.BuildError):
+    except (HTTPException, OSError, tex.BuildError) as exc:
         # A compiler may still be creating or replacing a file. Never block
         # editing or replace a valid preview with partial or redirected bytes.
-        pass
+        log_event("write", "compile.observe.deferred", level="debug", error=exc)
     return compiler.build_key(base)

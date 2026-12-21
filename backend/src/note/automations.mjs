@@ -6,6 +6,7 @@ import { journal, localDate, validDate } from './automation-files.mjs'
 import { createDiaryCron } from './diary-cron.mjs'
 import { diaryPrompt } from './diary-prompt.mjs'
 import { createPaperSubscription } from './paper-subscription.mjs'
+import { diagnose, traceHeaders, withTrace } from '../yy/diagnostics.mjs'
 import { diaryIndex, diaryPlan } from './skills/yy-agent-diary/scripts/diary.mjs'
 
 const defaults = { initialized: false, papers: true, enabled: false, time: '22:00' }
@@ -44,12 +45,15 @@ export async function createNoteAutomations({ events, data, getPort, getTranspor
     const updated = await stamp()
     if (updated !== lastIndex) {
       const response = await fetch('http://127.0.0.1:' + await getPort() + '/api/notes?refresh=true',
-        { redirect: 'error', signal: AbortSignal.timeout(5000) })
+        { headers: traceHeaders(), redirect: 'error', signal: AbortSignal.timeout(5000) })
       await response.body?.cancel()
       if (!response.ok) throw Error('refresh')
       lastIndex = updated
     }
-  } catch { warning = '请检查个人笔记中的 Agent日记目录和索引。' }
+  } catch (error) {
+    diagnose('note', 'diary.index.error', { error }, 'warn')
+    warning = '请检查个人笔记中的 Agent日记目录和索引。'
+  }
   // The preference survives outages. Only a confirmed, unambiguous local
   // Bot can register a subscription. Its creation time is the import boundary.
   let looking, timer, cachedTransport, recovery
@@ -145,6 +149,7 @@ export async function createNoteAutomations({ events, data, getPort, getTranspor
     const due = new Date().toTimeString().slice(0, 5) >= diary.time
     if (!closed && !saving && config.enabled && pending.some(date => date < today || due)) {
       const run = await cron.runNow(session)
+      diagnose('note', 'diary.catchup', { count: pending.length, dispatched: run.triggered, ok: run.state === 'ready' })
       if (run.state !== 'ready') warning = run.hint || '无法核对日记补记状态。'
     }
   }
@@ -153,12 +158,15 @@ export async function createNoteAutomations({ events, data, getPort, getTranspor
   // check catches both creation and deletion, while uploads stay event-driven.
   function refreshBot() {
     if (closed || saving || recovery) return
-    recovery = detect(true).then(async session => {
+    recovery = withTrace(() => detect(true).then(async session => {
       if (session.bot && config.enabled && !resumed) {
         resumed = true
         await resume(session)
       } else if (!session.bot) resumed = false
-    }).catch(() => { warning = '小记自动化尚未确认，请重新检测。' })
+    }).catch(error => {
+      diagnose('note', 'automation.resume.error', { error }, 'warn')
+      warning = '小记自动化尚未确认，请重新检测。'
+    }))
       .finally(() => { recovery = undefined })
   }
   let resumed = false
@@ -183,6 +191,7 @@ export async function createNoteAutomations({ events, data, getPort, getTranspor
       if (body.action === 'run') {
         if (!await isActive(session, current)) throw Error('invalid')
         const diary = await cron.runNow(session)
+        diagnose('note', 'diary.run', { dispatched: diary.triggered, ok: diary.state === 'ready' })
         return view(session, diary, diary.triggered ? '已向 Orca 提交补记。' :
           diary.hint || '计划正在执行、即将执行或已停用，未重复提交。')
       }
@@ -215,6 +224,7 @@ export async function createNoteAutomations({ events, data, getPort, getTranspor
         const skill = await binding(session, 'remove')
         if (skill.state !== 'disconnected') hint = skill.hint || '计划已停用，技能入口需核对。'
       }
+      diagnose('note', 'automation.saved', { ok: !hint, enabled: config.enabled }, hint ? 'warn' : 'info')
       return view(session, diary, hint)
     } finally { saving = false }
   }

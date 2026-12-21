@@ -2,7 +2,7 @@ import { returningUser } from '../fixtures/returning-user.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempDisposableSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdtempDisposableSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -49,7 +49,7 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     'backend/src/write/orca-writer.cjs', 'backend/src/write/orca-workspace.cjs', 'backend/src/write/orca-journal.cjs',
     'backend/src/write-proxy.mjs', 'dist/codemirror-LICENSES.txt',
     'backend/src/skills-proxy.mjs', 'backend/src/orca/skills-agent.mjs',
-    'backend/src/yy/skills/yy-note-read/SKILL.md',
+    'backend/src/yy/skills/yy-note-read/SKILL.md', 'backend/src/yy/diagnostics.mjs',
     'runtime/yy-note/yy-note.exe', 'backend/src/note/service.mjs',
     'backend/src/note/agent.mjs', 'backend/src/note/automations.mjs',
     'backend/src/note/skills/yy-agent-diary/SKILL.md',
@@ -99,7 +99,10 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
   assert.ok(launch.includes(origin))
   assert.equal((await fetch(origin + '/api/yy/health').then(r => r.json())).app, 'yy-research')
   assert.deepEqual(await fetch(origin + '/api/read/orca/live').then(r => r.json()), { connected: false })
-  assert.deepEqual(await fetch(origin + '/api/write/projects').then(r => r.json()), [])
+  const projectResponse = await fetch(origin + '/api/write/projects')
+  const trace = projectResponse.headers.get('x-yy-request-id')
+  assert.match(trace, /^[a-f0-9]{32}$/)
+  assert.deepEqual(await projectResponse.json(), [])
   const sample = await fetch(origin + '/api/write/sample').then(r => r.json())
   assert.equal(sample.main, 'main.tex')
   assert.ok(sample.files['sections/analysis.tex'])
@@ -234,6 +237,16 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     await delay(9000)
     assert.equal((await fetch(origin + '/api/yy/health').then(r => r.json())).app, 'yy-research')
     t.diagnostic('Closing the browser tab kept YY running')
+    const logs = join(env.LOCALAPPDATA, 'YY-Research', 'Logs')
+    const files = readdirSync(logs).filter(name => name.endsWith('.jsonl'))
+    const records = files.flatMap(file => readFileSync(join(logs, file), 'utf8').trim().split('\n').map(JSON.parse))
+    for (const service of ['host', 'orca', 'read', 'write', 'note', 'skills'])
+      assert.ok(records.some(r => r.service === service), service)
+    for (const service of ['read', 'write', 'note', 'skills'])
+      assert.ok(records.some(r => r.service === service && r.event === 'worker.start'), service)
+    assert.equal(new Set(records.filter(r => r.event === 'http.done' && r.requestId === trace).map(r => r.pid)).size, 2)
+    assert.doesNotMatch(JSON.stringify(records), /测试论文|测试文献|测试笔记|测试技能|orca:\/\/pair|deviceToken/)
+    t.diagnostic('Bundled gateways and all four Python services write local, correlated diagnostics')
   } finally {
     await browser.close()
   }

@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from yy.bot_models import BotCreationFields, ConfirmCreationAction, LiveConnection, ModelChoice
+from yy.diagnostics import log_event, span
 from yy.visible_text import visible_text
 
 from .assistant_edits import Ask, PURPOSE, RULES, Steer, TurnTarget, prompt
@@ -247,11 +248,16 @@ class Writer:
     async def recover(self, uid, bot, turn):
         # A wait window expiring is not an agent failure. Re-read the original
         # receipt immediately, retrying interruptions but never sending a prompt.
+        with span("write", "assistant.recovery", attempts=0) as metrics:
+            return await self._recover(uid, bot, turn, metrics)
+
+    async def _recover(self, uid, bot, turn, metrics):
         turn.finish()
         turn.delivery.recovering = True
         failures = 0
         while not turn.detached:
             turn.delivery.send({**turn.delivery.wait_frame(), "recovering": True})
+            metrics["attempts"] += 1
             try:
                 result = await bridge("recover", botId=bot.id, paperChat=turn.previous, cwd=str(self.store.root(uid)))
                 if turn.previous["requestId"].startswith("steer:"):
@@ -267,6 +273,8 @@ class Writer:
                     failures = 0
                 elif exc.reason in {"transport", "timeout"}:
                     failures += 1
+                    log_event("write", "assistant.recovery.retry", level="warn",
+                              reason=exc.reason, attempts=metrics["attempts"])
                     if failures >= 5:
                         raise BridgeError("transport") from None
                 else:
@@ -329,12 +337,15 @@ class Writer:
                         or (exc.status_code not in {502, 503, 504} and
                             getattr(exc, "reason", "") not in {"pending", "timeout", "transport", "reply"})):
                     raise
+                log_event("write", "assistant.interrupted", level="warn", error=exc,
+                          status=exc.status_code, reason=getattr(exc, "reason", "unknown"))
                 result = await self.recover(uid, bot, turn)
         finally:
             turn.finish()
             if opening:
                 self.opening.release()
         if device and device is self.live.device and result.get("liveFailed"):
+            log_event("write", "assistant.live.fallback", level="warn")
             await self.live._change(False)
         return await self.complete(uid, body, turn, result)
 
@@ -359,13 +370,15 @@ class Writer:
         question = body.history_text(turn.additions)
         try:
             answer.update(record_exchange(self.store, uid, body, question, answer, turn.started_at, turn.client_id))
-        except (OSError, sqlite3.Error, HTTPException):
+        except (OSError, sqlite3.Error, HTTPException) as exc:
             # The project version was committed already. Never invite a resend.
+            log_event("write", "assistant.history.unavailable", level="warn", error=exc)
             answer["text"] += "\n未保存对话记录，请检查本机存储空间。"
         return {"done": True, **answer, "live": self.live.state()}
 
     async def frames(self, uid, body, bot, *, resume=False):
         if uid in self.commanding:
+            log_event("write", "assistant.busy", level="warn")
             yield '{"error":"当前项目正在处理会话命令，请稍后再试。"}\n'
             return
         delivery = recovery.Delivery(body)
@@ -373,9 +386,11 @@ class Writer:
         if current:
             if (body.turnId and current.client_id == body.turnId and current.delivery
                     and delivery.fingerprint == current.delivery.fingerprint):
+                log_event("write", "assistant.rejoin")
                 async for frame in current.delivery.listen(replay=current.stream_enabled(), rejoining=True):
                     yield frame
             else:
+                log_event("write", "assistant.busy", level="warn")
                 yield '{"error":"此项目已有写作任务，请等待或停止。"}\n'
             return
         try:
@@ -387,10 +402,12 @@ class Writer:
                 cached = find_exchange(self.store, uid, body.botId, body.conversationId, body.turnId)
                 stamp, state, details = prior
                 if cached:
+                    log_event("write", "assistant.replay", ok=not cached.get("error"))
                     yield json.dumps({"done": not cached.get("error"), **cached, **details, "live": self.live.state()},
                                      ensure_ascii=False) + "\n"
                     return
                 if state == "closed" and details.get("error") and details.get("files"):
+                    log_event("write", "assistant.replay", ok=False)
                     yield json.dumps(details, ensure_ascii=False) + "\n"
                     return
                 if (state != "pending" or not stamp or not turn.previous
@@ -402,9 +419,11 @@ class Writer:
                 turn.tracking = True
                 turn.accepted = True
         except HTTPException as exc:
+            log_event("write", "assistant.rejected", level="warn", error=exc, status=exc.status_code)
             yield json.dumps({"error": exc.detail}, ensure_ascii=False) + "\n"
             return
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error) as exc:
+            log_event("write", "assistant.open.error", level="error", error=exc)
             yield '{"error":"无法打开项目对话，请检查项目状态。"}\n'
             return
         self.running[uid] = turn
@@ -415,11 +434,14 @@ class Writer:
 
         async def produce():
             try:
-                if prior:
-                    result = await self.recover(uid, bot, turn)
-                    answer = await self.complete(uid, body, turn, result)
-                else:
-                    answer = await self.write(uid, body, bot, turn, emit)
+                with span("write", "assistant.turn", mode=body.mode, resumed=bool(prior),
+                          live=body.mode == "draft" and bool(self.live.device)) as metrics:
+                    if prior:
+                        result = await self.recover(uid, bot, turn)
+                        answer = await self.complete(uid, body, turn, result)
+                    else:
+                        answer = await self.write(uid, body, bot, turn, emit)
+                    metrics.update(files=len(answer.get("files", [])), recovered=delivery.recovering)
             except asyncio.CancelledError:
                 answer = {"error": "已取消发送。"}
             except HTTPException as exc:
@@ -451,7 +473,8 @@ class Writer:
                 try:
                     answer.update(await asyncio.to_thread(_finish, self.store, uid, body.revision, body.turnId))
                     turn.tracking = False
-                except (HTTPException, OSError, sqlite3.Error):
+                except (HTTPException, OSError, sqlite3.Error) as exc:
+                    log_event("write", "assistant.sync.error", level="error", error=exc)
                     answer["error"] = "项目尚未完成同步，请核对项目文件后结束记录。"
             if turn.detached:
                 answer["error"] = "已停止接收，请在 Orca 确认任务状态。"
@@ -463,8 +486,8 @@ class Writer:
                 try:
                     answer.update(record_exchange(self.store, uid, body, question, dict(answer, text=answer["error"]),
                                                   turn.started_at, turn.client_id))
-                except (OSError, sqlite3.Error, HTTPException):
-                    pass
+                except (OSError, sqlite3.Error, HTTPException) as exc:
+                    log_event("write", "assistant.history.unavailable", level="warn", error=exc)
             try:
                 if answer.get("done"):
                     recovery.mark(self.store, uid, turn, "done",
@@ -474,9 +497,15 @@ class Writer:
                     details = ({k: answer[k] for k in ("error", "reason") if k in answer}
                                if answer.get("assistantMessage") else answer)
                     recovery.mark(self.store, uid, turn, "closed", details)
-            except (OSError, sqlite3.Error, HTTPException):
+            except (OSError, sqlite3.Error, HTTPException) as exc:
                 # A failed bookkeeping update must not turn a committed edit into a retry.
-                pass
+                log_event("write", "assistant.receipt.error", level="error", error=exc)
+            if answer.get("error"):
+                # An HTTP 200 stream can carry a terminal error or leave an
+                # accepted task pending. Preserve the distinction without the reply.
+                log_event("write", "assistant.outcome", level="warn", pending=turn.tracking,
+                          detached=turn.detached, accepted=turn.accepted, terminal=terminal,
+                          files=len(answer.get("files", [])), reason=answer.get("reason", "unknown"))
             self.running.pop(uid, None)
             delivery.finish(answer)
 
@@ -619,7 +648,8 @@ def router(store, writer=None):
         bot = selected_bot(body.botId)
         pending = _previous_project_request(store, uid, bot, body.conversationId)
         if pending:
-            return await restore_project_reply(uid, bot, body.conversationId, pending)
+            with span("write", "assistant.restore"):
+                return await restore_project_reply(uid, bot, body.conversationId, pending)
         if store.task_active(uid):
             raise HTTPException(409, "找不到与当前项目任务匹配的回执，请核对 Orca 会话。")
         # Legacy sessions saved the Orca receipt but no YY revision or selection.

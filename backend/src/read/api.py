@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, ConfigDict, Field
 
 from yy.bot_models import BotCreationFields, ConfirmCreationAction, LiveConnection
+from yy.diagnostics import log_event
 from yy.service_lifecycle import ServiceLifecycle
 
 from .annotations import AnnotationStore, Ask, DeleteAnswers, Highlight
@@ -60,10 +61,14 @@ async def _stream_frames(run, failure, *, heartbeat=False):
         try:
             final = await run(emit)
         except HTTPException as error:
+            log_event("read", "stream.error", level="error" if error.status_code >= 500 else "warn",
+                      status=error.status_code, error=error)
             final = {"detail": error.detail, "status": error.status_code}
-        except sqlite3.Error:
+        except sqlite3.Error as error:
+            log_event("read", "stream.error", level="error", status=503, error=error)
             final = {"detail": "无法保存记录，请检查本机文献库。", "status": 503}
-        except Exception:
+        except Exception as error:
+            log_event("read", "stream.error", level="error", status=502, error=error)
             final = {"detail": failure, "status": 502}
         await frames.put(final)
 
@@ -135,6 +140,7 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
     @app.exception_handler(sqlite3.Error)
     @app.exception_handler(OSError)
     async def unavailable(request, exc):
+        log_event("read", "storage.error", level="error", status=503, error=exc)
         return JSONResponse({"detail": "无法读写本机文献库，请检查磁盘与目录权限。"}, status_code=503)
 
     @app.get("/api/read/items")

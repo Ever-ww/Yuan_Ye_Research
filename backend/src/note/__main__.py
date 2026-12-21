@@ -76,13 +76,19 @@ def create_app(data: Path, token: str):
 
 
 if __name__ == "__main__":
+    if not __package__:
+        # Isolated python -I -B note/__main__.py omits the YY package root.
+        sys.path.insert(0, str(HERE.parent))
     if os.environ.get("YY_NOTE_TOKEN"):
         from worker_server import run_worker
         run_worker("note", create_app)
     else:
         # Optional standalone launch, no Node.js, YY or other plugins required.
         import uvicorn
+        from yy.diagnostics import RequestDiagnostics, worker_logging
+
         base = Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local/share")
         data = Path(os.getenv("YY_NOTE_DATA") or base / "YY-Research/Note").resolve()
-        uvicorn.run(create_app(data, ""), host="127.0.0.1", port=6772, proxy_headers=False,
-                    access_log=False, ws="none")
+        with worker_logging("note"):
+            uvicorn.run(RequestDiagnostics("note", create_app(data, "")), host="127.0.0.1",
+                        port=6772, proxy_headers=False, access_log=False, ws="none")

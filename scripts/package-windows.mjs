@@ -75,6 +75,7 @@ try {
   for (const [dir, files] of [
     ['', ['python-proxy.mjs', 'read-proxy.mjs', 'shared-skills.mjs', 'skill-paths.mjs',
       'skills-proxy.mjs', 'workspace.mjs', 'write-proxy.mjs']],
+    ['yy', ['diagnostics.mjs']],
     ['orca', ['agent-diagnostics.mjs', 'bot-creator.mjs', 'bot.cjs', 'orca-bot-options.cjs',
       'orca-commands.cjs', 'orca-images.cjs', 'orca-journal.cjs', 'orca-live-text.cjs', 'orca-live.cjs',
       'orca-prompts.cjs', 'orca-steer.cjs', 'orca-switch.cjs', 'orca-workspace.cjs', 'project-observer.cjs',

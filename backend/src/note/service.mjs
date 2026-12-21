@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createPythonService, launchPythonWorker } from '../python-proxy.mjs'
 import { notePath, skillPaths } from '../skill-paths.mjs'
+import { diagnose, traceHeaders } from '../yy/diagnostics.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const portable = join(root, 'runtime', 'yy-note')
@@ -34,7 +35,7 @@ async function paperNotes(req, res, worker, paper) {
       body = Buffer.concat(chunks)
     }
     const upstream = await fetch(origin + '/api/plugins/research_notes/read-notes/' + paper, {
-      method: req.method, headers: { origin, 'content-type':'application/json' },
+      method: req.method, headers: { origin, 'content-type':'application/json', ...traceHeaders() },
       redirect: 'error', signal: AbortSignal.timeout(20000), body,
     })
     if ([401,403].includes(upstream.status)) return fail(upstream.status,'请检查 Note 的访问权限。')
@@ -42,7 +43,8 @@ async function paperNotes(req, res, worker, paper) {
     const result = await upstream.json()
     if (!upstream.ok) return fail(upstream.status,typeof result?.detail === 'string' ? result.detail : '请检查笔记、选区和长度。')
     reply(upstream.status,result)
-  } catch {
+  } catch (error) {
+    diagnose('note', 'read_notes.proxy.error', { error }, 'error')
     fail(502,'暂时无法连接 Note，请重新核对笔记。')
   }
 }
@@ -50,11 +52,12 @@ async function paperNotes(req, res, worker, paper) {
 function startNote(name, startupError, data) {
   const assets = frozen ? join(portable, '_internal') : import.meta.dirname
   if (!existsSync(python) || !existsSync(join(assets, 'frontend/vendor/MANIFEST.json'))) {
+    diagnose('note', existsSync(python) ? 'worker.assets.missing' : 'worker.runtime.missing', { frozen }, 'error')
     throw new Error(startupError)
   }
   // NoteDiscovery has its own configuration, plugins and data. No provider keys or Orca settings.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    /^(SystemRoot|WINDIR|PATH|PATHEXT|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|LANG|LC_ALL|YY_NOTE_PORT)$/i.test(key)))
+    /^(SystemRoot|WINDIR|PATH|PATHEXT|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|LANG|LC_ALL|YY_NOTE_PORT|YY_LOG_DIR|YY_LOG_LEVEL)$/i.test(key)))
   return launchPythonWorker(name, startupError, { executable: python, args: frozen ? [] : undefined, env, data })
 }
 
@@ -81,7 +84,8 @@ export function createNoteService(events) {
         const { createMarkdownInstaller } = await import('./markdown-binding.mjs')
         ensureMarkdown = createMarkdownInstaller(data)
         session = await createNoteAutomations({ events, data, getPort, ensureMarkdown })
-      } catch {
+      } catch (error) {
+        diagnose('note', 'automation.start.error', { error }, 'error')
         // A damaged automation journal must not make the editor unavailable.
         return
       }

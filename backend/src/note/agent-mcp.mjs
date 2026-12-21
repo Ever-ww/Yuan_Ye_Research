@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { basename, isAbsolute, join } from 'node:path'
 import { localNoteBot } from './agent-orca.mjs'
+import { diagnose } from '../yy/diagnostics.mjs'
 
 const name = 'yy-note'
 const conflict = {
@@ -64,10 +65,14 @@ export async function noteMcp({ getTransport, python, getPort }, action = 'statu
     const { id: botId } = await localNoteBot(transport)
     const { call } = transport
     const before = await inspect(call, botId, config)
-    if (before.state === 'conflict') return before
+    if (before.state === 'conflict') {
+      diagnose('note', 'mcp.conflict', { action }, 'warn')
+      return before
+    }
     if (action === 'connect' || (action === 'status' && before.state === 'connected')) {
       try { await probe(config) }
-      catch {
+      catch (error) {
+        diagnose('note', 'mcp.probe.error', { action, error }, 'warn')
         return { state: before.state, hint: 'Note MCP 启动或健康检查失败。请检查 Note 服务和 Python 环境。' }
       }
     }
@@ -80,11 +85,13 @@ export async function noteMcp({ getTransport, python, getPort }, action = 'statu
     try {
       if (action === 'connect') await call('bots.tools.add', { botId, config }, { timeoutMs: 20000 })
       else if (action === 'disconnect') await call('bots.tools.remove', { botId, name })
-    } catch { /* inspect below */ }
+    } catch (error) { diagnose('note', 'mcp.unconfirmed', { action, error }, 'warn') }
     const after = await inspect(call, botId, config)
+    diagnose('note', 'mcp.change', { action, ok: after.state === (action === 'connect' ? 'connected' : 'disconnected') })
     if (after.state !== before.state) return after
     return { ...after, hint: 'Orca 未确认更改。请重新检测小记的工具设置。' }
-  } catch {
+  } catch (error) {
+    diagnose('note', 'mcp.error', { action, error, dispatched: attempted }, 'warn')
     return { state: 'unavailable', hint: attempted
       ? '连接变更结果暂时无法确认，请重新检测。'
       : '无法核对小记的 MCP 工具，请检查本机 Orca 和小记。' }

@@ -13,6 +13,17 @@ from backend.read_notes import FOLDER, ID_PATTERN, Draft, read_notes
 from backend.utils import _scan_cache_invalidate, resolve_vault_folder
 from backend.vault_register import sync_register, upgrade_guide
 
+# NoteDiscovery can load this plugin outside the YY worker.
+try:
+    from yy.diagnostics import span
+except ModuleNotFoundError as exc:
+    if exc.name not in {"yy", "yy.diagnostics"}:
+        raise
+    from contextlib import nullcontext
+
+    def span(service, event, **fields):
+        return nullcontext(fields)
+
 
 FOLDERS = ("元数据", "论文", "方法", "引用", "思路", "个人笔记")
 GUIDE = Path(__file__).with_name("research_guide.md")
@@ -59,22 +70,25 @@ class Plugin:
 
     def on_app_startup(self):
         marker = self.root / INITIALIZED
-        if not marker.exists() and not marker.is_symlink():
-            self._initialize(marker)
-        personal = resolve_vault_folder(str(self.root), "个人笔记")
-        if personal and personal.resolve() == self.root.resolve() / "个人笔记":
-            for name in ("Agent日记", "日记", FOLDER):
-                try:
-                    (personal / name).mkdir()
-                except FileExistsError:
-                    pass  # Never replace an existing file or traverse a link.
-        # Existing vaults also receive the register without recreating folders
-        # the owner has renamed or removed since the first launch.
-        upgraded = upgrade_guide(self.root, GUIDE)
-        sync_register(self.root, _now(), self.logger, upgraded=upgraded)
+        first = not marker.exists() and not marker.is_symlink()
+        with span("note", "vault.startup", firstRun=first) as metrics:
+            if first:
+                self._initialize(marker)
+            personal = resolve_vault_folder(str(self.root), "个人笔记")
+            if personal and personal.resolve() == self.root.resolve() / "个人笔记":
+                for name in ("Agent日记", "日记", FOLDER):
+                    try:
+                        (personal / name).mkdir()
+                    except FileExistsError:
+                        pass  # Never replace an existing file or traverse a link.
+            # Existing vaults also receive the register without recreating folders
+            # the owner has renamed or removed since the first launch.
+            upgraded = upgrade_guide(self.root, GUIDE)
+            metrics["upgraded"] = upgraded
+            sync_register(self.root, _now(), self.logger, upgraded=upgraded)
 
     def on_vault_change(self):
-        with self.lock:
+        with span("note", "vault.register"), self.lock:
             sync_register(self.root, _now(), self.logger)
 
     def _initialize(self, marker):
@@ -127,8 +141,10 @@ class Plugin:
         def projects(items: list[WriteProject]):
             if not self.enabled:
                 return {"created": 0}
-            with self.lock:
-                return {"created": self._ensure_projects(items)}
+            with span("note", "vault.projects", count=len(items)) as metrics, self.lock:
+                created = self._ensure_projects(items)
+                metrics["created"] = created
+                return {"created": created}
 
         @router.get("/read-notes/{paper_id}")
         def selections(paper_id: str = PathParam(pattern=ID_PATTERN)):
@@ -143,15 +159,18 @@ class Plugin:
     def _selections(self, paper_id, draft=None):
         if not self.enabled:
             raise HTTPException(503, "请先启用 Note 的科研笔记插件。")
-        with self.lock:
-            try:
+        try:
+            operation = "selection.save" if draft else "selection.load"
+            with span("note", operation, editing=bool(draft and draft.previousText is not None)) as metrics, self.lock:
                 now = _now()
                 result = read_notes(self.root, paper_id, draft, now, _folder_name(draft.title) if draft else "")
                 if draft:
                     sync_register(self.root, now, self.logger)
+                else:
+                    metrics["count"] = len(result["items"])
                 return result
-            except (OSError, RuntimeError) as exc:
-                raise HTTPException(409, "请检查 Note 中的个人笔记目录、文件权限和并发更改。") from exc
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(409, "请检查 Note 中的个人笔记目录、文件权限和并发更改。") from exc
 
     def _ensure_projects(self, items):
         root = resolve_vault_folder(str(self.root), "思路")

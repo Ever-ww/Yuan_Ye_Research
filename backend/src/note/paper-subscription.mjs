@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { journal, regularText, vaultFolder } from './automation-files.mjs'
 import { localNoteBot, noteTurn } from './agent-orca.mjs'
+import { diagnose, traceHeaders, withTrace } from '../yy/diagnostics.mjs'
 
 const topic = 'read.paper.created'
 const id = /^[a-f0-9]{32}$/
@@ -77,7 +78,7 @@ export function paperMetadata({ content, frontmatter: meta }, paperId) {
 async function readPublishedNote(port, relative) {
   const base = 'http://127.0.0.1:' + port + '/api/notes'
   const get = async path => {
-    const res = await fetch(base + path, { redirect: 'error', signal: AbortSignal.timeout(20000) })
+    const res = await fetch(base + path, { headers: traceHeaders(), redirect: 'error', signal: AbortSignal.timeout(20000) })
     if (!res.ok) throw Error('note')
     return res
   }
@@ -187,7 +188,18 @@ export function createPaperSubscription({ events, data, getTransport, getPort, t
         if (seen.has(item.seq) || (item.failed && !recheck)) continue
         seen.add(item.seq)
         try {
-          await processOne(provider, book, item, record, current)
+          await withTrace(async () => {
+            const started = Date.now()
+            diagnose('note', 'paper.sync.start', { recheck, dispatched: !!item.dispatched })
+            try {
+              await processOne(provider, book, item, record, current)
+              diagnose('note', 'paper.sync.done', { durationMs: Date.now() - started })
+            } catch (error) {
+              diagnose('note', 'paper.sync.error', { error, status: error?.status, dispatched: !!item.dispatched,
+                aborted: error === stopped, durationMs: Date.now() - started }, error === paused || error === stopped ? 'warn' : 'error')
+              throw error
+            }
+          })
           queue.waiting.splice(queue.waiting.indexOf(item), 1)
         } catch (error) {
           if (error === stopped || current !== binding) {
@@ -225,7 +237,10 @@ export function createPaperSubscription({ events, data, getTransport, getPort, t
         retry = false
         const current = binding
         try { await drain(recheck, current) }
-        catch { if (current === binding) show('blocked', '暂时无法同步新论文，请检查 Read 与 Note 后重试。') }
+        catch (error) {
+          diagnose('note', 'paper.queue.error', { error, recheck }, 'error')
+          if (current === binding) show('blocked', '暂时无法同步新论文，请检查 Read 与 Note 后重试。')
+        }
       }
     }).finally(() => { active = undefined })
     return active

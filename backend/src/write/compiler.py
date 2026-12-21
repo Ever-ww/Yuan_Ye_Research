@@ -13,6 +13,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from yy.diagnostics import span
+
 from . import build_feedback, tex, tex_sync, walkthrough
 
 
@@ -374,12 +376,14 @@ def router(store) -> APIRouter:
             running.add(uid)
         try:
             main = project["main"]
-            with tempfile.TemporaryDirectory(prefix="yy-tex-") as tmp:
+            with span("write", "compile", engine=body.engine, manual=body.manual, files=len(files),
+                      stopOnError=body.stopOnError) as metrics, tempfile.TemporaryDirectory(prefix="yy-tex-") as tmp:
                 work = Path(tmp)
                 try:
                     result, log, preview = tex.build(work, files, main, body.engine, body.stopOnError)
                 except tex.BuildError as exc:
                     result, log, preview = None, str(exc), False
+                metrics.update(ok=result is not None and not preview, hasPdf=result is not None)
                 status = {"ok": result is not None and not preview, "previewWithErrors": preview,
                           "revision": body.revision, "engine": body.engine,
                           "hasPdf": result is not None, "log": log,

@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from yy.bot_models import CreationOptions
+from yy.diagnostics import log_event, span
 from yy.note_reader import reader
 from yy.orca_bridge import INVALID_RESPONSE, OrcaTurn, invoke, pending_device, valid_live
 from yy.visible_text import visible_text
@@ -60,6 +61,7 @@ async def _bridge(op: str, *, emit=None, turn=None, **fields) -> dict:
         raise HTTPException(502, INVALID_RESPONSE)
     if "error" in result:
         reason = result["error"]
+        log_event("read", "orca.rejected", level="warn", reason=reason if reason in _ERRORS else "unknown")
         raise HTTPException(504 if reason == "timeout" else 409, _ERRORS.get(reason, INVALID_RESPONSE))
     return result
 
@@ -283,6 +285,11 @@ class _PaperBot:
 
     async def _send(self, provider, instruction, text, turn, emit):
         live = self._live if emit is not None else None
+        with span("read", "orca.ask" if self._question else "orca.translate", live=live is not None,
+                  streaming=emit is not None, hasContext=bool(turn and turn.previous)) as metrics:
+            return await self._dispatch(provider, instruction, text, turn, emit, live, metrics)
+
+    async def _dispatch(self, provider, instruction, text, turn, emit, live, metrics):
         try:
             result = await _bridge(
                 "ask" if self._question else "translate",
@@ -295,6 +302,8 @@ class _PaperBot:
             )
             if result.get("liveFailed") is True and live is not None and live is self._live:
                 # An old in-flight request must never revoke a newer connection.
+                metrics["fallback"] = True
+                log_event("read", "orca.live.fallback", level="warn")
                 self._pending_disconnect, self._live = live, None
                 self._live_task(False)
             answer = result.get("text")

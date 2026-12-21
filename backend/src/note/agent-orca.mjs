@@ -1,6 +1,6 @@
 import { sideChat } from '../orca/side-chat.mjs'
 
-const chat = sideChat('小记')
+const chat = sideChat('小记', 'note')
 export const { localBot: localNoteBot, commands: noteCommands } = chat
 
 // Isolated installations and packaging tests must not subscribe the desktop Bot

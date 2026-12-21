@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sirv from 'sirv'
 import { createWorkspaceMiddleware } from '../backend/src/workspace.mjs'
+import { diagnose, flushLogs } from '../backend/src/yy/diagnostics.mjs'
 
 const host = '127.0.0.1'
 const port = Number(process.env.YY_PORT || 5173)
@@ -32,7 +33,11 @@ function openWorkspace() {
   browser.unref()
 }
 
-if (!existsSync(join(dist, 'index.html'))) throw new Error('YY 网页缺失，请重新解压完整的 Windows 包。')
+if (!existsSync(join(dist, 'index.html'))) {
+  diagnose('host', 'workspace.assets.missing', {}, 'error')
+  await flushLogs()
+  throw new Error('YY 网页缺失，请重新解压完整的 Windows 包。')
+}
 const middleware = createWorkspaceMiddleware()
 const serve = sirv(dist, { dev: true, etag: true, extensions: [] })
 const server = createServer((request, response) => {
@@ -60,19 +65,23 @@ async function shutdown() {
     console.error(error.message)
   }
   await closed
+  await flushLogs()
   // An independent install wizard or download may still have pipes open.
   process.exit(code)
 }
 
 server.once('error', async error => {
   if (error.code === 'EADDRINUSE' && await isWorkspaceRunning()) {
+    diagnose('host', 'workspace.reused', { port })
     openWorkspace()
     return
   }
+  diagnose('host', 'workspace.listen.error', { error, port }, 'error')
   console.error(error.code === 'EADDRINUSE' ? '端口 ' + port + ' 已被其他程序占用。' : error.message)
   process.exitCode = 1
 })
 server.listen(port, host, () => {
+  diagnose('host', 'workspace.listening', { port })
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, shutdown)
   openWorkspace()
   console.log('关闭此窗口或按 Ctrl+C 可退出 YY，同时停止本次启动的后台。')

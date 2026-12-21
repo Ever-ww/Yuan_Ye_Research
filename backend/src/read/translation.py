@@ -8,6 +8,8 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from yy.diagnostics import log_event, span
+
 from .http_stream import Emit, MAX_RESPONSE_BYTES, model_text, read_stream
 from .provider_config import Provider, providers
 from .translation_context import TranslationContexts
@@ -109,6 +111,10 @@ async def send(provider: Provider, method: str, url: str, *, emit: Emit | None =
     # Apply the chosen route to this request only. Never replay a selection on a different route.
     async with httpx.AsyncClient(trust_env=provider.use_system_proxy, timeout=30, follow_redirects=False) as client:
         async with client.stream(method, url, **options) as response:
+            if not response.is_success:
+                # Keep the upstream status before mapping it to the public Read error.
+                log_event("read", "provider.rejected", level="warn",
+                          provider=provider.id, status=response.status_code)
             if response.status_code in (401, 403):
                 raise HTTPException(502, "翻译服务拒绝授权，请检查密钥和访问权限。")
             if response.status_code in (402, 429, 456):
@@ -190,9 +196,12 @@ async def discover(provider: Provider):
     return {"models": models}
 
 
-async def guarded(work, provider: Provider, timeout=35):
+async def guarded(work, provider: Provider, timeout=35, *, streaming=False, has_context=False):
     try:
-        return await asyncio.wait_for(work, timeout=timeout)
+        # Capture transport and decoding failures before they become HTTPException.
+        with span("read", "provider.request", provider=provider.id, timeoutSec=timeout,
+                  systemProxy=provider.use_system_proxy, streaming=streaming, hasContext=has_context):
+            return await asyncio.wait_for(work, timeout=timeout)
     except (httpx.TimeoutException, asyncio.TimeoutError):
         raise HTTPException(504, "翻译服务超时，请重试。") from None
     except (httpx.ConnectError, httpx.ProxyError):
@@ -218,4 +227,5 @@ async def translate(request: Selection, services: dict[str, Provider], xiaoyi=No
     if request.revision and request.revision != provider.revision:
         raise HTTPException(409, "翻译服务配置已更新，请重新选择服务。")
     return await guarded(call(provider, request, xiaoyi, contexts, emit=emit), provider,
-                         65 if provider.id == "orca" else 35)
+                         65 if provider.id == "orca" else 35, streaming=emit is not None,
+                         has_context=bool(request.contextId))

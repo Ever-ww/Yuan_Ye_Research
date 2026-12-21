@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline'
 import { parseEnv } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { noteReader, skillPaths } from './skill-paths.mjs'
+import { diagnose, traceHeaders, withoutTrace } from './yy/diagnostics.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const source = join(root, 'backend', 'src')
@@ -21,7 +22,10 @@ function startService(name, startupError) {
   const write = name === 'write'
   const prefix = 'YY_' + name.toUpperCase()
   const frozen = existsSync(portable)
-  if (!frozen && !existsSync(venv)) throw new Error(startupError)
+  if (!frozen && !existsSync(venv)) {
+    diagnose(name, 'worker.runtime.missing', {}, 'error')
+    throw new Error(startupError)
+  }
   const paths = skillPaths()
   const data = name === 'read'
     ? resolve(process.env[prefix + "_DATA"] || join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'share'), 'YY-Research', 'Read'))
@@ -61,18 +65,31 @@ const serviceLabel = name => name[0].toUpperCase() + name.slice(1)
 
 // The process protocol is shared. Each service can supply an isolated interpreter and environment.
 export function launchPythonWorker(name, startupError, { executable, args, env, data }) {
+  const started = Date.now()
+  let stopping = false
   const prefix = 'YY_' + name.toUpperCase()
   const token = randomBytes(32).toString('hex')
+  if (env.YY_LOG_DIR) env = { ...env, YY_LOG_DIR: resolve(env.YY_LOG_DIR) }
   const child = spawn(executable, args ?? ['-E', '-s', '-B', '-m', name], {
     cwd: source, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
     env: { ...env, [prefix + "_DATA"]: data, [prefix + "_TOKEN"]: token },
   })
   child.stdin.on('error', () => {}) // May close concurrently with a failed startup.
   const closed = new Promise(resolve => child.once('close', resolve))
+  const workerPid = child.pid
+  diagnose(name, 'worker.spawn', { workerPid, frozen: executable.endsWith('.exe') && !executable.endsWith('python.exe') })
+  child.once('close', exitCode => withoutTrace(() => {
+    const ok = stopping && exitCode === 0
+    diagnose(name, 'worker.exit', { exitCode, ok, workerPid, durationMs: Date.now() - started }, ok ? 'info' : 'warn')
+  }))
   let notify
   const ready = new Promise((resolve, reject) => {
     let failure = new Error(startupError)
-    const timer = setTimeout(() => { child.kill(); reject(new Error(startupError)) }, 25000)
+    const timer = setTimeout(() => {
+      diagnose(name, 'worker.start.timeout', { workerPid, durationMs: Date.now() - started }, 'error')
+      child.kill()
+      reject(new Error(startupError))
+    }, 25000)
     const lines = createInterface({ input: child.stdout })
     lines.once('line', line => {
       clearTimeout(timer)
@@ -80,31 +97,42 @@ export function launchPythonWorker(name, startupError, { executable, args, env, 
         const { port, error } = JSON.parse(line)
         if (Number.isInteger(port) && port > 0 && port <= 65535) {
           if (error === 'bind') {
+            diagnose(name, 'worker.bind.error', { workerPid, port }, 'error')
             // Let the failed worker exit before exposing a retry to the user.
             failure = new ListenerError(serviceLabel(name) + ' 无法启动，127.0.0.1:' + port +
               ' 已被占用或不可用。请检查端口后重新启动服务。')
             return
           }
           if (!error) {
+            diagnose(name, 'worker.ready', { workerPid, port, durationMs: Date.now() - started })
             lines.on('line', message => {
-              if (notify && message.length <= 128) notify(message)
+              if (notify && message.length <= 128) withoutTrace(() => notify(message))
             })
             return resolve({ port, token, name })
           }
         }
       } catch { /* Invalid startup output. */ }
+      diagnose(name, 'worker.invalid.handshake', { workerPid }, 'error')
       child.kill()
       reject(new Error(startupError))
     })
-    child.once('error', reject)
+    child.once('error', error => {
+      diagnose(name, 'worker.process.error', { workerPid, error }, 'error')
+      reject(error)
+    })
     closed.then(() => { clearTimeout(timer); reject(failure) })
   })
   return {
     ready, closed,
     listen(handler) { notify = handler },
     async stop() {
+      stopping = true
+      diagnose(name, 'worker.stop', { workerPid })
       child.stdin.end()
-      const timer = setTimeout(() => child.kill(), 4500)
+      const timer = setTimeout(() => {
+        diagnose(name, 'worker.stop.timeout', { workerPid }, 'warn')
+        child.kill()
+      }, 4500)
       try { return await closed } finally { clearTimeout(timer) }
     },
   }
@@ -124,7 +152,7 @@ const fail = (response, code, detail) => reply(response, code, { detail })
 function inspectWorker({ port, token, name }, confirmLive) {
   const prepare = confirmLive !== undefined
   const data = prepare ? JSON.stringify({ confirmLive }) : undefined
-  const headers = { ['x-yy-' + name + '-token']: token, 'x-yy-control': '1' }
+  const headers = { ['x-yy-' + name + '-token']: token, 'x-yy-control': '1', ...traceHeaders() }
   if (prepare) Object.assign(headers, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) })
   return new Promise((resolve, reject) => {
     const request = httpRequest({
@@ -151,23 +179,35 @@ function inspectWorker({ port, token, name }, confirmLive) {
 }
 
 function forward(req, res, { port, token, name }) {
-  const headers = { ['x-yy-' + name + '-token']: token }
+  const headers = { ['x-yy-' + name + '-token']: token, ...traceHeaders() }
+  const started = Date.now()
+  const details = () => ({ port, route: req.url, durationMs: Date.now() - started, headersSent: res.headersSent })
   for (const key of ['content-type', 'content-length', 'range', 'if-range']) {
     if (req.headers[key]) headers[key] = req.headers[key]
   }
   const upstream = httpRequest({
     hostname: '127.0.0.1', port, path: req.url, method: req.method, headers, agent: false,
   }, reply => {
+    diagnose(name, 'proxy.headers', { ...details(), status: reply.statusCode }, 'debug')
     const output = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' }
     for (const key of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition', 'etag', 'retry-after']) {
       if (reply.headers[key]) output[key] = reply.headers[key]
     }
     res.writeHead(reply.statusCode, output)
-    reply.on('error', () => res.destroy())
+    reply.on('error', error => {
+      if (!res.destroyed) diagnose(name, 'proxy.stream.error', { ...details(), error }, 'error')
+      res.destroy()
+    })
     reply.pipe(res)
   })
-  upstream.setTimeout(['write','skills'].includes(name) ? 240000 : 75000, () => upstream.destroy())
-  upstream.on('error', () => fail(res, 502, name + ' 服务连接中断，请重试。'))
+  upstream.setTimeout(['write','skills'].includes(name) ? 240000 : 75000, () => {
+    diagnose(name, 'proxy.timeout', details(), 'error')
+    upstream.destroy()
+  })
+  upstream.on('error', error => {
+    if (!res.destroyed) diagnose(name, 'proxy.connection.error', { ...details(), error }, 'error')
+    fail(res, 502, name + ' 服务连接中断，请重试。')
+  })
   res.once('close', () => upstream.destroy())
   req.pipe(upstream)
 }
@@ -194,7 +234,8 @@ export function createPythonService(name, sizeLimit, launch = startService, loca
     try {
       const info = await inspectWorker(await current.ready)
       if (current === instance && state === 'running') return [200, status(info)]
-    } catch {
+    } catch (error) {
+      diagnose(name, 'service.inspect.error', { error }, 'warn')
       if (current === instance && state === 'running') return [503, status({}, unavailable)]
     }
     return [200, status()]
@@ -211,13 +252,15 @@ export function createPythonService(name, sizeLimit, launch = startService, loca
         const info = await inspectWorker(await current.ready, confirmLive)
         if (current !== instance) throw new Error()
         if (!info.ok || info.live || info.busy) {
+          diagnose(name, 'service.stop.blocked', { action, live: info.live, busy: info.busy, ok: info.ok }, 'warn')
           state = 'running'
           const detail = info.busy ? inUse : info.live && !confirmLive
             ? '请先确认断开 ' + label + ' 的实时连接。'
             : '未能撤销临时连接，请在 ' + label + ' 中检查连接后重试。'
           return [409, status(info, detail)]
         }
-      } catch {
+      } catch (error) {
+        diagnose(name, 'service.prepare.error', { action, error }, 'error')
         state = instance ? 'running' : 'error'
         return [503, status({}, unavailable)]
       }
@@ -255,6 +298,7 @@ export function createPythonService(name, sizeLimit, launch = startService, loca
       state = 'running'
       return [200, status()]
     } catch (cause) {
+      diagnose(name, 'service.start.error', { action, error: cause }, 'error')
       state = 'error'
       error = cause instanceof ListenerError ? cause.message : startupError
       return [503, status()]
@@ -262,7 +306,14 @@ export function createPythonService(name, sizeLimit, launch = startService, loca
   }
 
   function begin(action, confirmLive = false) {
-    operation = change(action, confirmLive).finally(() => { operation = undefined })
+    const started = Date.now()
+    diagnose(name, 'service.change.start', { action })
+    operation = change(action, confirmLive).then(result => {
+      const [status] = result
+      diagnose(name, 'service.change.done', { action, status, durationMs: Date.now() - started },
+        status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info')
+      return result
+    }).finally(() => { operation = undefined })
     return operation
   }
 
@@ -288,7 +339,10 @@ export function createPythonService(name, sizeLimit, launch = startService, loca
     const { action, confirmLive } = body
     if (operation || (state === 'error' && instance)) return reply(res, 409, status({}, '请等待当前操作完成。'))
     if (action === 'start' && state === 'running') return reply(res, ...await inspect())
-    if (requests || local?.busy?.()) return reply(res, 409, status({}, inUse))
+    if (requests || local?.busy?.()) {
+      diagnose(name, 'service.busy', { action, requests }, 'warn')
+      return reply(res, 409, status({}, inUse))
+    }
     return reply(res, ...await begin(action, confirmLive))
   }
 
@@ -328,10 +382,12 @@ export function createPythonService(name, sizeLimit, launch = startService, loca
       if (state !== 'running' || closing) return fail(res, 503, error || unavailable)
       if (!res.destroyed && handled) return await local.handle(req, res, next)
       if (!res.destroyed) forward(req, res, await instance.ready)
-    } catch {
+    } catch (error) {
+      diagnose(name, 'service.dispatch.error', { route, error }, 'error')
       fail(res, 503, startupError)
     }
   }
+  middleware.serviceName = name
   middleware.shutdown = () => (closing ??= (async () => {
     await operation
     try { await local?.shutdown?.() } finally { if (instance) await instance.stop() }

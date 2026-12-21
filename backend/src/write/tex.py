@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from xml.etree import ElementTree
 
+from yy.diagnostics import log_event
+
 ENGINES = ("pdflatex", "xelatex", "lualatex", "tectonic")
 MAX_PDF = 96 * 1024 * 1024
 LOG_LIMIT = 96 * 1024
@@ -64,8 +66,10 @@ def _environment(tool: Path) -> dict[str, str]:
 
 
 def _run(tool: Path, args: list[str], cwd: Path, deadline: float) -> str:
-    remaining = deadline - time.monotonic()
+    start = time.monotonic()
+    remaining = deadline - start
     if remaining <= 0:
+        log_event("write", "tex.deadline", level="warn", tool=tool.stem)
         raise BuildError("编译超时。")
     with tempfile.TemporaryFile() as output:
         try:
@@ -74,10 +78,16 @@ def _run(tool: Path, args: list[str], cwd: Path, deadline: float) -> str:
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                 timeout=remaining, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            log_event("write", "tex.timeout", level="warn", tool=tool.stem, error=exc,
+                      durationMs=round((time.monotonic() - start) * 1000, 2))
             raise BuildError("编译超时，请检查循环引用或过大的图片。") from None
-        except OSError:
+        except OSError as exc:
+            log_event("write", "tex.spawn.error", level="error", tool=tool.stem, error=exc)
             raise BuildError("无法执行本机 TeX 工具，请检查安装和权限。") from None
+        log_event("write", "tex.exit", level="warn" if completed.returncode else "debug",
+                  tool=tool.stem, exitCode=completed.returncode,
+                  durationMs=round((time.monotonic() - start) * 1000, 2))
         output.seek(max(0, output.tell() - LOG_LIMIT))
         log = output.read(LOG_LIMIT).decode("utf-8", errors="replace")
         if completed.returncode:
@@ -128,6 +138,7 @@ def build(work: Path, files: dict[str, bytes], main: str, engine: str,
           stop_on_error: bool = False) -> tuple[Path, str, bool]:
     tool = executable(engine)
     if engine not in ENGINES or not tool:
+        log_event("write", "tex.unavailable", level="warn", engine=engine)
         raise BuildError("未检测到所选编译器，请安装 TeX 发行版后重新检测。")
     if (main not in files or not main.lower().endswith(".tex")
             or not re.fullmatch(r"[\w ().+/-]+", main) or Path(main).name.startswith("-")):

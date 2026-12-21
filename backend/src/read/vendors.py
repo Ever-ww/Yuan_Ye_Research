@@ -10,6 +10,8 @@ from urllib.parse import urlencode, urlsplit
 
 from fastapi import HTTPException
 
+from yy.diagnostics import log_event
+
 from .provider_config import Provider
 
 
@@ -128,19 +130,23 @@ def build_request(provider: Provider, request) -> dict:
     raise ValueError("unsupported translation service")
 
 
-def _error(code) -> None:
+def _error(provider, code) -> None:
     """Some vendors report errors inside HTTP 200 responses. Never echo upstream messages."""
     value = str(code)
     if value in {"54003", "54004", "54005", "401", "411", "412", "-429", "429"} or value.startswith(
         ("RequestLimitExceeded", "LimitExceeded", "FailedOperation.NoFreeAmount")
     ):
+        log_event("read", "provider.quota", level="warn", provider=provider)
         raise HTTPException(429, "翻译服务额度不足或请求过于频繁，请稍后重试。")
     if value in {"52003", "54001", "58000", "58002", "108", "110", "202", "203", "206"} or value.startswith(
         ("AuthFailure", "UnauthorizedOperation", "Signature", "InvalidAccessKey")
     ):
+        log_event("read", "provider.auth", level="warn", provider=provider)
         raise HTTPException(502, "翻译鉴权失败，请检查密钥、服务开通状态和系统时间。")
     if value in {"58001", "102", "-415", "UnsupportedOperation.UnSupportedLanguage"}:
+        log_event("read", "provider.language", level="warn", provider=provider)
         raise HTTPException(422, "服务不支持此语言组合，请更换语言或翻译引擎。")
+    log_event("read", "provider.rejected", level="warn", provider=provider)
     raise HTTPException(502, "翻译服务未能完成请求，请检查配置和选段。")
 
 
@@ -152,23 +158,23 @@ def parse_response(provider: Provider, result: dict | list) -> str:
         text = result[0]["translations"][0]["text"]
     elif uid == "baidu":
         if "error_code" in result and str(result["error_code"]) != "52000":
-            _error(result["error_code"])
+            _error(uid, result["error_code"])
         text = "\n".join(segment["dst"] for segment in result["trans_result"])
     elif uid == "youdao":
         if str(result["errorCode"]) != "0":
-            _error(result["errorCode"])
+            _error(uid, result["errorCode"])
         if not isinstance(result["translation"], list):
             raise ValueError("invalid translation list")
         text = "\n".join(result["translation"])
     elif uid == "volcengine":
         error = result.get("ResponseMetadata", {}).get("Error")
         if error:
-            _error(error.get("Code"))
+            _error(uid, error.get("Code"))
         text = "\n".join(segment["Translation"] for segment in result["TranslationList"])
     elif uid == "tencent" and provider.app_id:
         data = result["Response"]
         if data.get("Error"):
-            _error(data["Error"].get("Code"))
+            _error(uid, data["Error"].get("Code"))
         text = data["TargetText"]
     elif uid == "tencent":
         choice = result["choices"][0]

@@ -15,6 +15,8 @@ from fastapi import HTTPException, UploadFile
 from pypdf import PdfReader
 from pypdf.errors import DependencyError, FileNotDecryptedError
 
+from yy.diagnostics import log_event, span
+
 MAX_PDF = 100 * 1024 * 1024
 
 SCHEMA = """
@@ -114,9 +116,11 @@ def metadata(stream: BinaryIO) -> dict:
         pages = len(reader.pages)
         if not pages:
             raise ValueError("empty")
-    except (DependencyError, FileNotDecryptedError):
+    except (DependencyError, FileNotDecryptedError) as exc:
+        log_event("read", "paper.encrypted", level="warn", error=exc)
         raise HTTPException(422, "此 PDF 受密码或加密保护，请上传已解锁的文件。") from None
-    except Exception:
+    except Exception as exc:
+        log_event("read", "paper.corrupt", level="warn", error=exc)
         raise HTTPException(422, "无法读取此 PDF，文件可能损坏。") from None
 
     result = {"pages": pages}
@@ -135,8 +139,8 @@ def metadata(stream: BinaryIO) -> dict:
         year = info.get("/PublicationYear") or info.get("/Year")
         if re.fullmatch(r"\d{4}", str(year)):
             result["year"] = str(year)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_event("read", "paper.metadata.unavailable", level="warn", error=exc)
     return result
 
 
@@ -224,12 +228,14 @@ class Library:
             size = upload.size or 0
             if size > MAX_PDF:
                 raise HTTPException(413, "单个 PDF 不能超过 100 MiB。")
-            fields = metadata(upload.file)
+            with span("read", "paper.parse", sizeBytes=size) as metrics:
+                fields = metadata(upload.file)
+                metrics["pages"] = fields["pages"]
 
         target = self.files / f"{uid}.pdf"
         created = False
         try:
-            with self.connect(write=True) as db:
+            with span("read", "library.create", hasPdf=bool(upload)), self.connect(write=True) as db:
                 check_parent(db, parent_id)
                 timestamp = now()
                 db.execute(

@@ -13,6 +13,7 @@ import tempfile
 
 from fastapi import HTTPException
 
+from .diagnostics import log_event, span
 from .visible_text import VisibleText
 
 INVALID_RESPONSE = "无法使用 Orca 聊天接口，请检查本机 Orca 版本和 Agent 登录状态。"
@@ -222,6 +223,27 @@ class RuntimeUnavailable(HTTPException):
 async def invoke(script: str, op: str, fields: dict, *, timeout: int | None, emit=None,
                  turn: OrcaTurn | None = None) -> tuple[int, dict]:
     """Verify the launcher on every operation. Send the payload only through private stdin."""
+    service = script.partition("/")[0]
+    with span(service, "orca.verify", operation=op, timeoutSec=12) as check:
+        paths = await _verified_paths(check)
+    if turn is not None and turn.detached:
+        raise asyncio.CancelledError
+    payload = {**fields, "launcher": paths["launcher"], "op": op}
+    with span(service, "orca.command", operation=op, timeoutSec=timeout, streaming=emit is not None) as metrics:
+        code, output, _ = await _run(
+            [paths["node"], str(_source_root() / script)], timeout=timeout,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), emit=emit, turn=turn,
+        )
+        metrics["exitCode"] = code
+        result = _object(output)
+        metrics["ok"] = not code and "error" not in result
+        if not metrics["ok"]:
+            log_event(service, "orca.command.rejected", level="warn", operation=op,
+                      exitCode=code, reason=result.get("error", "unknown"))
+        return code, result
+
+
+async def _verified_paths(metrics):
     if sys.platform != "win32":
         raise RuntimeUnavailable(409, "Orca 目前仅支持 Windows 本机后台。")
     powershell = PureWindowsPath(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -229,6 +251,7 @@ async def invoke(script: str, op: str, fields: dict, *, timeout: int | None, emi
         [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", _VERIFY],
         verify=True, timeout=12,
     )
+    metrics["exitCode"] = code
     if code == 12:
         raise RuntimeUnavailable(409, "Orca 签名验证失败，请检查官方安装包。")
     paths = _object(output) if not code and output.strip() else {}
@@ -236,11 +259,4 @@ async def invoke(script: str, op: str, fields: dict, *, timeout: int | None, emi
         raise RuntimeUnavailable(409, "请在 Agent 中启动本机 Orca 后台，再重新检测。")
     if not _executable(paths.get("node"), "node"):
         raise RuntimeUnavailable(409, "请重新启动 YY 以加载 Orca。")
-    if turn is not None and turn.detached:
-        raise asyncio.CancelledError
-    payload = {**fields, "launcher": paths["launcher"], "op": op}
-    code, output, _ = await _run(
-        [paths["node"], str(_source_root() / script)], timeout=timeout,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), emit=emit, turn=turn,
-    )
-    return code, _object(output)
+    return paths

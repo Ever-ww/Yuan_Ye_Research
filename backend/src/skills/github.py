@@ -12,6 +12,7 @@ from urllib.parse import quote
 import httpx
 from fastapi import HTTPException
 
+from yy.diagnostics import log_event
 from yy.skill_sources import MAX_SIZE, Source, fingerprint, source_path
 
 MAX_DOC = 768 * 1024
@@ -77,6 +78,9 @@ def get(path, token="", *, params=None, limit=2 * 1024 * 1024, raw=False, sha=Fa
     try:
         with httpx.Client(timeout=12, verify=TLS, trust_env=False, follow_redirects=False) as client:
             with client.stream("GET", f"https://{host}/{path}", headers=headers, params=params) as res:
+                if res.status_code != 200:
+                    log_event("skills", "github.response", level="debug" if res.status_code == 404 else "warn",
+                              status=res.status_code, raw=raw, tree=tree, blob=blob)
                 if res.status_code == 401:
                     raise HTTPException(401, "GitHub Token 无效或已过期，请在设置中检查。")
                 if res.status_code in (403, 429):
@@ -97,11 +101,14 @@ def get(path, token="", *, params=None, limit=2 * 1024 * 1024, raw=False, sha=Fa
                     if time.monotonic() > deadline:
                         raise TransientError(504, "读取 GitHub 数据超时。")
                     data.extend(chunk)
-    except httpx.TimeoutException:
+    except httpx.TimeoutException as exc:
+        log_event("skills", "github.timeout", level="warn", error=exc, raw=raw, tree=tree, blob=blob)
         raise TransientError(504, "读取 GitHub 数据超时。") from None
-    except (httpx.NetworkError, httpx.RemoteProtocolError):
+    except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+        log_event("skills", "github.transport", level="warn", error=exc, raw=raw, tree=tree, blob=blob)
         raise TransientError(502, "无法连接 GitHub，请检查网络后重试。本地目录仍可浏览。") from None
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        log_event("skills", "github.error", level="warn", error=exc, raw=raw, tree=tree, blob=blob)
         raise HTTPException(502, "无法连接 GitHub，请检查网络后重试。本地目录仍可浏览。") from None
     if raw or sha or blob:
         return bytes(data)
@@ -145,9 +152,10 @@ def preview_document(repo, commit, path, token):
                 public_repo(repo, token)
             doc = get(f"repos/{repo}/{endpoint}", token, params={"ref": commit}, limit=2 * MAX_DOC)
             break
-        except TransientError:
+        except TransientError as exc:
             if attempt:
                 raise
+            log_event("skills", "github.preview.retry", level="warn", status=exc.status_code)
             time.sleep(0.25)
 
     actual, size, sha = doc.get("path"), doc.get("size"), doc.get("sha")

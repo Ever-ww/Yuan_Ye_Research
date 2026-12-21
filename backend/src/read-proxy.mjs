@@ -1,10 +1,11 @@
 import { createPythonService } from './python-proxy.mjs'
+import { diagnose, traceHeaders } from './yy/diagnostics.mjs'
 
 function paperProvider(worker) {
   async function request(path, body) {
     const { port, token } = await worker.ready
     const response = await fetch('http://127.0.0.1:' + port + '/_yy/papers' + path, {
-      headers: { 'x-yy-read-token': token, 'x-yy-control': '1', 'content-type': 'application/json' },
+      headers: { 'x-yy-read-token': token, 'x-yy-control': '1', 'content-type': 'application/json', ...traceHeaders() },
       ...(body && { method: 'POST', body: JSON.stringify(body) }),
       redirect: 'error', signal: AbortSignal.timeout(10000),
     })
@@ -27,7 +28,9 @@ export function createReadService(events) {
     started(worker) {
       if (!events) return
       worker.listen(line => {
-        if (line === '{"event":"read.paper.created"}') events.publish('read.paper.created')
+        if (line !== '{"event":"read.paper.created"}') return
+        diagnose('read', 'paper.created')
+        events.publish('read.paper.created')
       })
       return events.provide('read.paper.created', paperProvider(worker))
     },

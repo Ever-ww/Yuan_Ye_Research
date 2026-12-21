@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { setTimeout as delay } from 'node:timers/promises'
 import { verifiedOrcaTarget } from './windows.mjs'
+import { traceRpc } from '../yy/diagnostics.mjs'
 
 // Vite bundles the host config as ESM. Keep the CLI's own CommonJS loader
 // intact so it can load the locally installed Orca runtime after verification.
@@ -15,9 +16,11 @@ const { TurnControl, recoverSteer } = require('./orca-steer.cjs')
 
 const valid = value => typeof value === 'string' && value.trim() && value.length <= 512 && !/[\0-\x1f]/.test(value)
 
-async function localOrca(name) {
+async function localOrca(name, service) {
   const { launcher } = await verifiedOrcaTarget()
-  return runtime(launcher, name)
+  const transport = runtime(launcher, name)
+  transport.call = traceRpc(service, transport.call.bind(transport))
+  return transport
 }
 
 // A side chat always belongs to one local Bot. Harness choices are
@@ -312,9 +315,9 @@ async function turn(name, transport, data, conversation, prompt, job) {
 }
 
 // The plugin defines the identity once, never a browser request.
-export function sideChat(name) {
+export function sideChat(name, service = 'orca') {
   return {
-    localOrca: () => localOrca(name),
+    localOrca: () => localOrca(name, service),
     localBot: transport => localBot(name, transport),
     catalog: (transport, initialize) => catalog(name, transport, initialize),
     commands: (transport, conversation, fields) => commands(name, transport, conversation, fields),

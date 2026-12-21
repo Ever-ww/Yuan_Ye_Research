@@ -10,6 +10,8 @@ from pathlib import Path
 
 import uvicorn
 
+from yy.diagnostics import RequestDiagnostics, log_event, worker_logging
+
 HOST = "127.0.0.1"
 PORTS = {"read": 6770, "write": 6771, "note": 6772, "skills": 6773}
 
@@ -29,13 +31,14 @@ async def serve(name: str, create_app):
     port = int(os.environ.get(prefix + "PORT", PORTS[name]))
     try:
         listener = socket.create_server((HOST, port))
-    except OSError:
+    except OSError as exc:
+        log_event(name, "worker.bind.error", level="error", error=exc, port=port)
         print(json.dumps({"error": "bind", "port": port}), flush=True)
         raise SystemExit(1) from None
     with listener:
         app = create_app(Path(os.environ[prefix + "DATA"]), os.environ.pop(prefix + "TOKEN"))
         config = uvicorn.Config(
-            app, host=HOST, port=port, access_log=False, log_level="error",
+            RequestDiagnostics(name, app), host=HOST, port=port, access_log=False, log_level="error",
             proxy_headers=False, ws="none", timeout_graceful_shutdown=3,
         )
         server = uvicorn.Server(config)
@@ -45,8 +48,12 @@ async def serve(name: str, create_app):
         if server.started:
             threading.Thread(target=watch_parent, args=(server,), daemon=True).start()
             print(json.dumps({"port": listener.getsockname()[1]}), flush=True)
+            log_event(name, "worker.ready", port=listener.getsockname()[1])
         await task
+        if not server.started:
+            log_event(name, "worker.startup.error", level="error")
 
 
 def run_worker(name: str, create_app):
-    asyncio.run(serve(name, create_app))
+    with worker_logging(name):
+        asyncio.run(serve(name, create_app))

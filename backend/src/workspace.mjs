@@ -4,6 +4,7 @@ import { createReadService } from './read-proxy.mjs'
 import { createNoteService } from './note/service.mjs'
 import { createSkillsService } from './skills-proxy.mjs'
 import { EventEmitter } from 'node:events'
+import { diagnose, flushLogs, observeRequest } from './yy/diagnostics.mjs'
 
 // Per-host event delivery. Providers expose operations, never worker addresses,
 // tokens or browser-controlled destinations. Late subscribers can catch up.
@@ -28,9 +29,13 @@ export function workspaceEvents() {
 export function createWorkspaceMiddleware({ services } = {}) {
   const events = workspaceEvents()
   services ??= [createNoteService(events), createSkillsService(), createWriteService(), createReadService(events), createOrcaService()]
+  diagnose('host', 'workspace.ready', { count: services.length })
   let closing
 
   function middleware(request, response, next) {
+    return observeRequest(request, response, () => handle(request, response, next))
+  }
+  function handle(request, response, next) {
     // Keep the workspace off the retired client origin, which may still hold pairing data.
     if (!/^(127\.0\.0\.1|localhost):\d+$/.test(request.headers.host)) {
       // A non-empty plain-text response keeps Chromium from substituting a browser error page.
@@ -59,8 +64,13 @@ export function createWorkspaceMiddleware({ services } = {}) {
     // Let Read revoke its optional live viewer before stopping the local Orca server.
     let failed = false
     for (const service of services) {
-      try { await service.shutdown?.() } catch { failed = true }
+      try { await service.shutdown?.() } catch (error) {
+        failed = true
+        diagnose(service.serviceName ?? 'host', 'service.shutdown.error', { error }, 'error')
+      }
     }
+    diagnose('host', 'workspace.shutdown', { ok: !failed }, failed ? 'error' : 'info')
+    await flushLogs()
     if (failed) throw new Error('部分后台服务未能确认已退出，请检查运行状态。')
   }
   middleware.shutdown = () => (closing ??= shutdown())

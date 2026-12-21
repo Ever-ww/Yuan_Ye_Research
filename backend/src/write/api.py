@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from yy.diagnostics import log_event
 from yy.service_lifecycle import ServiceLifecycle
 
 from . import assistant, compiler, projects, skills, search
@@ -42,6 +43,7 @@ def create_app(data: Path, token: str):
     @app.exception_handler(sqlite3.Error)
     @app.exception_handler(OSError)
     async def unavailable(_request, _error):
+        log_event("write", "storage.error", level="error", status=503, error=_error)
         return JSONResponse({'detail': 'Write 无法读写本地项目，请检查文件权限和可用空间。'}, 503)
 
     app.include_router(assistant.router(store, writer), prefix='/api/write')

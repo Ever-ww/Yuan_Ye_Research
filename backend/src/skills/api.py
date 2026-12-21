@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from yy.diagnostics import log_event
 from yy.service_lifecycle import ServiceLifecycle
 from . import catalog, github, library
 
@@ -46,6 +47,7 @@ def create_app(data: Path, token: str):
     @app.exception_handler(sqlite3.Error)
     @app.exception_handler(OSError)
     async def unavailable(_request, _error):
+        log_event("skills", "storage.error", level="error", status=503, error=_error)
         return JSONResponse({"detail": "无法访问技能库，请检查目录和可用空间。"}, 503)
 
     app.include_router(catalog.router(index), prefix="/api/skills")

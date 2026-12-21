@@ -6,6 +6,8 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from yy.diagnostics import log_event
+
 
 _ENVIRONMENT = re.compile(
     r"编译超时|无法执行本机|未检测到所选编译器|请补充安装|请选择有效的 \.tex|"
@@ -30,6 +32,12 @@ class BuildFeedback:
 
 def remember(store, uid, status, files, artifact=None):
     """Called with the store lock. Never accept paths or diagnostic text from a client."""
+    # Both a manual build and an observed Orca build can produce a PDF despite
+    # errors. The TeX transcript and repair excerpts stay out of diagnostics.
+    log_event("write", "compile.result", level="info" if status["ok"] else "warn",
+              engine=status["engine"], ok=status["ok"], native=bool(status.get("native")),
+              hasPdf=bool(status.get("hasPdf")), issues=len(status.get("issues", [])),
+              missingDependency=any(issue.get("dependencyHint") for issue in status.get("issues", [])))
     reports = store.build_feedback
     reports.pop(uid, None)
     report = BuildFeedback(status["revision"], status["engine"], status["ok"], artifact)

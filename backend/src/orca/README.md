@@ -1,0 +1,83 @@
+# Agent · 本机 Orca
+
+[快速开始](../../../README.md) · [界面源码](../../../frontend/src/plugins/agent/) · [连接和安装](#orca-连接和安装) · [接口](#agent-接口) · [后台管理](../../README.md#管理插件和后台) · [排查日志](../../LOGGING.md)
+
+从工作台左侧进入 **Agent**。YY 负责检测、下载、启动和连接本机 Orca。打开会话、调用工具和权限审批由 Orca 处理。使用模型需要自己的智能体账号，可能产生费用。
+
+## 首次连接
+
+| Agent 检测结果 | 接下来做什么 |
+| --- | --- |
+| Orca 网页服务已就绪 | 自动进入 Orca，复用该浏览器中仍有效的配对 |
+| 已安装，未运行 | 点击「启动 Orca 后台」，服务就绪后自动进入，无需打开桌面窗口 |
+| 未安装 | 点击「下载 Orca」，下载并校验后点击「安装 Orca」，按向导完成安装 |
+| 已有桌面窗口，网页服务尚未就绪 | YY 会继续检测。要改用无窗口模式，可正常退出桌面端后再启动后台 |
+
+**看到 Connect to Orca 时，点击 Agent 顶部的「连接本机 Orca」即可。** 这会刷新 Agent 并授权当前浏览器在本机执行命令，请只在自己信任的浏览器中操作。已有有效配对时会自动重连。首次提示在进入 Orca 操作或页面空闲 8 秒后自动收起，实际连接状态以 Orca 页面为准。
+
+需要重新配对时，从左下角「插件 → Agent → 显示配对提示」找回按钮。一键配对适用于 YY 启动的本机后台。若正在使用普通 Orca 桌面端，可在「共享此电脑 → 此电脑」创建访问链接，用原生配对框手动连接。启动、刷新和状态检测均不会申请新的授权。
+
+换电脑或遇到「找不到程序」时，打开左下角 **设置 → Agent**。这里会检查本机 Orca 桌面版本和 Codex、Claude Code、Gemini CLI 的程序位置。展开异常项可查看原因和修复步骤。检查不会启动 Agent，也不会改写配置。
+
+左侧栏、插件管理和连接引导由 YY 实现。Agent 直接加载 [Orca 自带网页](http://127.0.0.1:6768/web-index.html)。**本机 Orca 升级后，重启后台并刷新 YY 即可使用随新版提供的界面。** YY 无需重新打包。首次从旧版 YY 独立网页切换过来时，可能需要用 Orca 的「访问链接」重新配对一次。
+
+## 启用工作区技能
+
+在 [Skills](../skills/README.md#为不同工具启用技能) 下载并检查技能，然后在「设置 → Agent → 共享技能」为指定的本地工作区启用。默认关闭。确认前请核对工作区路径和技能内容，避免把不需要的技能提交到版本库。
+
+### 让 Orca 查阅本机笔记
+
+在 **设置 → Agent → 共享技能 · Orca 工作区** 中选工作区和技能目录，确认启用 [yy-note-read](../yy/skills/yy-note-read/SKILL.md) 后新开对话。启用时仅复制技能说明，工作区中的其他客户端也可能看到该文件。独立 Orca 使用 Windows 默认笔记库，若更改了库位置，请让 Orca 使用相同的 `YY_NOTE_DATA` 或在对话中指定目录。
+
+没有工作区时，可以点击「复制单次查阅指令」，粘贴到本机 Orca 聊天，补充问题后再发送。复制操作包含技能文件路径，不会启用工作区技能。
+
+YY 只提供技能说明位置和笔记库路径。Agent 按需用原生工具或已连接的只读 MCP 检索，读取的内容可能进入对话并发送给所选模型。技能要求只读，实际文件权限由 Orca 和运行环境控制。
+
+## Agent 接口
+
+| 本机接口 | 用途 |
+| --- | --- |
+| `GET /api/orca/status` | 先检查本机 Orca 公开网页，离线时再检测安装位置、运行进程和安装包 |
+| `GET /api/orca/status?manage=1` | 插件管理及设置页额外核对实例身份，返回 `canStop` 和可管理时的 `instanceId`。本次启动并通过核验时另有 `ownedBySession: true` |
+| `POST /api/orca/diagnostics` | 按需检查桌面端安装、版本和本机默认配置，返回 `desktop`、`profile` 和 `agents` |
+| `POST /api/orca/desktop` | 请求打开经校验的 Orca 桌面程序，不传入自定义参数或改写配置 |
+| `POST /api/orca/start` | 用户点击后以无窗口模式启动已验证的 Orca，等待网页就绪 |
+| `POST /api/orca/pair` | 用户点击「连接本机 Orca」后请求运行时配对链接。仅允许同源、无参数、无请求体的操作，成功返回 200，禁止缓存 |
+| `POST /api/orca/stop` | 用户确认后只停止本项目启动且通过核验的后台，等待进程退出与端口释放 |
+| `POST /api/orca/restart` | 确认原实例已停止后再执行原有启动流程，停止失败时不会继续 |
+| `POST /api/orca/download` | 按 Windows 架构下载官方安装包，校验后允许安装 |
+| `POST /api/orca/install` | 重新验证安装包，打开交互式安装向导 |
+
+诊断与打开桌面端两个设置接口使用下述同源 POST 校验，成功返回 200。诊断会合并进行中的请求，完成后不缓存结果。桌面端打开期间拒绝并发启停操作，并使旧的停止确认失效。
+
+[启动命令检查](agent-diagnostics.mjs)通过 Node.js 内置 SQLite 只读查询当前账户 `local-default` 配置中 Codex、Claude Code、Gemini CLI 的 `agentCmdOverrides`。有覆盖时优先检查该命令，无覆盖时核对 PATH、常用安装目录及支持的 Orca 托管文件。结果只有名称、标识、来源类别、状态与原因，不包含完整路径、启动参数、环境变量或配对信息。缺少配置、结构不兼容或无法使用 SQLite 时返回待确认。常规状态轮询不访问配置库。
+
+状态中的 `available` 表示本机 Orca 自带网页就绪。另有 `supported`、`installed`、`running`、`downloaded`、`operation` 和可选的 `error`。网页就绪时直接返回可用，跳过安装包检查。`operation` 取值为 `null`、`download`、`install`、`start`、`stop` 或 `restart`。
+
+启动器把本次启动的 PID 和进程创建时间写入当前项目的 `.cache/orca-serve.instance`。目录不可写时仅在当前 YY 进程内保留。停止和重启请求还需携带 `X-YY-Instance`，与管理面板查询到的身份匹配。Windows 在执行时再检查记录、会话、安装路径、签名、主窗口、启动参数和监听端口。遇到外部实例、过期记录或不能验证的状态，YY 不会终止进程。
+
+当前 Windows 无窗口启动方式没有连接到可发送 Ctrl+C 的终端。确认后会直接结束目标进程，不对进程树或全部同名程序执行操作。连接可能断开，正在执行的任务可能中断。
+
+## Orca 连接和安装
+
+YY 用固定参数 `--serve --serve-bind 127.0.0.1 --serve-port 6768 --serve-no-pairing --serve-refuse-public` 启动无窗口服务。后端先探测网页就绪状态，因此没有桌面窗口也能识别正常运行的服务。启动不会创建新配对。若已有可用的运行时，YY 直接复用，保留其原配置。
+
+网页不可用时，当前 Windows 会话中已打开的 Orca 主窗口会令 `running` 为真。仅有终端守护程序或崩溃报告进程时仍允许启动。若进程无权读取安装目录且没有找到其他有效安装，接口返回 503 和 `code: "access-denied"`，插件显示权限提示并保留重新检测入口。
+
+[操作接口](service.mjs)仅接受来自本机工作台同源、带 `X-YY-Action: 1` 的 POST，不接收外部命令、路径或下载地址。下载、安装和启停操作返回 202 后由插件继续查询状态。同一操作会合并，不同操作同时提交会返回 409。启动程序和安装包都要通过 Windows 数字签名、签署方及产品名检查。具体检测和调用见 [Windows 适配层](windows.mjs)与 [PowerShell 脚本](windows.ps1)。
+
+配对前后都会核对本机 6768 监听进程、Windows 会话、安装路径、固定回环地址的启动参数及配套程序签名。普通桌面实例不满足固定绑定条件，仍可使用原生手动配对。通过验证后执行本机 CLI 的 `pair --environment local --address 127.0.0.1 --json`，仅向发起方返回目标为 `ws://127.0.0.1:6768` 的运行时链接。配对期间再次提交或要求更改服务状态会返回 409。YY 不自动重试、不记录命令输出、不把链接写入状态接口或持久化存储。链接交给 Orca Web 后，是否连接成功由原生网页显示。
+
+Agent 插件直接加载 `http://127.0.0.1:6768/web-index.html`。Orca 网页负责配对、保存授权和建立 WebSocket 连接，YY 状态接口不接收配对信息。YY 不提供 Orca 静态资源或网页代理。
+
+## 退出时的清理
+
+自动停止仅针对本次 YY 启动或重启后收到实例标识的无窗口后台。发现现有服务或读到旧的项目记录，不会取得自动停止权限。Windows 上由独立的隐藏 Node.js 辅助进程启动 Orca。正常退出时收到清理请求，控制台突然关闭时通过进程间通信断开得知退出。两种路径合并为一次操作，停止前再次核对记录和进程身份。若刚启动尚未监听，最多等到启动后 30 秒。核验失败时保留进程。手动停止失败后不会在退出时重试。
+
+## Bot 共享接口
+
+以下两个原生 Orca 能力由 [Write 的小编](../write/README.md#图片与命令) 和 [Note 的小记](../note/README.md#图片与命令) 共用。
+
+小记的 `POST /api/note/agent/send` 和小编的 `POST /api/write/projects/{uid}/assistant` 接收可选 `images` 数组。每项包含 `name`、`mimeType`、`data`，数据使用纯 Base64。拒绝传入本机路径或任意附件句柄。[Orca 图片传输](orca-images.cjs) 在已核实的对话中分块上传，发送原生图片引用。项目恢复记录只保存回执与摘要值，原图由 Orca 管理。
+
+对应的 `POST /api/note/agent/commands` 和 `POST /api/write/projects/{uid}/assistant/commands` 不带 `command` 时查询当前 Harness 的可用命令。执行时只接受 `compact`、`plan` 和 `default`。服务端核对已保存的会话归属和上一轮状态，浏览器不能指定原生会话 ID。[执行逻辑](orca-commands.cjs) 只通过 Orca 的会话接口操作。其余智能体文本命令沿用消息通道。

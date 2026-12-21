@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { probeOrca } from './status.mjs'
+import { diagnose } from '../yy/diagnostics.mjs'
 import { inspectAgentCommands } from './agent-diagnostics.mjs'
 import {
   detectOrca, downloadOrca, getOrcaDesktopInfo, identifyOrca, installOrca, openOrcaDesktop, startOrca, stopOrca,
@@ -90,7 +91,9 @@ export function createOrcaService({
     if (owned.stopping) throw new Error(fallback.stop)
     try {
       await stopOwned(owned.id)
-    } catch {
+      diagnose('orca', 'owned.stop')
+    } catch (error) {
+      diagnose('orca', 'owned.stop.error', { error }, 'error')
       throw new Error(fallback.stop)
     }
   }
@@ -102,6 +105,9 @@ export function createOrcaService({
       installed: null, version: null, error: desktopErrors.get(app.reason?.code) ?? '无法检测 Orca 桌面端，请重新检测。',
     }
     const result = agents.status === 'fulfilled' ? agents.value : { profile: 'unavailable', agents: [] }
+    if (app.status === 'rejected') diagnose('orca', 'desktop.inspect.error', { error: app.reason }, 'warn')
+    if (agents.status === 'rejected') diagnose('orca', 'agents.inspect.error', { error: agents.reason }, 'warn')
+    diagnose('orca', 'diagnostics.done', { installed: desktop.installed, count: result.agents?.length })
     return { desktop, profile: result.profile, agents: result.agents }
   }
 
@@ -121,6 +127,8 @@ export function createOrcaService({
   }
 
   async function run(action, instance) {
+    const started = Date.now()
+    diagnose('orca', 'operation.start', { action })
     operation = action
     target = instance
     displayedInstance = undefined
@@ -129,6 +137,8 @@ export function createOrcaService({
     let step = action
     try {
       let state = await inspect()
+      diagnose('orca', 'operation.inspect', { action, installed: state.installed, available: state.available,
+        running: state.running, supported: state.supported, downloaded: state.downloaded })
       signal.throwIfAborted()
       if (instance) {
         // The Windows helper rechecks launch ownership and the listener before stopping it.
@@ -158,18 +168,24 @@ export function createOrcaService({
           await delay(1000, undefined, { signal })
           if (await probe()) return
         }
-        if (!signal.aborted && !await probe()) error = fallback.start
+        if (!signal.aborted && !await probe()) {
+          error = fallback.start
+          diagnose('orca', 'operation.timeout', { action: step, port: 6768 }, 'error')
+        }
       } else {
         transferState = state
         await commands[step]()
       }
     } catch (cause) {
       if (signal.aborted) return
+      diagnose('orca', 'operation.error', { action: step, error: cause }, 'error')
       stopError = step === 'stop'
       error = ['not-managed', 'stop-failed', 'unsupported', 'access-denied', 'not-installed', 'invalid-executable', 'invalid-installer',
         'download-failed', 'install-failed', 'start-failed', 'detect-failed'].includes(cause.code)
         ? cause.message : fallback[step]
     } finally {
+      diagnose('orca', 'operation.done', { action, durationMs: Date.now() - started,
+        ok: !error && !signal.aborted, owned: !!owned, aborted: signal.aborted }, error ? 'error' : 'info')
       processChange = undefined
       transferState = undefined
       target = undefined
@@ -204,6 +220,7 @@ export function createOrcaService({
         }
         return reply(response, 200, { ...state, ...management, operation, error })
       } catch (cause) {
+        diagnose('orca', 'status.error', { error: cause }, 'error')
         if (cause.code === 'access-denied') {
           return reply(response, 503, { code: cause.code, error: cause.message })
         }
@@ -245,10 +262,13 @@ export function createOrcaService({
         if (response.destroyed) return
         if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
         if (!validLocalPairing(offer)) {
+          diagnose('orca', 'pair.invalid', {}, 'warn')
           return reply(response, 502, { error: '未获得本机 6768 的有效配对链接。请检查 Orca 版本和运行地址。' })
         }
+        diagnose('orca', 'pair.issued')
         return reply(response, 200, { ok: true, pairing: offer })
       } catch (cause) {
+        diagnose('orca', 'pair.error', { error: cause }, 'error')
         if (response.destroyed) return
         const problem = desktopErrors.get(cause?.code) ??
           '无法完成本机配对。请确认 YY 和 Orca 由同一 Windows 账户运行，也可以在下方使用访问链接。'
@@ -264,6 +284,7 @@ export function createOrcaService({
         await openDesktop()
         return reply(response, 200, { ok: true })
       } catch (cause) {
+        diagnose('orca', 'desktop.open.error', { error: cause }, 'error')
         return reply(response, 503, { error: desktopErrors.get(cause?.code) ?? '无法打开 Orca 桌面端，请从开始菜单打开。' })
       } finally {
         openingDesktop = false
@@ -279,6 +300,7 @@ export function createOrcaService({
     if (!operation) void run(action, instance)
     return reply(response, 202, { ok: true })
   }
+  service.serviceName = 'orca'
   service.shutdown = () => (shutdownTask ??= shutdown())
   return service
 }

@@ -7,14 +7,18 @@ import re
 import sqlite3
 import tempfile
 import threading
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
+from time import monotonic
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from yy.diagnostics import log_event, span
 
 from . import github, snapshot
 from .index import Index, SEEDS
@@ -221,8 +225,11 @@ class Catalog:
                 active = self.settings()["catalogRepo"].lower()
                 if not prior or (default and prior.get("repo", "").lower() == default.lower()
                                  and active in ("", default.lower())):
-                    snapshot.synchronize(self.index, default, "", self.cancel, bundle=bundle)
-            except (HTTPException, OSError, ValueError):
+                    with span("skills", "catalog.seed") as metrics:
+                        _, changed = snapshot.synchronize(self.index, default, "", self.cancel, bundle=bundle)
+                        metrics["changed"] = changed
+            except (HTTPException, OSError, ValueError) as exc:
+                log_event("skills", "catalog.unavailable", level="warn", error=exc)
                 self.state["errors"] = ["内置目录暂不可用，可手动同步。"]
                 self._catalog_error = True
         self._restore_quota()
@@ -317,7 +324,8 @@ class Catalog:
         while not self.shutdown.is_set():
             try:
                 self.tick(datetime.now())
-            except (OSError, HTTPException, sqlite3.Error):
+            except (OSError, HTTPException, sqlite3.Error) as exc:
+                log_event("skills", "catalog.scheduler.error", level="error", error=exc)
                 self.report(message="定时同步暂时不可用，请检查技能目录或稍后重试。")
             self.shutdown.wait(15)
 
@@ -363,6 +371,7 @@ class Catalog:
             quota = self._quota(request.shared)
             if quota:
                 delay = int((datetime.fromisoformat(quota["until"]) - now()).total_seconds()) + 1
+                log_event("skills", "catalog.paused", level="warn", shared=request.shared, retryAfterSec=max(1, delay))
                 raise github.Throttled({"retry-after": str(max(1, delay))}, anonymous_api=quota["api"])
             if request.shared:
                 # Reserve the slot before any credential, disk or network work
@@ -372,7 +381,9 @@ class Catalog:
             self.cancel.clear()
             self.report(running=True, total=0, done=0, found=0, errors=[], shared=request.shared,
                         message="正在检查共享目录…" if repo else "正在查询 GitHub…", nextRetry="", tokenRequired=False)
-            self.worker = threading.Thread(target=self.sync, args=(names, query, repo), name="skills-discovery", daemon=True)
+            # Keep the request ID on the background job after this HTTP response closes.
+            self.worker = threading.Thread(target=copy_context().run, args=(self.sync, names, query, repo),
+                                           name="skills-discovery", daemon=True)
             self.worker.start()
             return self.status()
 
@@ -485,6 +496,8 @@ class Catalog:
 
     def sync(self, names, query, shared_repo=""):
         explicit = bool(names or query)
+        started = monotonic()
+        log_event("skills", "catalog.sync.start", shared=bool(shared_repo), explicit=explicit)
         message = "同步未完成"
         token = ""
         checked = False
@@ -493,6 +506,7 @@ class Catalog:
             if shared_repo:
                 self.report(total=1)
                 info, changed = snapshot.synchronize(self.index, shared_repo, token, self.cancel)
+                log_event("skills", "catalog.snapshot", changed=changed)
                 stamp = now()
                 self.index.save("lastSync", stamp.isoformat())
                 self.index.save("nextCatalogCheck", (stamp + CATALOG_INTERVAL).isoformat())
@@ -502,7 +516,9 @@ class Catalog:
                 message = ("共享目录已更新" if changed else "已保留本机最新目录") + f' · {count} 个技能'
                 return
             fresh = {}
-            repos = names or self.discover(token, query, fresh)
+            with span("skills", "catalog.candidates", explicit=explicit) as metrics:
+                repos = names or self.discover(token, query, fresh)
+                metrics["count"] = len(repos)
             manual = self.searches[ManualSearch.key(query)] if query and not names else None
             self.report(total=len(repos))
             for i, repo in enumerate(repos):
@@ -522,6 +538,8 @@ class Catalog:
                     if exc.status_code == 401:
                         raise
                     retriable = exc.status_code >= 500
+                    log_event("skills", "catalog.repository.error", level="debug",
+                              error=exc, status=exc.status_code, retry=retriable)
                     self.error(f"{repo} · {exc.detail}")
                 if self.cancel.is_set():
                     break
@@ -556,6 +574,8 @@ class Catalog:
                 elif not explicit and any(self.index.pref("pages", {}).values()):
                     message += "，下次继续检索剩余时间范围"
         except github.Throttled as exc:
+            log_event("skills", "catalog.throttled", level="warn", status=429, retryAfterSec=exc.delay,
+                      shared=bool(shared_repo))
             hint = github.quota_hint(self.root, exc)
             retry = hint["retryAt"]
             self.report(nextRetry=retry, tokenRequired=hint["tokenRequired"])
@@ -564,13 +584,19 @@ class Catalog:
             self.error(exc.detail)
             message = "已暂停，请在 GitHub 额度恢复后继续同步。"
         except HTTPException as exc:
+            log_event("skills", "catalog.sync.error", level="warn", error=exc, status=exc.status_code)
             self.error(exc.detail)
-        except Exception:
+        except Exception as exc:
             # Never echo request objects, credentials, arbitrary API errors, or response bodies.
+            log_event("skills", "catalog.sync.error", level="error", error=exc)
             self.error("无法更新技能目录，请检查 GitHub 响应、网络或可用存储空间。")
         finally:
             if shared_repo and not self.cancel.is_set():
                 self._catalog_error = not checked
+            log_event("skills", "catalog.sync.finish", level="warn" if self.state["errors"] else "info",
+                      shared=bool(shared_repo), done=self.state["done"], total=self.state["total"],
+                      found=self.state["found"], errors=len(self.state["errors"]), cancelled=self.cancel.is_set(),
+                      durationMs=round((monotonic() - started) * 1000, 2))
             self.report(running=False, message="同步已停止" if self.cancel.is_set() else message)
 
 

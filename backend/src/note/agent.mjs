@@ -1,4 +1,5 @@
 import { notePrompt } from './agent-prompt.mjs'
+import { diagnose } from '../yy/diagnostics.mjs'
 import { localOrca, noteCatalog, noteCommands, noteTurn } from './agent-orca.mjs'
 import { validateImages } from '../orca/orca-images.cjs'
 import { createNoteCreation, identity } from './agent-creation.mjs'
@@ -67,14 +68,19 @@ export function createNoteAgent({ data, getTransport = localOrca, python, getPor
   }
 
   async function run(job, prompt, res) {
+    const started = Date.now()
+    diagnose('note', 'agent.turn.start', { live: job.live, images: job.images.length })
     try {
       job.send({ type: 'status', text: '正在连接本机 Orca…' })
       const transport = await getTransport()
       job.signal.throwIfAborted()
       const text = await noteTurn(transport, data, conversation, prompt, job)
+      diagnose('note', 'agent.turn.done', { durationMs: Date.now() - started })
       remember('assistant', text)
       job.send({ type: 'done', text })
     } catch (error) {
+      diagnose('note', 'agent.turn.error', { error, aborted: job.signal.aborted,
+        durationMs: Date.now() - started }, job.signal.aborted ? 'warn' : 'error')
       const detail = job.signal.aborted
         ? '已请求停止，未确认结束的任务请在 Orca 中核对。'
         : Object.hasOwn(errors, error?.message) ? errors[error.message]
@@ -116,6 +122,7 @@ export function createNoteAgent({ data, getTransport = localOrca, python, getPor
         const body = await readBody(req).catch(() => null)
         return json(res, 200, await automation.change(body))
       } catch (error) {
+        diagnose('note', 'automation.change.error', { error }, 'warn')
         if (error.message === 'invalid') return fail(400, '请确认自动化操作与本地时间。')
         if (error.message === 'busy') return fail(409, '自动化正在处理，请稍后重新检测。')
         return fail(503, '无法确认自动化状态，请检查本机 Orca 和笔记库后重新检测。')
@@ -127,7 +134,10 @@ export function createNoteAgent({ data, getTransport = localOrca, python, getPor
     if (operation === 'catalog' && req.method === 'GET') {
       let catalog
       try { catalog = await noteCatalog(await getTransport(), ensureMarkdown) }
-      catch { catalog = { state: 'unavailable', models: [], hint: '无法连接本机 Orca，请在插件管理中检查运行状态。' } }
+      catch (error) {
+        diagnose('note', 'agent.catalog.error', { error }, 'warn')
+        catalog = { state: 'unavailable', models: [], hint: '无法连接本机 Orca，请在插件管理中检查运行状态。' }
+      }
       return json(res, 200, { ...catalog, purpose: identity, pendingDisconnect: creation.pending() })
     }
     if (req.method !== 'POST' || !['send', 'new', 'stop', 'answer', 'options', 'create', 'create/disconnect', 'mcp', 'commands'].includes(operation))
@@ -179,6 +189,8 @@ export function createNoteAgent({ data, getTransport = localOrca, python, getPor
       configuring = true
       try {
         const result = await (operation === 'create' ? creation.create(body) : creation.disconnect())
+        diagnose('note', 'agent.setup', { action: operation === 'create' ? 'create' : 'disconnect',
+          ok: operation === 'create' ? ['created', 'existing'].includes(result.state) : !result.pendingDisconnect })
         if (result.state === 'created' || result.state === 'existing') getAutomation?.()?.refreshBot()
         return json(res, 200, result)
       } finally { configuring = false }
