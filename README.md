@@ -1,8 +1,6 @@
-<p align="center"><strong>人生不止眼前的苟且，还有草原和田野！！！</strong></p>
-
 ![YY-Research 本地 AI 科研工作台，包含 Agent、Read、Write、Note 和 Skills 五个模块](assets/yy-research-banner.png)
 
-# Yuan_Ye_Research · YY 科研工作台
+# Yuan_Ye_Research · YY 科研工作台<br><sub>人生不止眼前的苟且，还有草原和田野！！！</sub>
 
 YY 是在 Windows 本机运行的科研工作台。在浏览器中读论文、写 LaTeX、整理笔记和查找科研技能。文献、项目和笔记默认保存在这台电脑上。
 
