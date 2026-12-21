@@ -1,3 +1,7 @@
+<p align="center"><strong>人生不止眼前的苟且，还有草原和田野！！！</strong></p>
+
+![YY-Research 本地 AI 科研工作台，包含 Agent、Read、Write、Note 和 Skills 五个模块](assets/yy-research-banner.png)
+
 # Yuan_Ye_Research · YY 科研工作台
 
 YY 是在 Windows 本机运行的科研工作台。在浏览器中读论文、写 LaTeX、整理笔记和查找科研技能。文献、项目和笔记默认保存在这台电脑上。
@@ -18,7 +22,17 @@ YY 是在 Windows 本机运行的科研工作台。在浏览器中读论文、�
 
 **模块指南**　[Agent](backend/src/orca/README.md) · [Read](backend/src/read/README.md) · [Write](backend/src/write/README.md) · [Note](backend/src/note/README.md) · [Skills](backend/src/skills/README.md)
 
-编译论文需要本机 LaTeX。使用智能体时，在 Agent 页面按提示安装并连接 Orca。在线翻译和模型服务可能收费。
+**科研技能广场**　打开 Skills 即可搜索[公共科研技能索引](https://github.com/Ever-ww/Yuan_Ye_Research_Skills)，无需部署采集器或填写个人 Token。想了解目录如何更新，可查看[收录规则](https://github.com/Ever-ww/Yuan_Ye_Research_Skills#收录规则)和[最近采集记录](https://github.com/Ever-ww/Yuan_Ye_Research_Skills/actions/workflows/sync.yml)。
+
+编译论文需要本机 LaTeX。使用智能体时，在 Agent 页面按提示安装并连接 Orca。
+
+## 免责声明与使用提示
+
+- **科研准确性**　YY 按现状提供，不保证 AI 生成的摘要、译文、引用或代码准确。请对照原文核查引文，复现实验结果，并遵守所在机构和投稿渠道的 AI 使用与披露要求。
+- **数据与费用**　使用在线翻译或模型时，服务商可能收到论文、笔记或对话内容并收取费用。处理未公开或受保密约束的材料前，请确认有权发送，并核对服务商的数据处理和计费规则。
+- **自动化范围**　检测到唯一可用的「小记」后，YY 默认会让它为新导入的 Read 论文生成摘要。每日总结默认关闭，开启后会汇总本机可读的 Orca 项目和 Bot 对话。退出 YY 后，Orca 仍会保留定时任务。两项功能可在「设置 → Note → 小记自动化」分别关闭。
+- **文件与权限**　智能体可在授权范围内执行命令、修改或删除文件。请先备份重要资料，按需授权，仔细核对操作对象。请勿分享 Orca 配对链接或 API 密钥。
+- **第三方技能**　Skills 广场收录和「小技」审查均不保证技能安全。启用前请自行检查来源、许可证、指令和脚本，避免恶意指令导致数据泄露或文件损坏。
 
 ## 开源项目与参考来源
 
