@@ -72,6 +72,7 @@
 .sk-card:hover { border-color:var(--switch-off); }
 .sk-card.is-best { border-color:var(--sk-blue); }
 .sk-card-head { gap:12px; }
+.sk-card > .yy-skill-rights { grid-column:1; margin:0; cursor:auto; }
 .sk-emblem { flex:none; display:grid; place-items:center; width:50px; height:50px; border-radius:11px; color:var(--sk-blue); }
 .sk-emblem.red { color:light-dark(#c93536,#ff9d99); }
 .sk-emblem.violet { color:light-dark(#6844a6,#ceb7ff); }

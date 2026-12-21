@@ -22,6 +22,10 @@ test('发布目录校验拒绝未识别许可的仓库或技能简介，并校�
   }
   run('MIT', 'test', 'test')
   run('', '', '')
+  run('CC-BY-NC-4.0', '', '')
+  for (const id of ['CC-BY-NC-4.0', 'CC BY-ND 4.0', 'PolyForm-Noncommercial-1.0.0']) {
+    assert.throws(() => run(id, '', 'restricted'), /受限/)
+  }
   assert.throws(() => run('NOASSERTION', 'restricted', ''), /许可不明/)
   assert.throws(() => run('', '', 'restricted'), /许可不明/)
   writeFileSync(join(temp.path, 'catalog.json.gz'), 'changed')

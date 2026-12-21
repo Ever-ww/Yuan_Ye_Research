@@ -122,6 +122,91 @@ class Library(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a.package_bytes(path)["YY-LICENSES/root/LICENSE"], b"one")
         with self.assertRaises(HTTPException):
             source(b"a", [("sub/YY-LICENSES/root/LICENSE", b"spoof")]).selection(path)
+        spoof = archive([(path, markdown()), ("sub/YY-LICENSES/root/LICENSE", b"MIT")])
+        with self.assertRaises(HTTPException):
+            skill_sources.Source.upload("pack.zip", spoof).selection(path)
+
+    async def test_zip_nearest_license_conflicts_and_legacy_metadata_recheck(self):
+        files = {"LICENSE": b"MIT", "bundle/LICENCE.zh-CN.txt": b"Apache-2.0",
+                 "bundle/NOTICE": b"attribution only", "bundle/a/assets/LICENSE": b"GPL-3.0",
+                 "bundle/b/COPYING": b"CC-BY-NC-4.0", "bundle/c/LICENSE": b"Research only",
+                 "bundle/d/LICENSE-MIT": b"MIT", "bundle/d/LICENSE-APACHE": b"Apache-2.0"}
+        paths = [f"bundle/{name}/SKILL.md" for name in "abcd"]
+        files.update({path: markdown(name) for name, path in zip("abcd", paths)})
+        token = (await self.upload(archive(files.items()), "bundle.zip"))["token"]
+        items = (await self.call("library/previews", dict(token=token, paths=paths)))["items"]
+        self.assertEqual([(i["licenseStatus"], i["license"]) for i in items],
+                         [("identified", "Apache-2.0"), ("identified", "CC-BY-NC-4.0"),
+                          ("review", ""), ("review", "")])
+        self.assertEqual(items[0]["licensePath"], "bundle/LICENCE.zh-CN.txt")
+        self.assertEqual(items[1]["licensePath"], "bundle/b/COPYING")
+        self.assertIn("请查看原文", str(items[2]["warnings"]))
+        ref = dict(token=token, path=paths[0], version=items[0]["version"])
+        await self.call("library/install", ref)
+        store = library.SharedSkills(self.location, self.write)
+        with store.connect(True) as db:
+            row = json.loads(db.execute("SELECT manifest FROM skill_library").fetchone()[0])
+            for key in ("licenseStatus", "licensePath"):
+                del row[key]
+            row["license"] = "MIT"
+            db.execute("UPDATE skill_library SET manifest=?", (json.dumps(row),))
+        self.assertEqual((await self.catalog())[0]["license"], "Apache-2.0")
+        with store.connect() as db:
+            saved = json.loads(db.execute("SELECT manifest FROM skill_library").fetchone()[0])
+        self.assertEqual(saved["licensePath"], "bundle/LICENCE.zh-CN.txt")
+        self.assertEqual(saved["version"], ref["version"])
+        stored, data = skill_library.load(store, "a", ref["version"])
+        self.assertEqual(stored["licenseStatus"], "identified")
+        data["YY-LICENSES/level-1/LICENCE.zh-CN.txt"] = b"changed"
+        with self.assertRaises(HTTPException):
+            skill_sources.Source.offline(saved, data)
+
+    async def test_pinned_license_shared_across_batch_and_repository_hint_is_not_proof(self):
+        paths = ["pack/a/SKILL.md", "pack/b/SKILL.md"]
+        files = {paths[0]: markdown("a"), paths[1]: markdown("b"), "LICENSE": b"Apache-2.0"}
+        seen = []
+
+        def fetch(url, *_):
+            revision = "https://raw.githubusercontent.com/demo/project/" + "a" * 40 + "/"
+            self.assertTrue(url.startswith(revision))
+            seen.append(url.removeprefix(revision))
+            return files[seen[-1]]
+
+        with patch.object(github, "public_repo", return_value={"license": {"spdx_id": "MIT"}}), \
+             patch.object(github, "snapshot", return_value=repo_source(files)), \
+             patch.object(skill_sources, "download", side_effect=fetch):
+            token = (await self.call("library/github", dict(url="https://github.com/demo/project/tree/main/pack")))["token"]
+            items = (await self.call("library/previews", dict(token=token, paths=paths)))["items"]
+            for item in items:
+                self.assertEqual((item["license"], item["licensePath"]), ("Apache-2.0", "LICENSE"))
+                self.assertEqual(item["licenseStatus"], "identified")
+                await self.call("library/install", dict(token=token, path=item["path"], version=item["version"]))
+            self.assertCountEqual(seen, files.keys())
+
+    async def test_unavailable_license_preview_recovers_from_verified_install_bytes(self):
+        files = {"SKILL.md": markdown(), "LICENSE": b"ISC"}
+        src = repo_source(files)
+        src.raw["SKILL.md"] = files["SKILL.md"]
+        with patch.object(github, "public_repo", return_value={"license": {"spdx_id": "MIT"}}), \
+             patch.object(github, "snapshot", return_value=src), \
+             patch.object(skill_sources, "download", side_effect=[HTTPException(429), files["LICENSE"]]) as fetch:
+            batch = await self.call("library/github", dict(url=src.origin))
+            ref = dict(token=batch["token"], path="SKILL.md")
+            item = await self.call("library/preview", ref)
+            self.assertEqual((item["license"], item["licenseStatus"]), ("", "review"))
+            await self.call("library/install", dict(**ref, version=item["version"]))
+            self.assertEqual(fetch.call_count, 2)
+        saved = (await self.catalog())[0]
+        self.assertEqual((saved["license"], saved["licenseStatus"]), ("ISC", "identified"))
+
+    def test_inline_license_and_custom_terms_do_not_inherit_parent_permissions(self):
+        path = "paper/SKILL.md"
+        for value, expected in [(b"Apache-2.0", "Apache-2.0"), (b"Only for my lab", "")]:
+            raw = markdown().replace(b"name:", b"license: "+value+b"\nname:")
+            src = skill_sources.Source.upload("pkg.zip", archive([(path, raw), ("LICENSE", b"MIT")]))
+            item = src.preview(path)
+            self.assertEqual((item["license"], item["licensePath"]), (expected, path))
+            self.assertEqual(item["licenseStatus"], "identified" if expected else "review")
 
     async def test_catalog_research_download_excludes_other_skills_and_nested_assets(self):
         allowed = ["skills/papers/SKILL.md", "skills/figures/SKILL.md"]
@@ -492,6 +577,7 @@ class Library(unittest.IsolatedAsyncioTestCase):
             info = await self.call("library/preview", choice)
             self.assertEqual(info["commit"], "a" * 40)
             self.assertEqual(info["license"], "MIT")
+            self.assertEqual((info["licenseStatus"], info["licensePath"]), ("review", ""))
             self.assertIn("归档", str(info["warnings"]))
             self.assertIn("一年", str(info["warnings"]))
             self.assertNotIn("fake-token", json.dumps(info))

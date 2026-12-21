@@ -2,6 +2,7 @@ import { ChartColumn, ChartLine, BookOpen, FileText, BookOpenCheck, Network, Fea
   GitBranch, Star, ArrowUpRight, type IconNode } from 'lucide'
 import { type Skill, formatRepoCount, hasCollection, packageTitle, repoLink } from './api'
 import { box, btn, el, icon, link } from './ui'
+import { skillRights } from '../../shared/skill-rights'
 
 const kinds: [RegExp,IconNode,string][] = [
   [/tikz|pgfplots/i,ChartLine,'blue'],[/ieee|LaTeX 排版/i,FileText,'red'],
@@ -20,7 +21,7 @@ export function repoAnchor(repo:string) {
   return a
 }
 export function risk(s:Skill) {
-  return [s.archived && '仓库已归档', s.stale && '超过一年未更新', !s.seed && !s.license && '许可证未注明'].filter(Boolean).join(' · ')
+  return [s.archived && '仓库已归档', s.stale && '超过一年未更新'].filter(Boolean).join(' · ')
 }
 function selectionSummary(s:Skill) {
   if (s.scope!=='research') return ''
@@ -61,9 +62,9 @@ export function card(s:Skill, installed:number, read:()=>void, download:()=>void
     if (words.length) content.append(el('small','sk-match','匹配 · '+words.join('、')+(found ? ' · '+s.name : '')))
   }
   if (risk(s)) content.append(el('small','sk-warning',risk(s)))
-  content.append(foot)
+  content.append(skillRights(s,repoLink(s.repo)),foot)
   content.onclick = event => {
-    if (!(event.target as Element).closest('button,a') && !window.getSelection()?.toString()) read()
+    if (!(event.target as Element).closest('button,a,details') && !window.getSelection()?.toString()) read()
   }
   return content
 }

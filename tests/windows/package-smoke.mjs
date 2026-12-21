@@ -113,6 +113,12 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
   assert.ok(sample.files['sections/analysis.tex'])
   const directory = await fetch(origin + '/api/skills/catalog?grouped=true').then(r=>r.json())
   assert.ok(directory.total > 0 && directory.items.length, 'The bundled catalog should work offline')
+  const source = 'Imbad0202/academic-research-skills'
+  const {items} = await fetch(origin + '/api/skills/catalog?grouped=true&repo=' + encodeURIComponent(source)).then(r=>r.json())
+  assert.equal(items[0]?.repo, source)
+  assert.equal(items[0].license, 'CC-BY-NC-4.0')
+  assert.equal(items[0].licensePath, 'LICENSE')
+  assert.equal(items[0].licenseStatus, 'identified')
   const note = await fetch(origin + '/api/yy/services/note', {
     method:'POST', headers:{origin,'x-yy-action':'1','content-type':'application/json'},
     body:JSON.stringify({action:'start'}),

@@ -162,6 +162,7 @@ async function checkGlobalSkills({ page, button, shot, api }) {
   const pinned = { commit: 'a'.repeat(40), branch: 'main', scope: 'research', stars: 14678 }
   const firstSource = {
     ...pinned, repo: 'demo/academic-research-skills', name: 'Academic Research', path: 'academic-pipeline/SKILL.md',
+    license: 'CC-BY-NC-4.0', licenseStatus: 'identified', licensePath: 'LICENSE.md',
     id: 'e'.repeat(32),
   }
   const catalogs = recommendations.map(([name, repo, , path, category], i) => ({
@@ -202,6 +203,8 @@ async function checkGlobalSkills({ page, button, shot, api }) {
     if (token !== 'browse') assert.ok(recommendations.some(([, , name, file]) => name === token && path === file))
     return route.fulfill({json:{
       name: token, files: ['SKILL.md'], text: 'Read before using', path, version: 'b'.repeat(64),
+      ...(token === 'browse' && { origin: 'https://github.com/' + firstSource.repo, commit: firstSource.commit,
+        license: 'CC-BY-NC-SA-4.0', licenseStatus: 'identified', licensePath: 'academic-pipeline/LICENSE' }),
       warnings: ['含脚本或可执行资源，请检查代码和依赖。'],
     }})
   })
@@ -217,9 +220,18 @@ async function checkGlobalSkills({ page, button, shot, api }) {
   assert.deepEqual(categories, new Set(recommendations.map(row => row[4])))
   await skills.getByText('★ 14.7k', {exact:true}).first().waitFor()
   await skills.getByText('请自行审查', {exact:false}).waitFor()
+  await skills.locator('.ww-skill-recommendation .yy-skill-rights summary').filter({hasText:'CC-BY-NC-4.0 · 仅限非商用'}).waitFor()
   await skills.getByRole('button', { name: '浏览' }).first().click()
   await skills.getByRole('checkbox', { name: 'academic-pipeline' }).waitFor()
   assert.equal(await skills.getByRole('checkbox').first().getAttribute('aria-label'), 'academic-pipeline')
+  await skills.locator('.yy-skill-rights summary').filter({hasText:'相同方式共享'}).waitFor()
+  await skills.getByRole('button', {name:'预览',exact:true}).first().click()
+  const rights = page.getByRole('dialog', {name:'browse',exact:true}).locator('.yy-skill-rights')
+  await rights.locator('summary').filter({hasText:/CC-BY-NC-SA-4.0.*非商用.*相同方式共享/}).click()
+  assert.equal(await rights.getByText('查看许可文件').getAttribute('href'),
+    'https://github.com/'+firstSource.repo+'/blob/'+firstSource.commit+'/academic-pipeline/LICENSE')
+  await page.keyboard.press('Escape')
+  await rights.waitFor({ state:'hidden' })
   for (const [title, repo, name, path] of recommendations) {
     await button('从 GitHub 导入').click()
     const link = page.getByRole('link', { name: title, exact: true })

@@ -84,7 +84,7 @@ function packageHeader(info:Skill) {
     info.forks!=null ? formatRepoCount(info.forks)+' Fork':'', info.updatedAt && info.updatedAt.slice(0,10)+' 更新',
     info.commit?.slice(0,10)].filter(Boolean).join(' · ')
   return box('sk-row sk-detail-head',emblem(info),box('sk-grow',el('h2','',packageTitle(info)),repoAnchor(info.repo),
-    skillRights(info.license,repoLink(info.repo),info.commit)),
+    skillRights(info,repoLink(info.repo))),
     el('small','sk-muted',meta))
 }
 

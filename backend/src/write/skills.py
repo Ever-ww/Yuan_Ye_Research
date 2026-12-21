@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from yy import shared_skills, skill_library
-from yy.skill_sources import MAX_INSTRUCTIONS, MAX_SIZE, Source, fingerprint, require, safe_name
+from yy.skill_sources import MAX_INSTRUCTIONS, MAX_SIZE, Source, fingerprint, license_evidence, require, safe_name
 from yy.note_reader import NAME as NOTE_READER
 from .manuscript import directory, reject_link
 
@@ -404,6 +404,13 @@ def router(store):
             name = skill_library.name_for(store, version)
             if name:
                 info, files = skill_library.load(store, name, version)
+                # A matching content digest may also exist in another branch or
+                # repository. Do not attach an unrelated API hint or revision.
+                if not info["licensePath"]:
+                    info.update(license="", licenseStatus="unknown")
+                info.pop("commit", None)
+                if src.commit:
+                    info["commit"] = src.commit
                 return dict(info, origin=src.origin, branch=src.branch), files
         return src.preview(path), None
 
@@ -438,7 +445,9 @@ def router(store):
                 f"小编的技能说明上限为 {MAX_INSTRUCTIONS // 1024} KiB，请精简后再安装。")
         if cached is not None:
             return info, cached
-        return info, src.package_bytes(choice.path)
+        files = src.package_bytes(choice.path)
+        info.update(license_evidence(info, files.get))
+        return info, files
 
     @library_routes.post("/install")
     def global_install(choice: Install):

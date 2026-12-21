@@ -1,3 +1,8 @@
-.yy-skill-rights { margin: 5px 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.yy-skill-rights > summary { cursor: pointer; color: var(--accent, #285aca); width: fit-content; }
-.yy-skill-rights > a { display: inline-block; margin: 3px 14px 0 0; color: var(--accent, #285aca); }
+.yy-skill-rights { margin: 5px 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; min-width: 0; white-space: normal; }
+.yy-skill-rights > summary { cursor: pointer; color: var(--sk-blue, var(--focus)); width: fit-content; max-width: 100%; }
+.yy-skill-rights[data-level] > summary { color: light-dark(#885311, #ffd598); }
+.yy-skill-rights[data-level=restricted] > summary {
+  background: light-dark(#fff3dd, #412e15); padding: 2px 7px; font-weight: 600; border-radius: 5px;
+}
+.yy-skill-rights > div { margin-top: 5px; }
+.yy-skill-rights > a { display: inline-block; margin: 3px 14px 0 0; color: var(--sk-blue, var(--focus)); }

@@ -21,20 +21,71 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 from fastapi import HTTPException
 
+from .skill_licenses import canonical_license, identify_license, is_notice_name
+
 MAX_SIZE = 24 * 1024 * 1024
 MAX_INSTRUCTIONS = 128 * 1024
 MAX_FILES = 180
-
-# Only passive, conventionally named notices can cross a package boundary.
-_NOTICE = re.compile(
-    r"(?:licen[cs]e|copying|notice|copyright|authors)"
-    r"(?:[-_.](?:mit|apache|bsd|gpl|lgpl|agpl|mpl|ofl|lesser|third[-_]party)(?:[-_.]?v?\d+(?:\.\d+)?)?)?"
-    r"(?:\.md|\.txt|\.rst)?", re.I)
+MAX_LICENSE_BYTES = 256 * 1024
 
 
 def inherited_notice(key, prefix):
     folder, _, name = key.rpartition("/")
-    return bool(_NOTICE.fullmatch(name) and prefix and (not folder or prefix.startswith(folder + "/")))
+    return bool(is_notice_name(name) and prefix and (not folder or prefix.startswith(folder + "/")))
+
+
+def license_evidence(info, read):
+    """Resolve only the current skill and its nearest licensed ancestor, never a sibling or asset."""
+    path = info["path"]
+    parts = path.split("/")[:-1]
+    levels = {}
+    for file in info["files"]:
+        directory, _, leaf = file.rpartition("/")
+        if not is_notice_name(leaf) or not leaf.lower().startswith(("licen", "copying")):
+            continue
+        depth = len(parts)
+        if directory:
+            # v0.1.3 snapshots preserved ancestor notices under their original depth.
+            match = re.fullmatch(r"YY-LICENSES/(?:root|level-([1-9]\d{0,2}))", directory)
+            if not match or (depth := int(match[1] or 0)) >= len(parts):
+                continue
+        levels.setdefault(depth, []).append((file, "/".join(parts[:depth] + [leaf])))
+
+    text = info["text"]
+    declared = identify_license(text, "SKILL.md")
+    # An explicit but unrecognized skill-specific condition must not be
+    # replaced by the project's common license.
+    custom = not declared and re.search(r"^(?:licen[cs]e\s*:|SPDX-License-Identifier\s*:)", text, re.I | re.M)
+    if declared or custom:
+        levels.setdefault(len(parts), []).append(("SKILL.md", path))
+    if not levels:
+        hint = canonical_license(info.get("license"))
+        return dict(license=hint, licensePath="", licenseStatus="review" if hint else "unknown")
+
+    nearest = sorted(levels[max(levels)])
+    result = dict(license="", licensePath=nearest[0][1], licenseStatus="review")
+    # A collection of licenses may describe alternatives or several components.
+    # Bound optional network reads and never select one arbitrarily.
+    if len(nearest) > 4:
+        return result
+    ids = set()
+    for file, upstream in nearest:
+        if file == "SKILL.md":
+            ids.add(declared)
+            continue
+        if file in info.get("executables", ()):
+            return result
+        data = read(file)
+        if not data or len(data) > MAX_LICENSE_BYTES:
+            return result
+        try:
+            body = data.decode("utf-8-sig")
+        except UnicodeError:
+            return result
+        ids.add(identify_license(body, upstream))
+    if len(ids) == 1 and "" not in ids:
+        result.update(license=ids.pop(), licenseStatus="identified")
+    return result
 
 
 def require(ok, message="技能文件无效或包含不安全路径。"):
@@ -190,11 +241,16 @@ class Source:
     _api_only: bool = False
     _archive: _GitHubArchive | None = field(default=None, init=False, repr=False)
     _archive_lock: Lock = field(default_factory=Lock, init=False, repr=False)
+    _notice_lock: Lock = field(default_factory=Lock, init=False, repr=False)
+    _unavailable: set[str] = field(default_factory=set, init=False, repr=False)
 
     @classmethod
     def github(cls, url, branch):
         repo, ref, prefix = github_url(url, branch.strip())
         src = cls(url, ref, repo)
+        # A Git tree SHA is not a commit. Only expose an actual requested SHA.
+        if re.fullmatch(r"[0-9a-f]{40}", ref):
+            src.commit = ref
         api = f"https://api.github.com/repos/{repo}/git/trees/{quote(ref, safe='')}?recursive=1"
         try:
             data = json.loads(download(api, 9 * 1024 * 1024))
@@ -269,9 +325,12 @@ class Source:
             key = prefix + safe_file(name)
             src.raw[key] = data
             src.tree[key] = (fingerprint(data, bool(src.branch)), len(data))
-        info = src.preview(path)
+        # Optional license metadata is not part of the snapshot digest. Validate
+        # the original manifest and all file hashes before deriving it afresh.
+        info = src.preview(path, restored=True)
         if any(value != item.get(key) for key, value in info.items()) or len(files) != len(info["files"]):
             raise HTTPException(409, "本机技能内容与预览版本不符，未写入项目。")
+        info.update(license_evidence(item, files.get))
         return info
 
     def choices(self):
@@ -341,7 +400,7 @@ class Source:
 
     def selected(self, paths):
         """Fetch a previously validated selection, never neighboring skills."""
-        if not self.repo or len(paths) == 1 or self._archive is not None:
+        if not self.repo or len(paths) == 1 or self._archive is not None or all(p in self.raw for p in paths):
             return {path: self.content(path) for path in paths}
         if self.archive_eligible:
             try:
@@ -391,15 +450,20 @@ class Source:
         folders = {}
         for key in self.tree:
             directory, _, name = key.rpartition("/")
-            if _NOTICE.fullmatch(name) and key not in self.executables:
+            if is_notice_name(name) and key not in self.executables:
                 folders.setdefault(directory, []).append(key)
         return folders
 
-    def package_map(self, path):
+    def package_map(self, path, *, restored=False):
         """Map installed names to pinned source paths, including ancestor notices."""
         require(path in self.tree and path.split("/")[-1] == "SKILL.md" and self.tree[path][1] <= 384 * 1024)
         folder = path.removesuffix("SKILL.md")
         files = {safe_file(k[len(folder):]): k for k in self.packages[path]}
+        if not restored:
+            # A real source must not impersonate a saved ancestor's notice,
+            # including on a cache hit that bypasses fetching the markdown.
+            require(not any(name.startswith("YY-LICENSES/") for name in files),
+                    "YY-LICENSES 是上级许可保留目录，请核对来源。")
         parent = folder.rstrip("/")
         while parent:
             parent = parent.rpartition("/")[0]
@@ -416,7 +480,9 @@ class Source:
         return dict(sorted(files.items()))
 
     def selection(self, path):
-        mapped = self.package_map(path)
+        return self._version(path, self.package_map(path))
+
+    def _version(self, path, mapped):
         prefix = path.removesuffix("SKILL.md")
         # Hash the installed layout so a locally re-opened snapshot verifies
         # identically and a changed upstream notice invalidates the preview.
@@ -428,8 +494,30 @@ class Source:
         data = self.selected(list(mapped.values()))
         return {name: data[key] for name, key in mapped.items()}
 
-    def preview(self, path, *, cache=False):
-        files, version = self.selection(path)
+    def _notice_bytes(self, key):
+        # Share ancestor reads across a batch. Failed optional lookups are not
+        # retried for each sibling. Installation still requires all pinned bytes.
+        if self.tree[key][1] > MAX_LICENSE_BYTES or key in self.executables:
+            return None
+        with self._notice_lock:
+            if key in self._unavailable and self._archive is None:
+                return None
+            try:
+                data = self.content(key)
+            except HTTPException as exc:
+                if exc.status_code in (409, 422):
+                    raise
+                self._unavailable.add(key)
+                return None
+            if self.repo and self._archive is None and key not in self.raw:
+                with self._archive_lock:
+                    if sum(map(len, self.raw.values())) + len(data) <= MAX_SIZE:
+                        self.raw[key] = data
+            return data
+
+    def preview(self, path, *, cache=False, restored=False):
+        mapped = self.package_map(path, restored=restored)
+        files, version = self._version(path, mapped)
         data = self.content(path)
         # Reuse the pinned markdown on install. A ZIP-backed session already
         # holds those bytes and does not need a second, uncompressed cache.
@@ -448,4 +536,8 @@ class Source:
         executables = [file for file in files if path.removesuffix("SKILL.md") + file in self.executables]
         if executables:
             info["executables"] = executables
+        if not restored:
+            info.update(license_evidence(info, lambda name: self._notice_bytes(mapped[name])))
+            if self.commit:
+                info["commit"] = self.commit
         return info

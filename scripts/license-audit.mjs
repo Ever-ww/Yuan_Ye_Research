@@ -19,8 +19,11 @@ export function verifyPublicCatalog(directory) {
     count += entry.skills.length
     const descriptions = entry.skills.filter(s => s.description?.trim()).length
     described += descriptions
-    if (['', 'NOASSERTION', 'OTHER', 'NONE'].includes((entry.license || '').trim().toUpperCase()) &&
-        (entry.description || descriptions)) throw Error('许可不明的仓库不应附带简介：' + entry.repo)
+    const license = (entry.license || '').trim().toUpperCase().replace(/[ _]+/g, '-')
+    const restricted = ['', 'NOASSERTION', 'OTHER', 'NONE'].includes(license) ||
+      (entry.licenseStatus && entry.licenseStatus !== 'identified') ||
+      /-NC-|-ND-|^BUSL-|^POLYFORM-NONCOMMERCIAL/.test(license)
+    if (restricted && (entry.description || descriptions)) throw Error('许可不明或受限的仓库不应附带简介：' + entry.repo)
   }
   if (!count || count !== manifest.count || described !== manifest.described ||
       catalog.repos.length !== manifest.packages || catalog.generatedAt !== manifest.generatedAt)

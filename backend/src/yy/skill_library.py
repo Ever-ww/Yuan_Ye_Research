@@ -3,7 +3,7 @@ import json
 
 from fastapi import HTTPException
 
-from .skill_sources import MAX_FILES, MAX_INSTRUCTIONS, MAX_SIZE, Source, require
+from .skill_sources import MAX_FILES, MAX_INSTRUCTIONS, MAX_SIZE, Source, license_evidence, require
 from .note_reader import NAME as NOTE_READER
 
 
@@ -41,9 +41,11 @@ def save(store, info, files):
     if info["name"] == NOTE_READER and info["origin"] != "YY 内置":
         raise HTTPException(409, "yy-note-read 是 YY 内置技能，请勿导入同名技能。")
     manifest = {key: info[key] for key in ("name", "version", "origin", "branch", "path", "files", "text")}
-    for key in ("commit", "license", "pushed", "archived", "executables"):
+    for key in ("commit", "pushed", "archived", "executables"):
         if key in info:
             manifest[key] = info[key]
+    # A preview's optional read may have failed. Inspect the exact saved bytes.
+    manifest.update(license_evidence(info, files.get))
     manifest["instructionBytes"] = len(files["SKILL.md"])
     require(manifest["instructionBytes"] <= MAX_INSTRUCTIONS)
     key = (info["name"], info["version"])
@@ -56,8 +58,26 @@ def save(store, info, files):
 
 def catalog(store):
     with _connect(store) as db:
-        return [json.loads(row["manifest"]) for row in db.execute(
-            "SELECT manifest FROM skill_library WHERE name<>? ORDER BY name, rowid DESC", (NOTE_READER,))]
+        rows = db.execute("SELECT name,version,manifest FROM skill_library WHERE name<>? ORDER BY name, rowid DESC",
+                          (NOTE_READER,)).fetchall()
+    result = []
+    for row in rows:
+        item = json.loads(row["manifest"])
+        result.append(item)
+        if "licenseStatus" in item:
+            continue
+        # Upgrade old snapshots once, offline. Never let an old API hint override
+        # the files, or rewrite a row that changed while we were checking it.
+        try:
+            checked, _ = load(store, row["name"], row["version"])
+        except (HTTPException, KeyError, ValueError, TypeError):
+            item.update(license="", licensePath="", licenseStatus="review")
+            continue
+        item.update({k: checked[k] for k in ("license", "licensePath", "licenseStatus")})
+        with _connect(store, True) as db:
+            db.execute("UPDATE skill_library SET manifest=? WHERE name=? AND version=? AND manifest=?",
+                       (json.dumps(item, ensure_ascii=False), row["name"], row["version"], row["manifest"]))
+    return result
 
 
 def remove(store, name, version):
@@ -88,7 +108,7 @@ def load(store, name, version):
     if (info["name"], info["version"]) != (name, version):
         raise HTTPException(409, "本机技能库版本不一致，未写入项目。")
     checked = Source.offline(info, files)
-    for key in ("commit", "license", "pushed", "archived", "executables"):
+    for key in ("commit", "pushed", "archived", "executables"):
         if key in info:
             checked[key] = info[key]
     return checked, files

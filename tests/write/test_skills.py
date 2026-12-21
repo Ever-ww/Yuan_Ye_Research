@@ -687,6 +687,39 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         self.assertIn("https://raw.githubusercontent.com/example/skills/main/plot/examples/a.tex", urls)
         self.assertFalse(any("other/" in url for url in urls))
 
+    async def test_subdirectory_import_keeps_parent_notices_and_local_terms_on_reuse(self):
+        path = "bundle/plot/SKILL.md"
+        sha = "d" * 40
+        files = {path: markdown("plot"), "LICENSE": b"MIT", "bundle/COPYING": b"ISC",
+                 "bundle/plot/LICENSE.md": b"CC-BY-NC-4.0", "other/SKILL.md": markdown("other")}
+        pack = bundle({"project-" + sha + "/" + key: data for key, data in files.items()})
+        url = f"https://github.com/example/research/blob/{sha}/{path}"
+
+        def read(location, *_):
+            if location.startswith("https://api.github.com/"):
+                return tree_payload(files)
+            if location.startswith("https://codeload.github.com/"):
+                return pack
+            prefix = f"https://raw.githubusercontent.com/example/research/{sha}/"
+            self.assertTrue(location.startswith(prefix))
+            return files[location.removeprefix(prefix)]
+
+        with patch.object(skill_sources, "download", side_effect=read):
+            batch = await self.post("skills/github", {"url": url})
+            self.assertEqual([i["path"] for i in batch["items"]], [path])
+            ref = dict(token=batch["token"], path=path)
+            view = await self.post("skills/preview", ref)
+            self.assertEqual(view["commit"], sha)
+            self.assertEqual(view["license"], "CC-BY-NC-4.0")
+            self.assertEqual(view["licensePath"], "bundle/plot/LICENSE.md")
+            self.assertEqual(view["licenseStatus"], "identified")
+            await self.post("skills/install", dict(**ref, version=view["version"]))
+        await self.post(self.base + "/reuse", dict(name="plot", version=view["version"]))
+        self.assertEqual((self.active / "plot/YY-LICENSES/root/LICENSE").read_bytes(), b"MIT")
+        self.assertEqual((self.active / "plot/YY-LICENSES/level-1/COPYING").read_bytes(), b"ISC")
+        saved = (await self.http.get(self.base)).json()[0]
+        self.assertEqual(saved["license"], "CC-BY-NC-4.0")
+
     async def test_deletion_revokes_project_access_and_purge_removes_private_data(self):
         item = await self.prepared(markdown())
         await self.post(self.base + "/install", item)

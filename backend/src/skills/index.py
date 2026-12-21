@@ -10,9 +10,11 @@ from urllib.parse import quote
 
 from fastapi import HTTPException
 
+from yy.skill_licenses import canonical_license
 from yy.skill_sources import Source
 
 from . import github
+from .license_check import check_repository
 from .research_scope import select_skills
 from .search import Search, research_rank
 
@@ -83,18 +85,40 @@ def entry(source, path, version, text=""):
     return title, description, kind, version
 
 
+def _license_info(meta):
+    """Normalize old cache rows without turning conflicting evidence into a grant."""
+    review = meta.get("licenseStatus") == "review"
+    code = "" if review else canonical_license(meta.get("license"))
+    status = "review" if review else "identified" if code else "unknown"
+    return dict(license=code, licenseStatus=status, licensePath=meta.get("licensePath") or "")
+
+
+def _merge_license(previous, new):
+    """Only compare observations from the same immutable commit."""
+    old, current = _license_info(previous), _license_info(new)
+    if old["licenseStatus"] == "review" or current["licenseStatus"] == "unknown":
+        return old
+    if current["licenseStatus"] == "review" or not old["license"]:
+        return current
+    if current["license"] != old["license"]:
+        return dict(license="", licenseStatus="review", licensePath=old["licensePath"] or current["licensePath"])
+    return old if old["licensePath"] else current
+
+
 def meta_from(item, commit):
     repo = github.repository(item["full_name"])
-    license_id = (item.get("license") or {}).get("spdx_id")
+    api = item.get("license")
+    code = canonical_license(api.get("spdx_id") if isinstance(api, dict) else api)
     return dict(repo=repo, url=f"https://github.com/{repo}", branch=item["default_branch"], commit=commit,
                 stars=item.get("stargazers_count"), forks=item.get("forks_count"), seed=False,
                 updatedAt=item.get("pushed_at") or "", archived=bool(item.get("archived")),
-                license="" if license_id in (None, "NOASSERTION") else license_id,
+                license=code, licenseStatus="identified" if code else "unknown", licensePath="",
                 topics=item.get("topics") or [], repoDescription=(item.get("description") or "")[:400])
 
 
 def card(row):
     meta = json.loads(row["meta"])
+    meta.update(_license_info(meta))
     meta["stale"] = bool(meta["updatedAt"] and meta["updatedAt"] <
                          (datetime.now(timezone.utc) - timedelta(days=365)).isoformat())
     return dict(meta, id=row["id"], name=row["name"], description=row["description"] or meta["repoDescription"],
@@ -282,35 +306,101 @@ class Index:
             db.execute("INSERT OR REPLACE INTO previews VALUES(?,?,?,?,?)", (repo, commit, path, actual, sha))
         return actual, body
 
+    def _check_license(self, meta, src, token, loaded):
+        """Use root evidence only. README/SKILL previews never require another tree request."""
+        evidence = _license_info(meta)
+        if evidence["licenseStatus"] == "review":
+            return evidence
+        if not evidence["license"] and src.tree:
+            # Prefer root license files. Never fetch a README or SKILL just to fill the badge.
+            paths = (p for p in src.tree if "/" not in p and
+                     (p.lower().startswith(("licen", "copying")) or p.lower() == "package.json"))
+            def read(path):
+                # An oversized document is present but cannot be verified automatically.
+                return None if src.tree[path][1] > github.MAX_DOC else self.document(src, path, token)
+
+            try:
+                evidence = check_repository(paths, read)
+            except github.Throttled:
+                raise
+            except HTTPException:
+                # A failed fetch is not evidence for a less restrictive declaration.
+                # Keep this revision eligible for a later retry.
+                return evidence
+        if loaded:
+            evidence = _merge_license(evidence, check_repository(loaded, loaded.get))
+        return evidence
+
+    def _detail_license(self, item, src, token, loaded):
+        try:
+            evidence = self._check_license(item, src, token, loaded)
+        except github.Throttled as exc:
+            item.update(github.quota_hint(self.path.parent, exc))
+            return
+        if evidence == _license_info(item):
+            return
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT meta FROM repos WHERE repo=? AND json_extract(meta,'$.commit')=?",
+                             (item["repo"], item["commit"])).fetchone()
+            if not row:
+                return
+            current = json.loads(row["meta"])
+            evidence = _merge_license(current, evidence)
+            current.update(evidence)
+            db.execute("UPDATE repos SET meta=? WHERE repo=?", (json.dumps(current), item["repo"]))
+            item.update(evidence)
+
     def refresh(self, item, token, *, eager=0, cancel=None):
         """Refresh the marketplace selection without changing the pinned source tree."""
         repo = github.repository(item["full_name"])
 
-        def reuse(db, previous):
+        def reuse(previous, source=None):
             # A shared feed can advertise only selected skills from a larger
             # repository. Keep those paths even before its tree has been loaded.
             meta = {**previous, **meta_from(item, previous["commit"])}
-            db.execute("UPDATE repos SET meta=? WHERE repo=?", (json.dumps(meta), repo))
-            return db.execute("SELECT COUNT(*) FROM entries WHERE repo=?", (repo,)).fetchone()[0]
+            meta.update(_merge_license(previous, meta))
+            if meta["licenseStatus"] == "unknown":
+                if source is None:
+                    with self.db() as db:
+                        cached = db.execute("SELECT tree FROM repos WHERE repo=? AND json_extract(meta,'$.commit')=?",
+                                            (repo, meta["commit"])).fetchone()
+                    if not cached:
+                        return 0
+                    source = Source(meta["url"], meta["commit"], repo, tree=json.loads(cached["tree"]))
+                meta.update(self._check_license(meta, source, token, {}))
+            with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT meta FROM repos WHERE repo=? AND json_extract(meta,'$.commit')=?",
+                                 (repo, previous["commit"])).fetchone()
+                if not row or (cancel and cancel.is_set()):
+                    return 0
+                meta.update(_merge_license(json.loads(row["meta"]), meta))
+                db.execute("UPDATE repos SET meta=? WHERE repo=?", (json.dumps(meta), repo))
+                return db.execute("SELECT COUNT(*) FROM entries WHERE repo=?", (repo,)).fetchone()[0]
 
+        if cancel and cancel.is_set():
+            return 0
         with self.db() as db:
             row = db.execute("SELECT meta FROM repos WHERE repo=?", (repo,)).fetchone()
-            previous = json.loads(row["meta"]) if row else None
-            scoped = previous and previous.get("scope") in ("full", "research") and previous.get("commit")
-            if (scoped and item.get("pushed_at") and
-                    previous["updatedAt"] == item["pushed_at"] and previous["branch"] == item["default_branch"]):
-                return reuse(db, previous)
+        previous = json.loads(row["meta"]) if row else None
+        scoped = previous and previous.get("scope") in ("full", "research") and previous.get("commit")
+        if (scoped and item.get("pushed_at") and
+                previous["updatedAt"] == item["pushed_at"] and previous["branch"] == item["default_branch"]):
+            return reuse(previous)
         src = github.snapshot(repo, item["default_branch"], token)
         if scoped and previous["commit"] == src.branch:
             # Pushing another branch can change pushed_at without changing the
             # default revision. Do not expand the curated set in that case.
-            with self.db() as db:
-                return reuse(db, previous)
+            return reuse(previous, src)
         meta = meta_from(item, src.branch)
+        if previous and previous.get("commit") == src.branch:
+            meta.update(_merge_license(previous, meta))
         paths = [p for p in src.tree if p.rsplit("/", 1)[-1] == "SKILL.md"]
         if len(paths) > 1024:
             raise HTTPException(413, "技能数量超过单仓库限制，保留原目录。")
         candidates = []
+        loaded = {}
         for path in paths:
             if cancel and cancel.is_set():
                 return 0
@@ -319,6 +409,8 @@ class Index:
                 eager -= 1
                 try:
                     text = self.document(src, path, token) or ""
+                    if path == "SKILL.md" and text:
+                        loaded[path] = text
                 except github.Throttled:
                     raise
                 except HTTPException:
@@ -327,6 +419,8 @@ class Index:
             name, description, kind, _ = entry(src, path, "", text)
             candidates.append(dict(path=path, name=name, description=description, category=kind))
         meta["scope"], selected = select_skills(meta, candidates)
+        if selected and not (cancel and cancel.is_set()):
+            meta.update(self._check_license(meta, src, token, loaded))
         entries = []
         for skill in selected:
             if cancel and cancel.is_set():
@@ -454,7 +548,9 @@ class Index:
             item.update(skills=skills, skillCount=len(skills),
                         categories=list(dict.fromkeys(skill["category"] for skill in skills)))
 
+        loaded = {"SKILL.md": text} if text and item["path"] == "SKILL.md" else {}
         if preview == "skill":
+            self._detail_license(item, src, token, loaded)
             return dict(item, text=text, files=files, readme="", readmePath="")
 
         filenames = {p.lower(): p for p in src.tree}
@@ -475,6 +571,9 @@ class Index:
                 item["readmeError"] = exc.detail
                 if isinstance(exc, github.Throttled):
                     item.update(github.quota_hint(self.path.parent, exc))
+        if body and "/" not in readme:
+            loaded[readme] = body
+        self._detail_license(item, src, token, loaded)
         return dict(item, text=text, files=files, readme=body, readmePath=readme)
 
     def _attachment_source(self, uid, token, commit):

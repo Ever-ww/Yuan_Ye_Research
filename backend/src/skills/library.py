@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from yy import skill_library
 from yy.diagnostics import log_event, span
 from yy.shared_skills import SharedSkills, bound_consumers
+from yy.skill_licenses import canonical_license
 from yy.skill_sources import MAX_INSTRUCTIONS, MAX_SIZE, Source, github_url, inherited_notice, require, safe_name
 from . import github
 from .catalog import github_token
@@ -87,7 +88,10 @@ def inspect_risks(info):
     warnings = []
     if not info["branch"]:
         warnings.append("本地上传，无法核实上游来源。")
-    if info.get("license") in (None, "", "NOASSERTION", "OTHER"):
+    if info.get("licenseStatus") == "review":
+        warnings.append("仅有仓库许可声明，尚未核实所选版本的授权。" if info.get("license")
+                        else "技能许可含自定义条款、声明不一致或未能识别，请查看原文后再使用。")
+    elif not canonical_license(info.get("license")):
         warnings.append("未识别开源许可证，请核对使用及分发条件。")
     if info.get("archived"):
         warnings.append("仓库已归档。")
@@ -162,7 +166,9 @@ def _source(data, url, branch, commit=None, *, index=None, catalog_id=None):
                 if any(inherited_notice(key, p.removesuffix("SKILL.md")) for p in allowed):
                     tree[key] = source.tree[key]
         source = replace(source, tree=tree, archive_eligible=False)
-    return Session(source, dict(commit=source.commit, license=(meta.get("license") or {}).get("spdx_id"),
+    license_data = meta.get("license")
+    hint = canonical_license(license_data.get("spdx_id")) if isinstance(license_data, dict) else ""
+    return Session(source, dict(commit=source.commit, license=hint,
                                 archived=bool(meta.get("archived")), pushed=meta.get("pushed_at")))
 
 
@@ -187,7 +193,12 @@ def _read(session, path, store, *, batch=False):
                     raise HTTPException(502, exc.detail) from exc
                 raise
         info, cached = source.preview(path, cache=True), None
-    info.update(session.meta)
+    info.update({key: value for key, value in session.meta.items() if key != "license"})
+    if not info["licensePath"]:
+        # GitHub reports the default branch. It cannot override a pinned file
+        # or prove the terms of a different branch, tag or sub-skill.
+        hint = session.meta.get("license", "")
+        info.update(license=hint, licenseStatus="review" if hint else "unknown")
     info["instructionBytes"] = source.tree[path][1]
     require(info["files"] == files and info["version"] == version)
     return info, cached

@@ -1,5 +1,6 @@
 import { GitBranch, Library, Upload, Trash2, RefreshCw } from 'lucide'
 import { reviewButton } from '../../shared/skill-review'
+import { skillRights } from '../../shared/skill-rights'
 import { recommendations, skillsApi, type Recommendation } from './skill-sources'
 import { inspect, libraryPath as base, noSkills, riskNotice, skillInfo, skillSearch, type ReadFile, type Skill } from './skill-view'
 import {
@@ -135,7 +136,7 @@ function manageSkills() {
         div(
           'ww-row ww-skill-recommendation',
           div('ww-grow', a, el('small', '', [category, repo].filter(Boolean).join(' · ')),
-            ...(description ? [el('small', '', description)] : [])),
+            ...(description ? [el('small', '', description)] : []), skillRights(item, root)),
           ...(stars != null ? [el('small', '', '★ ' + score)] : []),
           button(
             '浏览',
@@ -245,6 +246,7 @@ function manageSkills() {
         const file: ReadFile = (file) => request('file', { ...key, file })
         const actions = div('ww-skill-actions')
         const warnings = el('small', 'ww-skill-risk')
+        const rights = div('')
         let preview: Promise<Skill> | undefined
         const read = async () => {
           preview ??= request<Skill>('preview', key).catch((error) => {
@@ -255,6 +257,7 @@ function manageSkills() {
           if (tick !== seq || !d.open) throw new DOMException('dismissed', 'AbortError')
           if (actions.childElementCount === 1) actions.prepend(reviewButton(skill, d, file))
           warnings.textContent = skill.warnings?.join(' · ') || ''
+          rights.replaceChildren(skillRights(skill))
           if (!filename && item.path === 'SKILL.md') {
             name.textContent = item.name = skill.name
             check.setAttribute('aria-label', skill.name)
@@ -284,7 +287,7 @@ function manageSkills() {
             }
           })
         actions.append(button('预览', undefined, async () => inspect(await read(), file), false, 'ww-confirm'))
-        const row = div('ww-row', check, div('ww-grow', name, caption, warnings), actions)
+        const row = div('ww-row', check, div('ww-grow', name, caption, rights, warnings), actions)
         content.append(row)
         if (item.path === preferred || (!filename && item.path === 'SKILL.md')) void read().catch(notify)
       }

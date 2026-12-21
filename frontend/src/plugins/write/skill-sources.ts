@@ -1,6 +1,8 @@
+import type { SkillLicense } from '../../shared/skill-rights'
+
 // Write owns its view of the public Skills HTTP API. Import and search remain
 // independent of the Skills plugin's frontend and continue to use YY's origin.
-export type Recommendation = {
+export type Recommendation = SkillLicense & {
   repo: string
   id: string
   name: string

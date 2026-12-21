@@ -219,8 +219,12 @@ export function importer(host:HTMLElement, changed:()=>void, options:Source = {}
       review.dataset.guide = 'skills-review'
       files.dataset.guide = 'skills-files'
     }
+    // Older previews omit license data. Never override a current review or
+    // unknown result with a more permissive catalog entry.
+    const rights = !item.license && !item.licenseStatus && !item.licensePath && skill &&
+      (!item.commit || item.commit === skill.commit) ? skill : item
     detail.replaceChildren(box('sk-row',el('strong','sk-grow',item.name),review),source,
-      skillRights(item.license ?? skill?.license,item.origin,item.commit))
+      skillRights(rights,item.origin || (skill && repoLink(skill.repo))))
     if (warnings.length) detail.append(box('sk-warning',icon(ShieldAlert),warnings.join(' · ')))
     detail.append(files)
   }

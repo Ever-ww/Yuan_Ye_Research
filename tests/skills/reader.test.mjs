@@ -25,14 +25,17 @@ test('Skills 实际目录、详情安全渲染、流式选段和全文缓存，�
   assert.ok(skill)
   const members = ['review','citation'].map(name=>({name,path:name+'/SKILL.md',id:'member-'+name,
     category:'论文写作',description:'Research '+name}))
-  const group = {...skill,...members[0],scope:'full',license:'MIT',repo:'example/research-kit',stars:61260,forks:12567,skillCount:2,
+  const group = {...skill,...members[0],scope:'full',license:'MIT',licenseStatus:'identified',licensePath:'LICENSE',repo:'example/research-kit',stars:61260,forks:12567,skillCount:2,
     paths:members.map(s=>s.path),repoDescription:'All research tools',commit:'a'.repeat(40)}
-  const solo = {...group,scope:'research',skillCount:1,forks:999,id:'solo-paper',name:'Paper helper',repo:'example/app',
+  const solo = {...group,scope:'research',skillCount:1,forks:999,id:'solo-paper',name:'Paper helper',repo:'Imbad0202/academic-research-skills',
+    license:'CC-BY-NC-4.0',licensePath:'LICENSE.md',
     path:'tools/paper/SKILL.md',paths:['tools/paper/SKILL.md'],commit:'c'.repeat(40)}
   const soloRequests = []
   let soloMode = 'ready', releaseSolo, memberReads = 0, listings = 0, fileReads = 0
   const delayedSolo = new Promise(resolve=>{releaseSolo=resolve})
   const preview = path=>({...members.find(m=>m.path===path),files:['SKILL.md'],text:'Inspect '+path,
+    origin:'https://github.com/'+group.repo,commit:group.commit,licenseStatus:'identified',
+    license:'CC-BY-NC-ND-4.0',licensePath:'citation/条款 #1.md',
     version:'b'.repeat(64),warnings:[]})
   const installs = []
   let releaseReadme
@@ -43,6 +46,16 @@ test('Skills 实际目录、详情安全渲染、流式选段和全文缓存，�
     if (url.origin!==origin) {errors.push(url.host);return route.abort()}
     const json = data=>route.fulfill({json:data})
     const mode = url.searchParams.get('preview')
+    if (path==='/api/skills/catalog' && url.searchParams.get('q')==='license-fixture') {
+      const rights = [
+        {license:'CC BY-NC-SA 4.0'}, {license:'CC-BY-ND-4.0'}, {license:'MIT-0'},
+        {license:'MIT OR CC-BY-NC-4.0'}, {license:'',licenseStatus:'review',licensePath:'LICENSE'},
+        {license:'',licenseStatus:'unknown',licensePath:''}, {license:'MIT',licenseStatus:'review',licensePath:''},
+        {license:'NOASSERTION',licenseStatus:'review',licensePath:'../LICENSE'},
+      ]
+      const items = rights.map((entry,i)=>({...solo,...entry,id:'lic'+i,repo:'example/lic'+i}))
+      return json({items,total:items.length,page:1,size:12})
+    }
     if (path==='/api/skills/catalog' && url.searchParams.get('q')==='solo-fixture')
       return json({items:[solo],total:1,page:1,size:12})
     if (path==='/api/skills/catalog/'+solo.id) {
@@ -201,10 +214,33 @@ test('Skills 实际目录、详情安全渲染、流式选段和全文缓存，�
   assert.deepEqual(requests.slice(before).map(({text,target})=>[text,target]),[['Draw editable figures.','zh']])
   await page.getByRole('combobox',{name:'阅读模式'}).selectOption('original')
   await page.locator('.sk-summary .sk-original').first().waitFor()
+  await q.fill('license-fixture')
+  const licenseCards = page.locator('.sk-card .yy-skill-rights')
+  await licenseCards.filter({hasText:'CC-BY-NC-SA-4.0'}).first().waitFor()
+  assert.equal(await licenseCards.count(),8)
+  const captions = await licenseCards.locator('summary').allTextContents()
+  assert.match(captions[0], /非商用.*相同方式共享/)
+  assert.match(captions[1], /不得分享改编版/)
+  assert.match(await licenseCards.nth(2).textContent(), /不要求保留署名/)
+  assert.match(captions[3], /组合许可待核对/)
+  assert.match(captions[4], /许可文件待核对/)
+  assert.match(captions[5], /许可待核对/)
+  assert.match(captions[6], /仓库声明待核实/)
+  for (const i of [3,4,5,6,7]) assert.doesNotMatch(await licenseCards.nth(i).textContent(), /可商用|许可证未注明/)
+  assert.equal(await licenseCards.nth(7).locator('a[href*="/blob/"]').count(),0)
   await q.fill('solo-fixture')
+  const soloRights = page.locator('.sk-card .yy-skill-rights').filter({hasText:'CC-BY-NC-4.0'})
+  await soloRights.locator('summary').filter({hasText:'仅限非商用'}).click()
+  assert.match(await soloRights.innerText(), /非商业性的个人科研.*商用需另获授权.*可修改并分享改编版/)
+  assert.equal(await soloRights.getByText('查看许可文件').getAttribute('href'),
+    'https://github.com/'+solo.repo+'/blob/'+solo.commit+'/LICENSE.md')
+  assert.equal(await soloRights.getByText('许可原文').getAttribute('href'),
+    'https://creativecommons.org/licenses/by-nc/4.0/legalcode.zh-hans')
+  assert.deepEqual(soloRequests,[],'expanding license terms must not open the detail view')
   await button(solo.name).click()
   await page.getByText('Paper overview',{exact:true}).first().waitFor()
   assert.match(await page.locator('.sk-detail-head').innerText(), /999 Fork/)
+  assert.match(await page.locator('.sk-detail-head .yy-skill-rights summary').innerText(), /CC-BY-NC-4.0.*非商用/)
   assert.deepEqual(soloRequests,['readme'])
   await button('SKILL.md').click()
   await page.getByText('Paper instructions').waitFor()
@@ -279,6 +315,10 @@ test('Skills 实际目录、详情安全渲染、流式选段和全文缓存，�
   const dialog = page.getByRole('dialog',{name:'导入技能'})
   const selected = () => dialog.locator('input:checked').count()
   await dialog.getByText('Inspect citation/SKILL.md').waitFor()
+  const selectedRights = dialog.locator('.sk-preview .yy-skill-rights')
+  await selectedRights.locator('summary').filter({hasText:/CC-BY-NC-ND-4.0.*非商用.*不得分享改编版/}).click()
+  assert.equal(await selectedRights.getByText('查看许可文件').getAttribute('href'),
+    'https://github.com/'+group.repo+'/blob/'+group.commit+'/citation/'+encodeURIComponent('条款 #1.md'))
   assert.equal(await selected(),1)
   await button('确认下载').click()
   await dialog.getByText(/已保存 1 项/).waitFor()

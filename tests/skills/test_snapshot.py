@@ -126,6 +126,26 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual((record["description"], record["repoDescription"], record["license"]), ("", "", ""))
         self.assertEqual(self.index.pref("snapshot")["visible"]["described"], 0)
 
+    def test_restricted_metadata_is_bound_to_its_commit(self):
+        def edition(day, commit="c", **proof):
+            info, data = feed(day, desc="unpublished", commit=commit)
+            payload = json.loads(gzip.decompress(data))
+            payload["repos"][0].update(proof)
+            data = gzip.compress(json.dumps(payload).encode(), mtime=0)
+            info = dict(json.loads(info), bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), described=1)
+            return self.sync(json.dumps(info).encode(), data)[0]
+        self.assertFalse(edition(1, license="CC BY-NC 4.0", licenseStatus="identified", licensePath="LICENSE")["errors"])
+        record = self.lookup()[0]
+        self.assertEqual((record["description"], record["repoDescription"], record["license"]), ("", "", "CC-BY-NC-4.0"))
+        self.assertFalse(edition(2, license="OTHER")["errors"])
+        self.assertEqual(self.lookup()[0]["licensePath"], "LICENSE")
+        self.assertTrue(edition(3, license="MIT", licensePath="../LICENSE")["errors"])
+        self.assertEqual(self.lookup()[0]["license"], "CC-BY-NC-4.0")
+        self.assertFalse(edition(3, license="MIT")["errors"])
+        self.assertEqual((self.lookup()[0]["licenseStatus"], self.lookup()[0]["description"]), ("review", ""))
+        self.assertFalse(edition(4, "b", license="OTHER")["errors"])
+        self.assertEqual(self.lookup()[0]["licenseStatus"], "unknown")
+
     def test_offline_bundle_does_not_require_github(self):
         with patch.dict(os.environ, YY_SKILLS_CATALOG_REPO=""), patch.object(github, "get") as get:
             # A first-run offline profile has no saved repository. setUp's
@@ -137,6 +157,9 @@ class SnapshotTest(unittest.TestCase):
             self.assertGreater(loaded.public_config()["catalogCount"], 7)
             rows = loaded.index.search("", "", "", ["PM-Shawn/tikz-scientific-figures"], "stars", 1, 12)
             self.assertEqual(len(rows["items"]), 1)
+            card = loaded.index.search("", "", "", ["Imbad0202/academic-research-skills"], "stars", 1, 12, grouped=True)["items"][0]
+            self.assertEqual((card["license"], card["licenseStatus"], card["licensePath"]),
+                             ("CC-BY-NC-4.0", "identified", "LICENSE"))
             self.assertFalse(get.called)
 
     def test_saved_repository_still_syncs_after_reopening_with_offline_defaults(self):
