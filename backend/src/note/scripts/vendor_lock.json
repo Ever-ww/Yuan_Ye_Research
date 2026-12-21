@@ -40,7 +40,9 @@
   "mathjax": {
     "version": "3.2.2",
     "hashes": {
-      "tarball": "1b9c0a1c44df864e915690558e72adb9cc5203360daefd385084ced3b6c64c09"
+      "tarball": "1b9c0a1c44df864e915690558e72adb9cc5203360daefd385084ced3b6c64c09",
+      "output/chtml/fonts/woff-v2/MathJax_Vector-Regular.woff": "e4643f000c122ae6f380ea0a2f56d7573779a0a1aab5a4076aa9688827d0d572",
+      "output/chtml/fonts/woff-v2/MathJax_Vector-Bold.woff": "8a13caa290a1e1858ad87d157b15d24e48eb892a6d66a387f490215748eea52b"
     }
   },
   "mermaid": {

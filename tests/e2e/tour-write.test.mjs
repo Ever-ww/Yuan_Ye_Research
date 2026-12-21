@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { basename } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { build } from 'vite'
 import { samplePDF } from '../fixtures/sample-pdf.mjs'
+import { pdfStandardFonts } from '../../vite.config.mjs'
 
 test('Write 引导只在手动确认后编译示例，关闭后恢复项目库，未安装时可查阅 TinyTeX', {
   timeout: 90000,
@@ -40,9 +40,10 @@ test('Write 引导只在手动确认后编译示例，关闭后恢复项目库�
       const item = files.get(path)
       if (item) return route.fulfill({ contentType: mime[path.split('.').at(-1)] || 'application/octet-stream',
         body: item.type === 'chunk' ? item.code : Buffer.from(item.source) })
-      if (path.startsWith('/pdfjs/standard_fonts/')) return route.fulfill({
-        body: await readFile(new URL('../../node_modules/pdfjs-dist/standard_fonts/' + basename(path), import.meta.url)),
-      })
+      if (path.startsWith('/pdfjs/standard_fonts/')) {
+        const source = pdfStandardFonts.get(path.slice('/pdfjs/standard_fonts/'.length))
+        if (source) return route.fulfill({ body: await readFile(source) })
+      }
       if (path === '/api/write/projects') return json([])
       if (path === '/api/write/compilers') return json({ engines })
       if (path === '/api/write/sample') return json({ main: 'main.tex', files: {

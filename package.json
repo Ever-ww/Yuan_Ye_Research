@@ -1,7 +1,7 @@
 {
   "name": "yy-research-workspace",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "scripts": {
     "setup:read": "node scripts/setup-read.mjs",
@@ -10,7 +10,8 @@
     "setup:note": "node scripts/setup-note.mjs",
     "setup:write:ieee": "node scripts/setup-write-ieee.mjs",
     "start": "vite",
-    "build": "tsc -p frontend/tsconfig.json --noEmit && vite build",
+    "build": "tsc -p frontend/tsconfig.json --noEmit && vite build && npm run check:fonts",
+    "check:fonts": "node scripts/font-audit.mjs",
     "package:windows": "node scripts/setup-read.mjs --package && npm run build && node scripts/package-windows.mjs",
     "test:package": "node --test tests/windows/package-smoke.mjs",
     "preview": "vite preview",

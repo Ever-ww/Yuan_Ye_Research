@@ -113,6 +113,8 @@ Read 的选段笔记接口见[选段笔记、高亮和问答](../read/README.md#
 
 YY 主仓库统一管理 Note 的源码和[忽略规则](../../../.gitignore)。个人笔记、插件配置、独立 Python 环境和下载的浏览器依赖均不随源码提交。Note 目录没有独立 Git 仓库、子模块或 GitHub 工作流。原作者的版权声明和 [MIT 许可全文](../../../README.md#notediscovery-许可声明)收录在项目根目录的 README。
 
+Note 和本地 HTML 预览使用 MathJax CHTML。安装脚本会核对本地字体，并用 [YY Vector](scripts/vector_fonts/build.py) 替换普通和粗体向量箭头，兼容已有缓存。单独导出的 HTML 通过 CDN 加载同版本 MathJax SVG 脚本，显示公式仍需联网，箭头无需另行下载字体。[字体来源及许可](../../../resources/fonts/NOTICE.md)
+
 使用开发服务器时，先在 YY 根目录执行 `npm.cmd run setup:note`。安装脚本只准备依赖，不替换 Note 源码。
 
 源码开发者也可以单独运行 `.\.venv-note\Scripts\python.exe -I -B backend\src\note\__main__.py`，再访问上面的 NoteDiscovery 地址。这时无需启动 YY 或 Orca。独立进程和 YY 管理的进程使用同一端口，切换启动方式前请先停止原进程。

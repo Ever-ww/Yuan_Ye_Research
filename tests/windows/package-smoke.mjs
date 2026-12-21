@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
 import { samplePDF } from '../fixtures/sample-pdf.mjs'
+import { verifyPackageFonts } from '../../scripts/font-audit.mjs'
 
 // Run separately after packaging, against the archive a user would unpack.
 test('Windows 包可独立运行，重复启动复用同一工作台', { timeout: 200000 }, async t => {
@@ -37,6 +38,8 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
   execFileSync(join(process.env.SystemRoot, 'System32/tar.exe'), ['-xf', zip, '-C', stage.path])
   const root = join(stage.path, 'YY-Research')
   const app = join(root, 'app')
+  verifyPackageFonts(root)
+  assert.match(readFileSync(join(root, '使用说明.txt'), 'utf8'), /fonts\\NOTICE\.md/)
   const helper = join('extensions', 'xiaoyi-form')
   assert.ok(readFileSync(join(root, '使用说明.txt'), 'utf8').includes(helper))
   for (const file of ['manifest.json', 'content.js', 'README.md']) {

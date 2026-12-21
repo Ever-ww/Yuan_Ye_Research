@@ -481,7 +481,9 @@ def generate_export_html(
         hljs_js = f'{hljs_base}/highlight.min.js'
         marked_js = 'https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js'
         purify_js = 'https://cdn.jsdelivr.net/npm/dompurify@3.0.8/dist/purify.min.js'
-        mathjax_js = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js'
+        # Downloaded HTML has no access to YY's local fonts. The SVG component
+        # renders math inline without requesting the CDN's original Vector WOFFs.
+        mathjax_js = 'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-svg.js'
         mermaid_mjs = 'https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.esm.min.mjs'
     
     preview_css = load_markdown_preview_css()
@@ -843,11 +845,9 @@ def generate_export_html(
             if (img.getAttribute('title') === rawAlt) img.setAttribute('title', cleanAlt);
         }});
         
-        // Typeset math after content is inserted
-        if (typeof MathJax !== 'undefined' && MathJax.typeset) {{
-            MathJax.typeset();
-        }}
-        
+        // The startup hook typesets once, after this synchronous render. Calling
+        // typeset here as well races the loading of TeX extensions such as boldsymbol.
+
         // Add copy buttons to code blocks
         document.querySelectorAll('.markdown-preview pre').forEach(pre => {{
             const btn = document.createElement('button');

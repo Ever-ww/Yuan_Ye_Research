@@ -157,6 +157,10 @@ function Initialize-YYFrontend([string]$npm) {
     $page = Get-Item -LiteralPath 'dist\index.html' -ErrorAction SilentlyContinue
     $inputs = Get-Item -LiteralPath 'frontend\index.html','frontend\tsconfig.json','vite.config.mjs','package.json'
     $inputs += Get-ChildItem -LiteralPath 'frontend\src' -Recurse
+    if (Test-Path -LiteralPath 'resources\fonts') {
+        $inputs += Get-ChildItem -LiteralPath 'resources\fonts' -Recurse -File
+        $inputs += Get-Item -LiteralPath 'scripts\font-audit.mjs'
+    }
     # A copied or removed manifest can leave every source timestamp older than the build.
     # Vite empties dist on rebuild, so this snapshot belongs only to this build.
     $snapshot = 'dist\.yy-plugin-manifests'

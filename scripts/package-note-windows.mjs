@@ -57,7 +57,8 @@ function assets(note, target, copy) {
     'mathjax/tex-mml-chtml.js', 'mermaid/mermaid.esm.min.mjs']) copy(join(vendor, file), join(output, file))
   for (const [dir, match] of [
     ['mathjax/input/tex/extensions', /^[\w-]+\.js$/],
-    ['mathjax/output/chtml/fonts/woff-v2', /^[\w-]+\.woff$/],
+    // The two YY Vector files were already checked and copied from the lock.
+    ['mathjax/output/chtml/fonts/woff-v2', /^(?!MathJax_Vector-)[\w-]+\.woff$/i],
     ['mermaid/chunks/mermaid.esm.min', /^[\w.-]+-[A-Z0-9]+\.mjs$/],
   ]) {
     for (const name of readdirSync(join(vendor, dir))) {

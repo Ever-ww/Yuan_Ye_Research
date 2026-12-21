@@ -3,6 +3,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, ren
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { packageNote } from './package-note-windows.mjs'
+import { verifyPackageFonts } from './font-audit.mjs'
 
 if (process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch)) {
   throw new Error('请使用 Windows x64 或 ARM64 的 Node.js 打包。')
@@ -66,7 +67,9 @@ try {
     if (stat.isSymbolicLink()) throw Error('dist 中不允许链接。')
     const file = relative(dist, path).replaceAll('\\', '/')
     if (stat.isDirectory()) return !file || file === 'assets' || /^pdfjs(?:\/[a-z_]+)?$/.test(file)
+      || file === 'fonts' || file === 'fonts/liberation-sans'
     return /^(?:index\.html|[\w-]+-LICENSE[\w.-]*\.txt)$/.test(file) ||
+      /^fonts\/(?:NOTICE\.md|OFL-1\.1\.txt|LICENSE_FOXIT|liberation-sans\/LICENSE_LIBERATION)$/.test(file) ||
       /^assets\/[\w.-]+-[\w-]{8}\.(?:m?js|css|png|svg|woff2?|ttf)$/.test(file) ||
       /^pdfjs\/(?:[a-z_]+\/)?(?:LICENSE[\w.-]*|[\w.-]+\.(?:ttf|bcmap|icc|pfb|wasm|js))$/.test(file)
   } })
@@ -114,6 +117,7 @@ try {
     'Note 使用独立服务，笔记保存在 %LOCALAPPDATA%\\YY-Research\\Note。小记、只读 MCP 和每日总结按需连接本机 Orca。',
     'Skills 可离线搜索附带的公共目录。更新目录、预览和下载需要联网。启用第三方技能前，请先检查其指令与脚本。',
     '第三方声明见 app\\LICENSES.md、app\\dist、app\\runtime\\licenses、app\\runtime\\LICENSE 和 app\\runtime\\yy-note\\LICENSES.md。',
+    '字体来源、版权声明及完整许可见 app\\dist\\fonts\\NOTICE.md 及其同目录文件。',
     'Read 内置 Python 服务。首次打开 Read 后，可在文献库上传 PDF、双击阅读及划词翻译。',
     'Write 可新建论文或导入 ZIP 模板。项目位于 %LOCALAPPDATA%\\YY-Research\\Write。编译需另装 TeX，请在「设置 → Write」查看。',
     '文献和书签保存在 %LOCALAPPDATA%\\YY-Research\\Read。打开「设置 → Read」选择并配置翻译服务，保存后立即生效。',
@@ -145,6 +149,7 @@ try {
     '/nologo', '/codepage:65001', '/target:exe', '/optimize+', '/out:' + join(folder, 'YY-Research.exe'),
     join(root, 'scripts/YY-Research.cs'),
   ], { stdio: 'inherit' })
+  verifyPackageFonts(folder)
   execFileSync(join(windows, 'System32/tar.exe'), ['-a', '-cf', name, 'YY-Research'], {
     cwd: stage, stdio: 'inherit',
   })

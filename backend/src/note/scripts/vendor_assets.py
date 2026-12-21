@@ -28,6 +28,14 @@ LOCK_PATH = Path(__file__).resolve().parent / "vendor_lock.json"
 MANIFEST_NAME = "MANIFEST.json"
 NOTICES_NAME = "THIRD_PARTY_NOTICES.md"
 
+# The two Vector WOFFs in MathJax 3.2.2 lack a per-font licence. Preserve the
+# request URLs its stylesheet uses, but serve the original YY Vector designs.
+VECTOR_DIR = "output/chtml/fonts/woff-v2/"
+VECTOR_FILES = {
+    f"{VECTOR_DIR}MathJax_Vector-{style}.woff": Path(__file__).with_name("vector_fonts") / f"YYVector-{style}.woff"
+    for style in ("Regular", "Bold")
+}
+
 USER_AGENT = "notediscovery-vendor/1.0 (+https://github.com/gamosoft/NoteDiscovery)"
 
 HLJS_VERSION = "11.9.0"
@@ -110,6 +118,7 @@ PACKAGES = [
         "license": "Apache-2.0",
         "npm": "mathjax",
         "license_member": "package/LICENSE",
+        "local_fonts": VECTOR_FILES,
         # Fonts and TeX extensions resolve relative to the entry point's URL
         "members": {
             "tex-mml-chtml.js": "package/es5/tex-mml-chtml.js",
@@ -163,13 +172,31 @@ def npm_tarball_url(package, version):
 def expected_lock_entry(spec):
     """Hash keys a package contributes, so --check can spot version bumps."""
     if "npm" in spec:
-        return {"version": spec["version"], "keys": ["tarball"]}
+        return {"version": spec["version"], "keys": sorted(["tarball", *spec.get("local_fonts", {})])}
     return {"version": spec["version"], "keys": sorted(spec["files"])}
 
 
 def write_file(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
+
+
+def install_local_fonts(spec, package_dir, lock_entry):
+    """Upgrade a cached extraction offline without changing the npm tarball pin."""
+    hashes = {}
+    for filename, source in spec.get("local_fonts", {}).items():
+        data = source.read_bytes()
+        digest = sha256(data)
+        expected = lock_entry.get("hashes", {}).get(filename)
+        if expected and expected != digest:
+            raise RuntimeError(f"Unexpected YY font contents: {source.name}")
+        target = package_dir / filename
+        if target.is_symlink() or target.resolve() != target:
+            raise RuntimeError(f"Refusing to replace a linked font: {filename}")
+        if not target.exists() or target.read_bytes() != data:
+            write_file(target, data)
+        hashes[filename] = digest
+    return hashes
 
 
 def vendor_direct(spec, package_dir, lock_entry, force):
@@ -228,6 +255,8 @@ def vendor_npm(spec, package_dir, lock_entry, force):
             target = resolve_member(member.name, spec["members"], package_dir)
             if target is None:
                 continue
+            if target.relative_to(package_dir).as_posix() in spec.get("local_fonts", {}):
+                continue
             handle = tar.extractfile(member)
             if handle is None:
                 continue
@@ -285,10 +314,13 @@ def write_notices(dest, results):
     lines = [
         "# Third-party notices",
         "",
-        "The browser libraries below are redistributed unmodified inside this",
-        "directory so that NoteDiscovery runs without contacting a CDN. Each one",
-        "keeps its own licence text alongside it. NoteDiscovery itself is MIT",
-        "licensed; these notices cover the vendored files only.",
+        "NoteDiscovery uses the browser libraries below without contacting a CDN.",
+        "Each library keeps its own licence text. The MathJax code is unchanged.",
+        "Its 21 TeX fonts use SIL OFL 1.1. MathJax_Vector-Regular.woff and",
+        "MathJax_Vector-Bold.woff contain YY Vector, original drawings distributed",
+        "under SIL OFL 1.1. Copyright 2026 The YY-Research Project Authors.",
+        "For font credits and terms, see resources/fonts/OFL-1.1.txt in the",
+        "YY-Research source or app/dist/fonts/OFL-1.1.txt in the portable build.",
         "",
         "| Library | Version | Licence | Licence text |",
         "|---------|---------|---------|--------------|",
@@ -318,9 +350,10 @@ def load_json(path):
 def check_complete(dest):
     """True when the vendored tree matches the pinned versions, no network used.
 
-    Kept cheap for the run.py startup path: existence and versions, not hashes.
+    Check local font hashes as well, including when the cached archive is current.
     """
     manifest = load_json(dest / MANIFEST_NAME).get("packages", {})
+    lock = load_json(LOCK_PATH)
     for spec in PACKAGES:
         expected = expected_lock_entry(spec)
         recorded = manifest.get(spec["name"])
@@ -335,6 +368,14 @@ def check_complete(dest):
         else:
             if not (dest / spec["name"] / ".complete").exists():
                 return False, f"{spec['name']} extraction incomplete"
+        for filename, source in spec.get("local_fonts", {}).items():
+            target = dest / spec["name"] / filename
+            digest = lock.get(spec["name"], {}).get("hashes", {}).get(filename)
+            if (not digest or recorded["hashes"].get(filename) != digest
+                    or not source.is_file() or sha256(source.read_bytes()) != digest
+                    or not target.is_file() or target.resolve() != target
+                    or sha256(target.read_bytes()) != digest):
+                return False, f"missing or stale font {filename}"
     return True, "all assets vendored"
 
 
@@ -374,6 +415,7 @@ def main():
             lock_entry = {}
         if "npm" in spec:
             hashes = vendor_npm(spec, package_dir, lock_entry, args.force)
+            hashes.update(install_local_fonts(spec, package_dir, lock_entry))
         else:
             hashes = vendor_direct(spec, package_dir, lock_entry, args.force)
 

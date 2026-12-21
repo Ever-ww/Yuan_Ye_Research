@@ -96,3 +96,11 @@ Read、Write 和 Skills 使用同一个 Python 虚拟环境，Note 使用独立�
 1. 在 Windows x64 上运行 `npm.cmd run package:windows`，在 `release/` 生成便携压缩包。构建使用 Windows .NET Framework 的 C# 编译器，无需安装 Orca。可通过 `YY_PACKAGE_DIR` 指定独立输出目录。
 2. 在同一终端运行 `npm.cmd run test:package`。它会解压刚生成的 ZIP，在隔离目录启动工作台，检查各插件和重复启动。
 3. 验证源码首次启动时，将 `YY_SOURCE_ARCHIVE` 指向受信任的项目源码 ZIP，运行 `node --test tests/windows/source-smoke.mjs`。这项测试会联网下载运行环境和依赖，再检查离线启动。
+
+### 字体与许可
+
+版本、版权及许可见[字体声明](../resources/fonts/NOTICE.md)。便携包在 `app/dist/fonts/` 保留同一份说明与许可。浏览器调用用户本机的系统字体，构建不复制 Windows 字库。
+
+- `npm.cmd run build` 在生成前端后执行 `npm.cmd run check:fonts`。它核对 PDF.js 的 14 个标准字体、KaTeX 的 60 个字体文件以及配套声明。Read 和 Write 统一使用[随项目提供的 Liberation Sans 2.1.5](../resources/fonts/liberation-sans/README.md)。
+- Windows 打包在压缩前、验收在解压后再次核对，覆盖 Note 的 21 个 MathJax 字体和两个 YY Vector 字体。文件缺失、内容被替换、未登记的字体文件或静态内嵌字体会中止流程。
+- 更换字体时先核实上游授权、来源、字体名和版本，保留原始版权及许可，逐项复核并更新[校验值](../resources/fonts/checksums.json)。用 `node --test "tests/fonts/*.test.mjs"` 检查 PDF 渲染及发布拦截，再按上面的步骤验收便携包。校验值用于核对已审核的文件，无法自动判断新字体的授权范围。
