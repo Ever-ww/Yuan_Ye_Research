@@ -97,6 +97,13 @@ Read、Write 和 Skills 使用同一个 Python 虚拟环境，Note 使用独立�
 2. 在同一终端运行 `npm.cmd run test:package`。它会解压刚生成的 ZIP，在隔离目录启动工作台，检查各插件和重复启动。
 3. 验证源码首次启动时，将 `YY_SOURCE_ARCHIVE` 指向受信任的项目源码 ZIP，运行 `node --test tests/windows/source-smoke.mjs`。这项测试会联网下载运行环境和依赖，再检查离线启动。
 
+### 便携包许可验收
+
+Windows 发行版支持 Windows 10 和 11。解压后先看包根目录的 [版权说明](../COPYRIGHT.md) 和 [第三方许可索引](../THIRD_PARTY.md)。打包前及解压验收都执行 [声明检查](../scripts/license-audit.mjs)，包含前端依赖、Note 浏览器库内嵌组件、Python 运行时、certifi 源码和随包技能目录。升级依赖应先核对实际包内版本、上游声明与源码要求，再更新资源和摘要。不得为通过检查直接跳过异常。
+
+- Python 运行时的整理规则见 [说明](../resources/licenses/runtime/NOTICE.md)。更换解释器时请核对 Expat、libmpdec 版本和 Microsoft 分发条款。程序不会从系统工具目录收集 UCRT 或 API Set 用于分发。
+- [前端嵌套许可](../resources/licenses/frontend/frontend-LICENSES.txt) 和 [Note 补充声明](../resources/licenses/note/THIRD_PARTY_BUNDLED.txt) 覆盖已核对的内嵌组件。自动验证可以发现文件缺失和已登记内容的变更，不能代替新增依赖的人工审查。
+
 ### 字体与许可
 
 版本、版权及许可见[字体声明](../resources/fonts/NOTICE.md)。便携包在 `app/dist/fonts/` 保留同一份说明与许可。浏览器调用用户本机的系统字体，构建不复制 Windows 字库。

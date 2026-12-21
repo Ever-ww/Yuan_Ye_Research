@@ -25,7 +25,7 @@ test('Skills 实际目录、详情安全渲染、流式选段和全文缓存，�
   assert.ok(skill)
   const members = ['review','citation'].map(name=>({name,path:name+'/SKILL.md',id:'member-'+name,
     category:'论文写作',description:'Research '+name}))
-  const group = {...skill,...members[0],scope:'full',repo:'example/research-kit',stars:61260,forks:12567,skillCount:2,
+  const group = {...skill,...members[0],scope:'full',license:'MIT',repo:'example/research-kit',stars:61260,forks:12567,skillCount:2,
     paths:members.map(s=>s.path),repoDescription:'All research tools',commit:'a'.repeat(40)}
   const solo = {...group,scope:'research',skillCount:1,forks:999,id:'solo-paper',name:'Paper helper',repo:'example/app',
     path:'tools/paper/SKILL.md',paths:['tools/paper/SKILL.md'],commit:'c'.repeat(40)}
@@ -235,6 +235,12 @@ test('Skills 实际目录、详情安全渲染、流式选段和全文缓存，�
   assert.deepEqual(await page.locator('.sk-rating').allTextContents(),['61.3k','999'])
   await pack.getByText('2 项技能').waitFor()
   await button('research-kit').click()
+  const rights = page.locator('.sk-detail-head .yy-skill-rights')
+  await rights.locator('summary').filter({hasText:'MIT · 使用条件'}).click()
+  assert.match(await rights.innerText(), /保留版权和许可全文/)
+  assert.equal(await rights.getByText('许可原文').getAttribute('href'), 'https://spdx.org/licenses/MIT.html')
+  assert.match(await rights.getByText('申请移除索引').getAttribute('href'), /Yuan_Ye_Research_Skills\/issues\/new/)
+  await rights.locator('summary').click()
   await button('技能清单 · 2').click()
   await button('citation').waitFor()
   const inner = page.getByRole('searchbox',{name:'在技能包内搜索名称或路径'})

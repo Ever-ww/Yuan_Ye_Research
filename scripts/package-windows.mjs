@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { packageNote } from './package-note-windows.mjs'
+import { installRuntimeLicenses, verifyRuntimeLicenses } from './runtime-licenses.mjs'
+import { verifyPackageLicenses } from './license-audit.mjs'
 import { verifyPackageFonts } from './font-audit.mjs'
 
 if (process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch)) {
@@ -37,16 +39,9 @@ function freeze(python, service, entry, options, extra = {}) {
   ], { cwd: stage, windowsHide: true, stdio: 'inherit', env: { ...env, ...extra } })
 }
 function licenses(python, site, suffix = '') {
-  const output = join(app, 'runtime/licenses', suffix)
-  mkdirSync(output, { recursive: true })
-  const base = execFileSync(python, ['-I', '-B', '-X', 'utf8', '-c', 'import sys; print(sys.base_prefix)'], { encoding: 'utf8' }).trim()
-  copy(join(base, 'LICENSE.txt'), join(output, 'Python.txt'))
-  for (const dir of readdirSync(site).filter(name => name.endsWith('.dist-info'))) {
-    const pkg = join(site, dir)
-    cpSync(pkg, join(output, 'packages', dir), {
-      recursive: true, filter: file => file === pkg || /\\(?:licenses?|copying|notice)(?:[.-][\w.-]+)?(?:\\|$)/i.test(file),
-    })
-  }
+  installRuntimeLicenses(folder, python, site, suffix)
+  // Note is frozen first. The Read environment supplies shared build tools.
+  if (!suffix) verifyRuntimeLicenses(folder)
 }
 
 try {
@@ -55,6 +50,7 @@ try {
   cpSync(process.execPath, join(app, 'runtime/node.exe'))
   cpSync(join(dirname(process.execPath), 'LICENSE'), join(app, 'runtime/LICENSE'))
   const include = entry => copy(join(root, entry), join(app, entry))
+  for (const file of ['COPYRIGHT.md', 'THIRD_PARTY.md']) copy(join(root, file), join(folder, file))
   include('download-orca.cmd')
   include('scripts/launch-yy.mjs')
   for (const [name, files] of [
@@ -111,6 +107,7 @@ try {
   licenses(python, join(root, '.venv/Lib/site-packages'))
   cpSync(join(root, 'node_modules/vite/LICENSE.md'), join(app, 'LICENSES.md'))
   writeFileSync(join(folder, '使用说明.txt'), '\uFEFF' + [
+    'Windows 10/11。使用前请阅读 COPYRIGHT.md 和 THIRD_PARTY.md，其中包含微软运行时条款和第三方许可索引。',
     '完整解压后双击 YY-Research.exe。使用期间保留启动窗口。关闭启动窗口或按 Ctrl+C 退出。',
     '浏览器未打开时，请访问 http://127.0.0.1:5173/ 。',
     '五个插件均随包提供，解压后无需安装 Python、uv 或 Node.js。Orca 和 LaTeX 编译器按需另装。',
@@ -150,6 +147,7 @@ try {
     join(root, 'scripts/YY-Research.cs'),
   ], { stdio: 'inherit' })
   verifyPackageFonts(folder)
+  verifyPackageLicenses(folder)
   execFileSync(join(windows, 'System32/tar.exe'), ['-a', '-cf', name, 'YY-Research'], {
     cwd: stage, stdio: 'inherit',
   })

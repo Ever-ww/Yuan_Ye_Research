@@ -62,8 +62,44 @@ rejected rather than installed.
 
 Each library is placed in `frontend/vendor/<library>/` together with its upstream
 `LICENSE` file, and `frontend/vendor/THIRD_PARTY_NOTICES.md` indexes the lot.
-Those files are part of every distributed artefact, which is what the MIT, BSD
-and Apache licences ask for.
+The Windows package also includes notices for components embedded in those
+libraries. See the [bundled component notices](../../../../resources/licenses/note/THIRD_PARTY_BUNDLED.txt)
+or `app/runtime/yy-note/THIRD_PARTY_BUNDLED.txt` in the portable build.
+
+## Browser bundle review
+
+The supplement identifies the reviewed npm archives by package, version and
+SHA-256. It retains the upstream license and copyright text. Identical texts
+are grouped. Where an archive supplies no license file, the supplement
+identifies the source of the license statement and attribution.
+
+- For [Mermaid 11.12.2](https://registry.npmjs.org/mermaid/-/mermaid-11.12.2.tgz),
+  the 74 shipped JavaScript files match the locked package byte for byte.
+  Their corresponding source maps identify 54 external package/version
+  pairs, including [Cytoscape.js](https://github.com/cytoscape/cytoscape.js/blob/v3.33.1/LICENSE)
+  and [d3-selection](https://raw.githubusercontent.com/d3/d3-selection/v3.0.0/LICENSE).
+  The supplement also covers the parser and URI handling in webpack sources.
+- The vis-network standalone source map and [version lock](https://github.com/visjs/vis-network/blob/v9.1.9/package-lock.json)
+  identify the extra libraries in its UMD build. See
+  `app/dist/frontend-LICENSES.txt` for core-js and regenerator.
+- The [Alpine.js lock](https://github.com/alpinejs/alpine/blob/v3.14.1/package-lock.json)
+  supplies the Vue package versions. The Tailwind Play CDN script identifies
+  PostCSS 8.4.49 directly. Other Tailwind attributions are precautionary and
+  use the [upstream lock](https://github.com/tailwindlabs/tailwindcss/blob/v3.4.17/package-lock.json).
+  The CDN script has no complete source map in the package, so these are
+  reference versions rather than a complete inventory of its internals.
+
+The normal Windows build checks the reviewed files offline after setup.
+When updating a library, compare its shipped code with the pinned release,
+review the corresponding source maps, and look for license files and NOTICE
+files in each component's own archive. Update the supplement and the reviewed
+hashes in [note-licenses.mjs](../../../../scripts/note-licenses.mjs) together.
+The source lock and supplement are UTF-8 with line endings normalized to LF.
+The distribution hash covers sorted vendor-relative paths using forward
+slashes. For each selected file it includes the path, one NUL byte, the
+lowercase SHA-256 of the original file bytes and one LF. Font files have
+their own checks. Run `node --test tests/windows/note-licenses.test.mjs`
+after preparing Note, then verify the extracted Windows package.
 
 ## Working with it
 

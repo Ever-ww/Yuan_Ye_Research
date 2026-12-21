@@ -13,7 +13,7 @@ import httpx
 from fastapi import HTTPException
 
 from yy.diagnostics import log_event
-from yy.skill_sources import MAX_SIZE, Source, fingerprint, source_path
+from yy.skill_sources import MAX_SIZE, Source, fingerprint, inherited_notice, source_path
 
 MAX_DOC = 768 * 1024
 SHA = re.compile(r"[a-f0-9]{40}")
@@ -230,16 +230,30 @@ def skill_tree(repo, commit, path, token):
         # for exceptionally deep layouts by using the original tree reader.
         return snapshot(repo, commit, token)
     revision = commit
-    for name in parts:
+    notices = {}
+    for level, name in enumerate(parts):
         listing = get(f"repos/{repo}/git/trees/{revision}", token, limit=9 * 1024 * 1024)
         if listing.get("truncated") or not isinstance(listing.get("tree"), list):
             raise HTTPException(422, "GitHub 文件清单不完整，请稍后重试。")
+        for node in listing["tree"]:
+            if not isinstance(node, dict) or node.get("mode") != "100644" or node.get("type") != "blob":
+                continue
+            leaf = node.get("path")
+            if not isinstance(leaf, str) or "/" in leaf or not inherited_notice(leaf, path):
+                continue
+            key = "/".join([*parts[:level], leaf])
+            blob, size = node.get("sha"), node.get("size")
+            if key in notices or not isinstance(blob, str) or not SHA.fullmatch(blob) or type(size) is not int or size < 0:
+                raise HTTPException(502, "GitHub 许可文件信息无效。")
+            notices[key] = (blob, size)
         children = [node.get("sha") for node in listing["tree"] if isinstance(node, dict)
                     and node.get("mode") == "040000" and node.get("type") == "tree" and node.get("path") == name]
         if len(children) != 1 or not isinstance(children[0], str) or not SHA.fullmatch(children[0]):
             raise HTTPException(409, "未找到技能所在目录，请刷新。")
         revision = children[0]
-    return _tree(repo, commit, revision, path.removesuffix("SKILL.md"), token)
+    result = _tree(repo, commit, revision, path.removesuffix("SKILL.md"), token)
+    result.tree.update(notices)
+    return result
 
 
 def _tree(repo, commit, revision, prefix, token):

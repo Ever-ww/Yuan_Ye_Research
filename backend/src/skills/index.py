@@ -495,7 +495,7 @@ class Index:
         # Assign files before caching to keep nested skills and their assets
         # out of the selected package. Never set repos.tree to a partial tree.
         _, version = src.selection(path)
-        selected = {p: src.tree[p] for p in src.packages[path]}
+        selected = {p: src.tree[p] for p in src.package_map(path).values()}
         with self.db() as db:
             if not db.execute("""UPDATE entries SET version=? WHERE id=? AND repo IN (
                     SELECT repo FROM repos WHERE repo=? AND json_extract(meta,'$.commit')=?)""",
@@ -511,10 +511,10 @@ class Index:
 
     def file(self, uid, path, token, *, commit=""):
         item, src = self._attachment_source(uid, token, commit)
-        files, _ = src.selection(item["path"])
+        files = src.package_map(item["path"])
         if path not in files:
             raise HTTPException(404, "文件不属于此技能。")
-        full = item["path"].removesuffix("SKILL.md") + path
+        full = files[path]
         size = src.tree[full][1]
         text = self.document(src, full, token) if size <= github.MAX_DOC else None
         return dict(path=path, size=size, text=text or "", binary=text is None,

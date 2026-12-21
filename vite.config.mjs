@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url'
-import { copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineConfig } from 'vite'
 import { createWorkspaceMiddleware } from './backend/src/workspace.mjs'
 import { installFontNotices } from './scripts/font-audit.mjs'
+import { installFrontendLicenses, verifyDistFrontendLicenses } from './scripts/frontend-licenses.mjs'
 
 const local = { host: '127.0.0.1', port: 5173, strictPort: true }
 // Serve only the runtime's auxiliary resources. The matching worker is a Vite URL import.
@@ -50,20 +51,9 @@ function pdfResources() {
       for (const entry of [...auxiliary, 'LICENSE']) {
         cpSync(join(pdfRoot, entry), join(dir, 'pdfjs', entry), { recursive: true })
       }
-      cpSync(join(pdfRoot, '../lucide/LICENSE'), join(dir, 'lucide-LICENSE.txt'))
-      for (const name of ['marked', 'dompurify', 'katex']) {
-        cpSync(join(pdfRoot, '..', name, 'LICENSE'), join(dir, name + '-LICENSE.txt'))
-      }
-      cpSync(join(pdfRoot, '../dompurify/LICENSE-MPL'), join(dir, 'dompurify-LICENSE-MPL.txt'))
-      const editorPackages = [
-        'codemirror', 'crelt', 'style-mod', 'w3c-keyname', '@marijn/find-cluster-break',
-        '@lezer/common', '@lezer/highlight', '@lezer/lr', '@codemirror/autocomplete', '@codemirror/commands',
-        '@codemirror/language', '@codemirror/legacy-modes', '@codemirror/lint', '@codemirror/search',
-        '@codemirror/state', '@codemirror/streamparser', '@codemirror/view',
-      ]
-      writeFileSync(join(dir, 'codemirror-LICENSES.txt'), editorPackages.map(name =>
-        name + '\n' + readFileSync(join(pdfRoot, '..', name, 'LICENSE'), 'utf8')).join('\n'))
+      installFrontendLicenses(dir)
       installFontNotices(dir)
+      verifyDistFrontendLicenses(dir)
     },
   }
 }

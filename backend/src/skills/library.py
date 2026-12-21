@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from yy import skill_library
 from yy.diagnostics import log_event, span
 from yy.shared_skills import SharedSkills, bound_consumers
-from yy.skill_sources import MAX_INSTRUCTIONS, MAX_SIZE, Source, github_url, require, safe_name
+from yy.skill_sources import MAX_INSTRUCTIONS, MAX_SIZE, Source, github_url, inherited_notice, require, safe_name
 from . import github
 from .catalog import github_token
 from .index import Index
@@ -150,13 +150,17 @@ def _source(data, url, branch, commit=None, *, index=None, catalog_id=None):
     source.origin = f"https://github.com/{repo}"
     source.commit, source.branch = source.branch, ref
     if prefix:
-        source.tree = {k: v for k, v in source.tree.items() if k.startswith(prefix)}
+        source.tree = {k: v for k, v in source.tree.items() if k.startswith(prefix) or inherited_notice(k, prefix)}
     if allowed is not None:
         # Assign files before pruning: removing a nested SKILL.md alone would
         # incorrectly transfer its assets to the nearest retained parent.
         if not allowed <= source.packages.keys():
             raise HTTPException(409, "科研技能清单与仓库版本不符，请刷新目录后重试。")
         tree = {key: source.tree[key] for path in allowed for key in source.packages[path]}
+        for notices in source.notices.values():
+            for key in notices:
+                if any(inherited_notice(key, p.removesuffix("SKILL.md")) for p in allowed):
+                    tree[key] = source.tree[key]
         source = replace(source, tree=tree, archive_eligible=False)
     return Session(source, dict(commit=source.commit, license=(meta.get("license") or {}).get("spdx_id"),
                                 archived=bool(meta.get("archived")), pushed=meta.get("pushed_at")))
@@ -192,11 +196,9 @@ def _read(session, path, store, *, batch=False):
 def _selected(session, path, store):
     info, cached = _read(session, path, store)
     if cached is None:
-        prefix = path.removesuffix("SKILL.md")
         if len(info["files"]) > 1 and len(session.source.packages) > 1:
             session.source.prepare_archive()
-        selected = session.source.selected([prefix + file for file in info["files"]])
-        cached = {file: selected[prefix + file] for file in info["files"]}
+        cached = session.source.package_bytes(path)
         Source.offline(info, cached)
     return info, cached
 
@@ -334,8 +336,9 @@ def router(data: Path, index: Index | None = None):
             content = files[body.file]
         else:
             source = lookup(body).source
-            require(body.file in source.selection(body.path)[0])
-            key = body.path.removesuffix("SKILL.md") + body.file
+            mapping = source.package_map(body.path)
+            require(body.file in mapping)
+            key = mapping[body.file]
             require(source.tree[key][1] <= github.MAX_DOC, "预览文件过大，请到原仓库查看。")
             content = source.content(key)
         require(len(content) <= github.MAX_DOC, "预览文件过大，请到原仓库查看。")

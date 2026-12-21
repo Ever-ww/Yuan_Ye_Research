@@ -88,6 +88,41 @@ class Library(unittest.IsolatedAsyncioTestCase):
         return dict(url="https://github.com/" + repo, branch="main", commit=commit,
                     catalogId=identifier(repo, paths[0]))
 
+    async def test_inherited_notices_are_previewed_installed_and_verified(self):
+        path = "skills/papers/SKILL.md"
+        files = {path: markdown("papers"), "LICENSE": b"root", "skills/NOTICE.txt": b"sub",
+                 "skills/papers/LICENSE": b"own", "skills/other/LICENSE": b"other",
+                 "LICENSE.py": b"not a notice", "skills/LICENSE-MIT.py": b"not a notice"}
+        request = self.indexed_request([path])
+        source = repo_source(files)
+        source.raw.update(files)
+        with patch.object(github, "public_repo", return_value={"license": {"spdx_id": "MIT"}}), \
+             patch.object(github, "snapshot", return_value=source):
+            token = (await self.call("library/github", request))["token"]
+            key = dict(token=token, path=path)
+            item = await self.call("library/preview", key)
+            self.assertCountEqual(item["files"], ["SKILL.md", "LICENSE", "YY-LICENSES/root/LICENSE",
+                                                   "YY-LICENSES/level-1/NOTICE.txt"])
+            result = await self.call("library/file", dict(key, file="YY-LICENSES/root/LICENSE"))
+            self.assertEqual(result["text"], "root")
+            await self.call("library/install", dict(key, version=item["version"]))
+            saved, data = skill_library.load(library.SharedSkills(self.location, self.write), "papers", item["version"])
+            self.assertEqual(data["LICENSE"], b"own")
+            self.assertEqual(data["YY-LICENSES/level-1/NOTICE.txt"], b"sub")
+            data["YY-LICENSES/root/LICENSE"] = b"modified"
+            with self.assertRaises(HTTPException):
+                skill_sources.Source.offline(saved, data)
+
+    def test_zip_notice_version_and_conflicts(self):
+        path = "sub/SKILL.md"
+        def source(text, extra=()):
+            return skill_sources.Source.upload("pack.zip", archive([(path, markdown()), ("LICENSE", text), *extra]))
+        a, b = source(b"one"), source(b"two")
+        self.assertNotEqual(a.selection(path)[1], b.selection(path)[1])
+        self.assertEqual(a.package_bytes(path)["YY-LICENSES/root/LICENSE"], b"one")
+        with self.assertRaises(HTTPException):
+            source(b"a", [("sub/YY-LICENSES/root/LICENSE", b"spoof")]).selection(path)
+
     async def test_catalog_research_download_excludes_other_skills_and_nested_assets(self):
         allowed = ["skills/papers/SKILL.md", "skills/figures/SKILL.md"]
         hidden = "skills/papers/finance/SKILL.md"

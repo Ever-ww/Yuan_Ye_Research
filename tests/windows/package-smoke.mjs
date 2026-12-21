@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
 import { samplePDF } from '../fixtures/sample-pdf.mjs'
+import { verifyPackageLicenses } from '../../scripts/license-audit.mjs'
 import { verifyPackageFonts } from '../../scripts/font-audit.mjs'
 
 // Run separately after packaging, against the archive a user would unpack.
@@ -39,6 +40,7 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
   const root = join(stage.path, 'YY-Research')
   const app = join(root, 'app')
   verifyPackageFonts(root)
+  verifyPackageLicenses(root)
   assert.match(readFileSync(join(root, '使用说明.txt'), 'utf8'), /fonts\\NOTICE\.md/)
   const helper = join('extensions', 'xiaoyi-form')
   assert.ok(readFileSync(join(root, '使用说明.txt'), 'utf8').includes(helper))

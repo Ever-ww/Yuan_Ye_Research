@@ -2,6 +2,7 @@ import { PackageOpen, ShieldAlert } from 'lucide'
 import { reviewButton, skillRisk } from '../../shared/skill-review'
 import { button, dialog, div, el, field, icon } from './ui'
 import './write.css'
+import { skillRights } from '../../shared/skill-rights'
 import './skills.css'
 
 export type Skill = {
@@ -13,6 +14,7 @@ export type Skill = {
   instructionBytes?: number
   origin: string
   branch: string
+  license?: string
   warnings?: string[]
   commit?: string
 }
@@ -31,6 +33,7 @@ export function inspect(s: Skill, read?: ReadFile) {
     body.append(riskNotice())
     foot.append(reviewButton(s, d, read))
   }
+  body.append(skillRights(s.license, s.origin, s.commit))
   if (s.warnings?.length) body.append(el('p', 'ww-skill-risk', s.warnings.join(' · ')))
   body.append(el('small', '', [s.origin, s.branch, s.path, s.version.slice(0, 8)].filter(Boolean).join(' · ')), el('pre', '', s.text))
   const details = el('details')

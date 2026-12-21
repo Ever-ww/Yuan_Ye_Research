@@ -17,7 +17,7 @@ export type Settings = { topics: string[]; keywords: string[]; autoSync: boolean
   catalogStatus?: 'ok'|'partial'|'stale'|'error'|'unknown' }
 export type Progress = { running: boolean; done: number; total: number; found: number; message: string
   errors: string[]; lastSync?: string; nextRetry?: string; tokenRequired?: boolean; shared?: boolean }
-export type Installed = { name: string; origin: string; path: string; branch: string; version: string; commit?: string; bindings?: string[]
+export type Installed = { license?: string; name: string; origin: string; path: string; branch: string; version: string; commit?: string; bindings?: string[]
   files: string[]; text: string; consumers: string[]; warnings: string[]; noteEnabled: boolean; installed?: boolean }
 export type Library = { directory: string; items: Installed[] }
 export const categories = ['文献检索','论文阅读','论文写作','科研绘图','数据分析','统计分析','数学推导','实验设计',

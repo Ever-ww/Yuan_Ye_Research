@@ -25,6 +25,17 @@ MAX_SIZE = 24 * 1024 * 1024
 MAX_INSTRUCTIONS = 128 * 1024
 MAX_FILES = 180
 
+# Only passive, conventionally named notices can cross a package boundary.
+_NOTICE = re.compile(
+    r"(?:licen[cs]e|copying|notice|copyright|authors)"
+    r"(?:[-_.](?:mit|apache|bsd|gpl|lgpl|agpl|mpl|ofl|lesser|third[-_]party)(?:[-_.]?v?\d+(?:\.\d+)?)?)?"
+    r"(?:\.md|\.txt|\.rst)?", re.I)
+
+
+def inherited_notice(key, prefix):
+    folder, _, name = key.rpartition("/")
+    return bool(_NOTICE.fullmatch(name) and prefix and (not folder or prefix.startswith(folder + "/")))
+
 
 def require(ok, message="技能文件无效或包含不安全路径。"):
     if not ok:
@@ -200,7 +211,7 @@ class Source:
                                 and sum(row.get("size", 0) for row in data["tree"]) <= 2 * MAX_SIZE)
         for row in data["tree"]:
             path = row["path"]
-            if path.startswith(prefix) and row.get("mode") in ("100644", "100755") and row.get("type") == "blob":
+            if (path.startswith(prefix) or inherited_notice(path, prefix)) and row.get("mode") in ("100644", "100755") and row.get("type") == "blob":
                 try:
                     source_path(path)
                 except HTTPException:
@@ -375,16 +386,47 @@ class Source:
                 head = head.rpartition("/")[0]
         return grouped
 
-    def selection(self, path):
+    @cached_property
+    def notices(self):
+        folders = {}
+        for key in self.tree:
+            directory, _, name = key.rpartition("/")
+            if _NOTICE.fullmatch(name) and key not in self.executables:
+                folders.setdefault(directory, []).append(key)
+        return folders
+
+    def package_map(self, path):
+        """Map installed names to pinned source paths, including ancestor notices."""
         require(path in self.tree and path.split("/")[-1] == "SKILL.md" and self.tree[path][1] <= 384 * 1024)
         folder = path.removesuffix("SKILL.md")
-        paths = self.packages[path]
-        require(len(paths) <= MAX_FILES and sum(self.tree[k][1] for k in paths) <= MAX_SIZE,
+        files = {safe_file(k[len(folder):]): k for k in self.packages[path]}
+        parent = folder.rstrip("/")
+        while parent:
+            parent = parent.rpartition("/")[0]
+            level = f"level-{parent.count('/') + 1}" if parent else "root"
+            for key in self.notices.get(parent, ()):
+                if not inherited_notice(key, folder):
+                    continue
+                target = safe_file(f"YY-LICENSES/{level}/" + key.rsplit("/", 1)[-1])
+                require(target not in files, "技能自带的声明与上级目录许可重名，请核对来源。")
+                files[target] = key
+        require(len(files) <= MAX_FILES and sum(self.tree[k][1] for k in files.values()) <= MAX_SIZE,
                 "单项技能文件过多或过大，请上传精简后的 ZIP。")
-        files = [safe_file(k[len(folder):]) for k in paths]
         check_layout(files)
-        version = hashlib.sha256(json.dumps([(k, self.tree[k]) for k in paths]).encode()).hexdigest()
-        return files, version
+        return dict(sorted(files.items()))
+
+    def selection(self, path):
+        mapped = self.package_map(path)
+        prefix = path.removesuffix("SKILL.md")
+        # Hash the installed layout so a locally re-opened snapshot verifies
+        # identically and a changed upstream notice invalidates the preview.
+        payload = [(prefix + name, self.tree[key]) for name, key in mapped.items()]
+        return list(mapped), hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+    def package_bytes(self, path):
+        mapped = self.package_map(path)
+        data = self.selected(list(mapped.values()))
+        return {name: data[key] for name, key in mapped.items()}
 
     def preview(self, path, *, cache=False):
         files, version = self.selection(path)

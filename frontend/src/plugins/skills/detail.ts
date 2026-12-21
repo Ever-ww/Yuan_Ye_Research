@@ -7,6 +7,7 @@ import { importer } from './importer'
 import { previewSkill } from './preview'
 import { translations } from './translation'
 import { box, btn, el, errorLabel, link, notify, tokenHint } from './ui'
+import { skillRights } from '../../shared/skill-rights'
 import './reader.css'
 
 function resource(target:string, item:Detail, image=false) {
@@ -79,10 +80,11 @@ function renderMarkdown(item:Detail) {
 }
 
 function packageHeader(info:Skill) {
-  const meta = [info.scope==='research' && '仅下载已收录的科研技能', info.license, info.stars!=null ? '☆ '+formatRepoCount(info.stars) : '',
+  const meta = [info.scope==='research' && '仅下载已收录的科研技能', info.stars!=null ? '☆ '+formatRepoCount(info.stars) : '',
     info.forks!=null ? formatRepoCount(info.forks)+' Fork':'', info.updatedAt && info.updatedAt.slice(0,10)+' 更新',
     info.commit?.slice(0,10)].filter(Boolean).join(' · ')
-  return box('sk-row sk-detail-head',emblem(info),box('sk-grow',el('h2','',packageTitle(info)),repoAnchor(info.repo)),
+  return box('sk-row sk-detail-head',emblem(info),box('sk-grow',el('h2','',packageTitle(info)),repoAnchor(info.repo),
+    skillRights(info.license,repoLink(info.repo),info.commit)),
     el('small','sk-muted',meta))
 }
 

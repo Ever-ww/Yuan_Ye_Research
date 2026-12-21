@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { verifyNoteLicenses, verifyNoteLicenseSource } from './note-licenses.mjs'
 
 // Build in Note's isolated interpreter. The newer FastAPI, Starlette and
 // pydantic from the Read/Write environment cannot be put on Note's path.
@@ -76,6 +77,7 @@ function assets(note, target, copy) {
 }
 
 export function packageNote({ root, stage, app, copy, freeze, licenses }) {
+  const notices = verifyNoteLicenseSource(root)
   const src = join(root, 'backend/src')
   const note = join(src, 'note')
   const python = join(root, '.venv-note/Scripts/python.exe')
@@ -94,6 +96,9 @@ export function packageNote({ root, stage, app, copy, freeze, licenses }) {
   const text = readFileSync(join(root, 'README.md'), 'utf8')
   const license = text.match(/MIT License\s+Copyright \(c\) 2025 Gamosoft\s+Copyright \(c\) 2026 Steph Ango \(@kepano\)[\s\S]*?SOFTWARE\./)
   if (!license) throw Error('未找到 NoteDiscovery 与 Markdown 技能的许可声明。')
+  copy(notices, join(dirname(dest), 'THIRD_PARTY_BUNDLED.txt'))
   writeFileSync(join(dirname(dest), 'LICENSES.md'), '# NoteDiscovery 与 obsidian-markdown（YY 适配版）\n\n' + license[0] +
-    '\n\nNote 前端依赖和许可证见 [_internal/frontend/vendor/THIRD_PARTY_NOTICES.md](_internal/frontend/vendor/THIRD_PARTY_NOTICES.md)。\n')
+    '\n\n[Note 前端直接依赖和许可证](_internal/frontend/vendor/THIRD_PARTY_NOTICES.md)\n\n' +
+    '[浏览器库内嵌组件的版权与许可](THIRD_PARTY_BUNDLED.txt)\n')
+  verifyNoteLicenses(app)
 }

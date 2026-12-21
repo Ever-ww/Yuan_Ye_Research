@@ -113,6 +113,19 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(self.lookup()[0]["description"], "edition 1")
         self.assertEqual(self.index.pref("snapshot")["repo"], "team/index")
 
+    def test_feed_without_identified_license_forgets_old_public_text(self):
+        self.sync(*feed(1, desc="old description"))
+        info, data = feed(2, desc="private phrase")
+        payload = json.loads(gzip.decompress(data))
+        payload["repos"][0]["license"] = "NOASSERTION"
+        data = gzip.compress(json.dumps(payload).encode(), mtime=0)
+        info = dict(json.loads(info), bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), described=1)
+        status, _ = self.sync(json.dumps(info).encode(), data)
+        self.assertFalse(status["errors"])
+        record = self.lookup()[0]
+        self.assertEqual((record["description"], record["repoDescription"], record["license"]), ("", "", ""))
+        self.assertEqual(self.index.pref("snapshot")["visible"]["described"], 0)
+
     def test_offline_bundle_does_not_require_github(self):
         with patch.dict(os.environ, YY_SKILLS_CATALOG_REPO=""), patch.object(github, "get") as get:
             # A first-run offline profile has no saved repository. setUp's

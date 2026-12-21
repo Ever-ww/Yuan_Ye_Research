@@ -1,0 +1,3 @@
+.yy-skill-rights { margin: 5px 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.yy-skill-rights > summary { cursor: pointer; color: var(--accent, #285aca); width: fit-content; }
+.yy-skill-rights > a { display: inline-block; margin: 3px 14px 0 0; color: var(--accent, #285aca); }

@@ -419,9 +419,9 @@ def router(store):
     def preview_file(choice: PreviewFile):
         """Only expose files owned by this skill in the current import session."""
         source = get(None, choice.token)
-        files, _ = source.selection(choice.path)
+        files = source.package_map(choice.path)
         require(choice.file in files, "文件不属于当前技能。")
-        path = choice.path.removesuffix("SKILL.md") + choice.file
+        path = files[choice.file]
         require(source.tree[path][1] <= 768 * 1024, "配套文件过大，请在原始来源中查看。")
         data = source.content(path)
         try:
@@ -438,9 +438,7 @@ def router(store):
                 f"小编的技能说明上限为 {MAX_INSTRUCTIONS // 1024} KiB，请精简后再安装。")
         if cached is not None:
             return info, cached
-        prefix = choice.path.removesuffix("SKILL.md")
-        files = src.selected([prefix + path for path in info["files"]])
-        return info, {path: files[prefix + path] for path in info["files"]}
+        return info, src.package_bytes(choice.path)
 
     @library_routes.post("/install")
     def global_install(choice: Install):

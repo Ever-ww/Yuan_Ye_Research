@@ -3,6 +3,7 @@ import { api, type Installed, type Skill, originOf, repoLink, versionOf } from '
 import { box, btn, el, errorLabel, icon, input, modal } from './ui'
 import { risk } from './cards'
 import { reviewButton, skillRisk } from '../../shared/skill-review'
+import { skillRights } from '../../shared/skill-rights'
 import './bulk.css'
 
 type Candidate = {path:string; name:string}
@@ -218,7 +219,8 @@ export function importer(host:HTMLElement, changed:()=>void, options:Source = {}
       review.dataset.guide = 'skills-review'
       files.dataset.guide = 'skills-files'
     }
-    detail.replaceChildren(box('sk-row',el('strong','sk-grow',item.name),review),source)
+    detail.replaceChildren(box('sk-row',el('strong','sk-grow',item.name),review),source,
+      skillRights(item.license ?? skill?.license,item.origin,item.commit))
     if (warnings.length) detail.append(box('sk-warning',icon(ShieldAlert),warnings.join(' · ')))
     detail.append(files)
   }

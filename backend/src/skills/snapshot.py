@@ -21,6 +21,7 @@ MAX_EXPANDED = 96 * 1024 * 1024
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 DEFAULTS = {(r.lower(), p): (n, c, s) for r, p, n, c, s in SEEDS}
 PUBLIC_REPO = "ever-ww/yuan_ye_research_skills"
+UNKNOWN_LICENSES = {"", "OTHER", "NOASSERTION", "NONE"}
 
 
 def check(condition):
@@ -118,6 +119,9 @@ def unpack(info, data):
                     license=string(row.get("license"), 100, empty=True),
                     topics=[string(t, 64).lower() for t in topics],
                     repoDescription=string(row.get("description"), 600, empty=True))
+        unknown = meta["license"].strip().upper() in UNKNOWN_LICENSES
+        if unknown:
+            meta.update(license="", repoDescription="")
         items = row.get("skills")
         check(isinstance(items, list) and 0 < len(items) <= 1024)
         count += len(items)
@@ -132,6 +136,8 @@ def unpack(info, data):
             name = string(item.get("name"), 160)
             desc = string(item.get("description"), 600, empty=True)
             described += bool(desc.strip())
+            if unknown:
+                desc = ""
             default = DEFAULTS.get((repo.lower(), path))
             if default:
                 name, kind, desc = default
@@ -152,14 +158,15 @@ def unpack(info, data):
         if entries:
             meta["scope"] = scope or "full"
             visible_count += len(entries)
-            visible_described += sum(bool(s["description"].strip()) for s in selected)
+            if not unknown:
+                visible_described += sum(bool(s["description"].strip()) for s in selected)
             records.append((meta, entries))
     check(count == info["count"])
     check(len(rows) == info.get("packages", len(rows)) and described == info.get("described", described))
     # Count the published entries before local seed descriptions or personal
     # imports are merged. Do not infer the remote queue from local searches.
     info.update(packages=len(rows), described=described)
-    if visible_count != count:
+    if visible_count != count or visible_described != described:
         info["visible"] = dict(packages=len(records), count=visible_count, described=visible_described)
     return records
 
@@ -225,6 +232,9 @@ def apply(index, info, data, cancel):
                         # Re-resolve new paths against the pinned GitHub tree on demand.
                         db.execute("UPDATE repos SET tree='{}' WHERE repo=?", (repo,))
                     db.execute("UPDATE repos SET meta=? WHERE repo=?", (json.dumps(meta), repo))
+                    if not meta["license"] and not meta.get("local"):
+                        # Only clear public summaries. Keep locally verified headers.
+                        db.execute("UPDATE entries SET description='' WHERE repo=? AND version=''", (repo,))
                     db.executemany("""UPDATE entries SET name=?, description=?, category=?
                         WHERE id=? AND description=''""",
                         ((name, desc, kind, uid) for uid, _, path, name, desc, kind, _ in entries
