@@ -14,7 +14,7 @@ const progress = {
   install: ['正在安装 Orca', '请在 Orca 安装向导中完成安装。YY 会自动检测安装结果。'],
 }
 
-export function mount(container: HTMLElement): () => void {
+export function statusView() {
   const panel = document.createElement('div')
   panel.className = 'orca-panel'
   panel.innerHTML = `
@@ -39,6 +39,11 @@ export function mount(container: HTMLElement): () => void {
       </div>
     </div>`
   panel.querySelector('img')!.src = icon
+  return panel
+}
+
+export function mount(container: HTMLElement): () => void {
+  const panel = statusView()
   const status = panel.querySelector<HTMLElement>('.orca-status')!
   const title = panel.querySelector<HTMLElement>('.orca-status-title')!
   const detail = panel.querySelector<HTMLElement>('.orca-status-detail')!

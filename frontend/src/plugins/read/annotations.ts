@@ -44,7 +44,8 @@ export function createAnnotations(
   ask.dataset.guide = 'read-ask'
   note.dataset.guide = 'read-note'
   colors.dataset.guide = 'read-colors'
-  if (!sample) swatches.dataset.guide = 'read-palette'
+  if (sample) menu.dataset.guide = 'read-example-tools'
+  else swatches.dataset.guide = 'read-palette'
   colors.append(icon(ChevronDown))
   const markColor = palette(swatches, '高亮为', color => {
     if (current) void saveHighlight(current, color, true)
@@ -52,7 +53,7 @@ export function createAnnotations(
   const tooltip = menu.querySelector('span')!
   const layout = floatingLayout(scroller, stack, sheetAt, pins, signal)
   const bubble = questionBubble(signal, clear, notify, !!sample)
-  const notebook = paperNotes(paper, notePanel, signal, openNote, clear, draw, !!sample)
+  const notebook = paperNotes(paper, notePanel, signal, openNote, clear, draw, notify, !!sample)
   stage.append(pins, menu, bubble.box, notebook.box)
   let current: QuestionThread | undefined
   let status: XiaoshiStatus | undefined
@@ -102,7 +103,7 @@ export function createAnnotations(
     if (action === 'ready') label(ask, MessageCircleQuestion, '问一问小释', '请小释解释选中的原文，或继续追问。')
     else if (action === 'missing') label(ask, MessageCircleQuestion, '创建小释', '创建后，可针对选中的原文提问、追问。')
     else label(ask, RefreshCw, !status ? '检测小释…' : '重新检测小释', status?.hint || '正在检查 Orca…')
-    label(note, NotebookPen, '记笔记', '为选段添加笔记，保存到 Note')
+    label(note, NotebookPen, '记笔记', sample ? '练习笔记仅在示例标签内保存' : '为选段添加笔记，保存到 Note')
     label(copy, Copy, '复制', '复制选中的原文')
     label(highlight, Highlighter, marked ? '取消高亮' : '高亮', marked ? '移除此处高亮' : '将选段高亮保存在本机')
     const color = marked ? current!.group.color ?? 'yellow' : defaultColor()
@@ -209,12 +210,12 @@ export function createAnnotations(
     draw()
   }
 
-  function tools(thread: QuestionThread) {
+  function tools(thread: QuestionThread, announce = true) {
     current = thread
     buttons()
     showColors(false)
     layout.show(menu, thread.group, false)
-    menu.dispatchEvent(new CustomEvent('read:selected', {bubbles:true}))
+    if (announce) menu.dispatchEvent(new CustomEvent(sample ? 'read:example-selected' : 'read:selected', {bubbles:true}))
   }
   function openNote(anchor: Anchor, locate = false) {
     clear()
@@ -228,9 +229,10 @@ export function createAnnotations(
     layout.show(notebook.box, anchor, true)
     notebook.focus()
   }
-  function select(text: string, rects: PageRect[], offset: number) {
+  function select(text: string, rects: PageRect[], offset: number,
+    example?: { turn: AbortSignal; draft?: string; save: boolean }) {
     if (!rects.length) return
-    fromSelection = true
+    fromSelection = !example
     const token = ++generation
     if (current || !notebook.box.hidden) {
       if (current) releaseTemporary(current)
@@ -240,10 +242,17 @@ export function createAnnotations(
       current = undefined
       draw()
     }
-    void Promise.all([selectionId(rects[0].page, offset, text), loading]).then(([id]) => {
-      if (signal.aborted || token !== generation) return
-      tools(threads.get(id) ?? remember({ id, rects, text, highlighted: false, color: 'yellow', answers: [] }))
-    }).catch(() => { if (!signal.aborted) notify('选段定位失败，请重新选择。') })
+    return Promise.all([selectionId(rects[0].page, offset, text), loading]).then(([id]) => {
+      if (signal.aborted || token !== generation || example?.turn.aborted) return
+      if (sample && example?.draft) {
+        openNote({ id, rects, text })
+        return notebook.practice(example.draft, example.save)
+      }
+      tools(threads.get(id) ?? remember({ id, rects, text, highlighted: false, color: 'yellow', answers: [] }), !example)
+    }).catch(error => {
+      if (example) throw error
+      if (!signal.aborted) notify('选段定位失败，请重新选择。')
+    })
   }
 
   // Moving focus into the Bot dialog or a question deliberately releases the
@@ -252,7 +261,11 @@ export function createAnnotations(
     if (fromSelection && !creating && !menu.contains(document.activeElement)) clear()
   }
   menu.onpointerdown = e => e.preventDefault()
-  note.onclick = () => { if (current) openNote(current.group) }
+  note.onclick = () => {
+    if (!current) return
+    openNote(current.group)
+    if (sample) notebook.box.dispatchEvent(new CustomEvent('read:example-note', { bubbles: true }))
+  }
   ask.onclick = async () => {
     const thread = current
     if (!thread || creating) return

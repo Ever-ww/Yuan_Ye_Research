@@ -4,7 +4,8 @@ import { previewSkill } from './preview'
 import { box, btn, el, icon, input } from './ui'
 
 /** Keep the local manifest cheap to browse. Only fetch a member when it is expanded. */
-export function memberList(info:Skill, entries:Member[], signal:AbortSignal, download:(item:Skill)=>void) {
+export function memberList(info:Skill, entries:Member[], signal:AbortSignal, download:(item:Skill)=>void,
+                           offlinePreview?: (member:Member)=>HTMLElement) {
   const search = input('在技能包内搜索名称或路径','','search')
   search.maxLength = 512
   const count = el('span','sk-muted')
@@ -24,8 +25,10 @@ export function memberList(info:Skill, entries:Member[], signal:AbortSignal, dow
     function toggle() {
       preview.hidden = !preview.hidden
       heading.setAttribute('aria-expanded',String(!preview.hidden))
-      if (!preview.hidden && !preview.childElementCount)
-        void previewSkill(preview,{id:member.id,commit:info.commit},signal)
+      if (!preview.hidden && !preview.childElementCount) {
+        if (offlinePreview) preview.append(offlinePreview(member))
+        else void previewSkill(preview,{id:member.id,commit:info.commit},signal)
+      }
     }
     rows.append(item)
     return {item,id:member.id,key:[member.name,member.path,member.category,member.description].join(' ').toLowerCase()}
@@ -52,7 +55,7 @@ export function memberList(info:Skill, entries:Member[], signal:AbortSignal, dow
     cancel()
     const q = search.value.trim().toLowerCase()
     filter(q)
-    if (!q) return
+    if (!q || offlinePreview) return
     empty.hidden = true
     rows.setAttribute('aria-busy','true')
     timer = window.setTimeout(async ()=>{

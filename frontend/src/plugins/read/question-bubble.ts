@@ -35,6 +35,7 @@ export function questionBubble(signal: AbortSignal, dismiss: () => void, notify:
   if (!sample) get('.rq-card').dataset.guide = 'read-question'
   const [refresh, prev, next, copy, regenerate, more, expand, close] = box.querySelectorAll<HTMLButtonElement>('header button')
   const input = get<HTMLTextAreaElement>('textarea')
+  if (!sample) input.dataset.guide = 'read-question-input'
   const send = get<HTMLButtonElement>('.rq-send')
   const issue = get('.rq-issue')
   const retry = get<HTMLButtonElement>('.rq-retry')

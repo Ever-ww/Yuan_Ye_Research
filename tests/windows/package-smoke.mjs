@@ -40,6 +40,10 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
   const root = join(stage.path, 'YY-Research')
   const app = join(root, 'app')
   verifyPackageFonts(root)
+  assert.ok(existsSync(join(root,'Uninstall.exe')))
+  for (const file of ['uninstall.ps1','uninstall-cron.mjs','uninstall-catalog.mjs','uninstall-third-party.ps1']) {
+    assert.deepEqual(readFileSync(join(app,'scripts',file)), readFileSync(resolve(import.meta.dirname,'../../scripts',file)))
+  }
   verifyPackageLicenses(root)
   for (const file of ['download-orca.cmd','backend/src/orca/windows.mjs','backend/src/orca/service.mjs']) {
     assert.deepEqual(readFileSync(join(app,file)), readFileSync(resolve(import.meta.dirname,'../..',file)),file)

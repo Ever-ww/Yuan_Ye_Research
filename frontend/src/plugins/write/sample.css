@@ -1,49 +1,20 @@
-.ww-views:has(> .ww-sample) > :is(.ww-project,.ww-library) { display:none }
-.ww-sample {
-  position:absolute; inset:0; display:flex; flex-direction:column;
-  background:var(--workspace); container:write-sample / inline-size;
+.ww-library .wl-actions > .ww-row button { height: 33px; gap: 7px; }
+.ww-sample .ww-grid > :is(.ww-col,.ww-row-handle) { pointer-events: none }
+.ww-sample .ww-status { white-space: nowrap; text-overflow: ellipsis; display: block; }
+.ww-sample .ww-build-options { width: min(280px, 80vw); }
+.ww-sample .ww-pop { max-width: calc(100vw - 12px); max-height: 58vh; }
+.ww-sample .ws-select, .ww-sample .ws-translation {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 3;
+  box-shadow: var(--ww-shade); border-radius: 9px; padding: 5px; background: var(--workspace); border: 1px solid var(--ww-border);
 }
-.ww-sample :is(.ws-header,.ws-footer,.ws-files,.ws-download) { display:flex; align-items:center; gap:10px }
-.ww-sample :is(.ws-header,.ws-footer) { padding:12px 16px; flex-wrap:wrap }
-.ws-header { border-bottom:1px solid var(--line) }
-.ws-header > strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.ws-header > svg,.ws-header .ws-download,.ws-placeholder > svg { color:var(--ww-blue) }
-.ws-header small { background:var(--selected); padding:3px 8px; border-radius:6px }
-.ws-footer { border-top:1px solid var(--line) }
-.ws-footer select { width:auto; min-width:112px }
-.ws-footer .ws-status { font-size:13px; color:var(--secondary); flex:1 1 140px }
-.ws-body { display:grid; flex:1; min-height:0; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(0,1fr) }
-.ww-sample :is(.ws-editor,.ws-preview) { min-height:0; display:flex; flex-direction:column }
-.ws-preview { border-left:1px solid var(--line) }
-.ws-files {
-  flex:none; padding:6px 12px; min-height:43px; overflow:auto; scrollbar-width:thin;
-  border-bottom:1px solid var(--line); background:var(--sidebar); font-size:13px;
+.ww-sample .ws-select { bottom: 14px; }
+.ww-sample .ws-translation { bottom: 65px; width: min(90%, 355px); padding: 14px; }
+.ww-sample .ww-edit .cm-content { padding-bottom: 72px; }
+.ww-sample .wa-compose .wa-options { gap: 5px; color: var(--secondary) }
+.ww-sample .ww-mode button[aria-pressed=true] { background: var(--selected); color: var(--ww-blue); }
+@container writer (max-width: 445px) {
+  .ww-sample .wa-options small { display: none; }
 }
-.ws-files [aria-pressed=true] { background:var(--selected); color:var(--ww-blue) }
-.ww-sample .ws-source {
-  flex:1; overflow:auto; margin:0; padding:16px; white-space:pre-wrap; overflow-wrap:anywhere;
-  font:14px/1.65 Consolas,monospace; max-height:none; border-radius:0; background:var(--workspace);
-}
-.ws-page {
-  flex:1; display:grid; overflow:auto; scrollbar-gutter:stable; align-content:start;
-  grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content;
-  gap:12px; padding:18px; background:var(--ww-paper);
-}
-.ws-page:has(> .ws-placeholder) { align-content:center }
-.ws-placeholder { display:grid; justify-items:center; text-align:center; gap:10px; max-width:24em; margin:auto }
-.ws-placeholder span { font-size:13px; line-height:1.7; color:var(--secondary); overflow-wrap:anywhere }
-.ws-page .wp-sheet { margin:0 auto }
-@container write-sample (max-width:700px) {
-  .ws-body { grid-template-columns:minmax(0,1fr); grid-template-rows:repeat(2,minmax(0,1fr)) }
-  .ws-preview { border:0; border-top:1px solid var(--line) }
-  .ww-sample :is(.ws-header,.ws-footer) { padding:8px; gap:6px }
-  .ws-header > strong { flex-basis:70% }
-  .ws-footer .ws-status { order:1; flex-basis:100% }
-  .ws-page { padding:10px }
-  .ww-sample .ws-source { padding:10px; font-size:13px }
-}
-@container write-sample (max-width:350px) {
-  .ws-header > strong { flex-basis:calc(100% - 98px) }
-  .ws-footer select { min-width:0; max-width:98px }
-  .ws-footer .ww-row { gap:3px }
+@media (max-width: 450px) {
+  .ww-library .wl-actions > .ww-row button { padding-inline: 6px; }
 }

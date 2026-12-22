@@ -4,12 +4,12 @@ const hintDuration = 8000
 
 // YY and Orca use different origins. Only Orca can tell if this browser already
 // has a grant. Never infer authorization from a page load or a polling timeout.
-export function mountPairing(container: HTMLElement, navigate: (url: string) => void) {
+export function pairingView(id: 'orca-pair-guide' | 'orca-pair-example') {
   const bar = document.createElement('section')
   bar.className = 'orca-pair'
   bar.setAttribute('aria-label', '本机配对')
   bar.innerHTML = `
-    <div class="orca-pair-copy" id="orca-pair-guide">
+    <div class="orca-pair-copy" id="${id}">
       <strong>首次连接或换了浏览器？<span>无需填写下方表单</span></strong>
       <span>点击「连接本机 Orca」会刷新 Agent，并允许此浏览器在本机执行命令。</span>
       <div class="orca-pair-wait" hidden>
@@ -18,7 +18,7 @@ export function mountPairing(container: HTMLElement, navigate: (url: string) => 
       </div>
       <p role="alert" hidden></p>
     </div>
-    <button type="button" class="orca-pair-action" data-guide="agent-connect" aria-describedby="orca-pair-guide">
+    <button type="button" class="orca-pair-action" data-guide="agent-connect" aria-describedby="${id}">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M10 13a5 5 0 0 0 7.6.6l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7M14 11a5 5 0 0 0-7.6-.6l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/>
       </svg>
@@ -27,6 +27,11 @@ export function mountPairing(container: HTMLElement, navigate: (url: string) => 
     <button type="button" class="orca-pair-hide" aria-label="隐藏配对提示" title="提示会自动收起。可在「插件 → Agent」中重新显示">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
     </button>`
+  return bar
+}
+
+export function mountPairing(container: HTMLElement, navigate: (url: string) => void) {
+  const bar = pairingView('orca-pair-guide')
   const [connect, hide] = bar.querySelectorAll('button')
   const label = connect.querySelector('span')!
   const wait = bar.querySelector<HTMLElement>('.orca-pair-wait')!

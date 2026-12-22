@@ -33,7 +33,7 @@ const reasons = new Set(('EADDRINUSE EACCES EPIPE ENOENT EPERM ECONNREFUSED ECON
 
 // Render only known API vocabulary. IDs, filenames, query strings and even
 // unexpected unescaped text from malformed URLs never reach the sink.
-const segments = new Set(('api yy services health orca status diagnostics desktop pair download install start stop restart ' +
+const segments = new Set(('api yy services health uninstall orca status diagnostics desktop pair download install start stop restart ' +
   'read write skills note agent create send commands answer options mcp new disconnect catalog automation activity steer ' +
   'read-notes review sessions session files folders items annotations ask delete highlight metadata pdf live providers ' +
   'clear discover save test settings translate translation-context close xiaoshi projects assistant conversations ' +

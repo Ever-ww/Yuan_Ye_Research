@@ -144,10 +144,13 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   header.append(showNav, path, searchBox, showDetails)
   const uploadButton = button('上传文件', Upload, () => picker.click(), 'rl-primary')
   uploadButton.dataset.guide = 'read-upload'
+  locationsNav.all.dataset.guide = 'read-all'
+  showNav.dataset.guide = 'read-open-nav'
   listing.dataset.guide = 'read-rows'
   menu.dataset.guide = 'read-file-menu'
   nav.dataset.guide = 'read-folders'
   const folderButton = button('新建文件夹', FolderPlus, () => edit('create'))
+  folderButton.dataset.guide = 'read-new-folder'
   const removeButton = button('删除', Trash2, () => edit('delete', get(selection)))
   const restoreButton = button('恢复', RotateCcw, () => restore(get(selection)))
   const listButton = button('列表视图', List, () => switchView(false), 'rl-icon')

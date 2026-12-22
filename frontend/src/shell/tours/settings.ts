@@ -9,10 +9,11 @@ interface Menu {
   groups:()=>Group[]
   play:(item:Group, mode:'resume'|'replay'|'new')=>void
   automatic:(enabled:boolean)=>void
+  clearPractice:()=>void
   reset:()=>void
 }
 
-export function settingsPanel({host,progress,groups,play,automatic,reset}:Menu):PluginPanel {
+export function settingsPanel({host,progress,groups,play,automatic,clearPractice,reset}:Menu):PluginPanel {
   return {mount(container) {
     const root = element('section','','yt-menu')
     container.append(root)
@@ -66,6 +67,8 @@ export function settingsPanel({host,progress,groups,play,automatic,reset}:Menu):
       }
     }
     const clear = button('清理示例数据',()=>{
+      clearPractice()
+      render()
       for (const plugin of host.enabled()) {
         const panel = host.panel(plugin.id)
         if (panel) plugin.guide?.clearDemo?.(panel)

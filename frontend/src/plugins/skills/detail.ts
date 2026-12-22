@@ -24,7 +24,7 @@ function resource(target:string, item:Detail, image=false) {
   } catch { return }
 }
 
-function renderMarkdown(item:Detail) {
+export function renderMarkdown(item:Detail) {
   const content = el('article','sk-md')
   const toc = el('nav','sk-toc')
   toc.setAttribute('aria-label','README 目录')
@@ -79,7 +79,7 @@ function renderMarkdown(item:Detail) {
   return {content,toc}
 }
 
-function packageHeader(info:Skill) {
+export function packageHeader(info:Skill) {
   const meta = [info.scope==='research' && '仅下载已收录的科研技能', info.stars!=null ? '☆ '+formatRepoCount(info.stars) : '',
     info.forks!=null ? formatRepoCount(info.forks)+' Fork':'', info.updatedAt && info.updatedAt.slice(0,10)+' 更新',
     info.commit?.slice(0,10)].filter(Boolean).join(' · ')
@@ -129,6 +129,8 @@ export function openDetail(root:HTMLElement, item:Skill, back:()=>void, changed:
       source.replaceChildren(btn('SKILL.md',()=>tab(false),FileText,'plain'))
       if (count) source.append(count)
     }
+    source.querySelector('button')!.dataset.guide = 'skills-open-members'
+    actions.querySelector('button')!.dataset.guide = 'skills-pick-download'
     if (stage.firstElementChild) stage.firstElementChild.replaceWith(packageHeader(skill))
     else stage.append(packageHeader(skill),warning,line,reader,files)
   }

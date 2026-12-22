@@ -36,7 +36,7 @@ function selected(stack: HTMLElement) {
 }
 
 export function selectionMenu(
-  root: HTMLElement, stack: HTMLElement, id: string, revision: () => string, hooks: PreviewHooks,
+  root: HTMLElement, stack: HTMLElement, id: string | null, revision: () => string, hooks: PreviewHooks,
   leave: () => void, signal: AbortSignal,
 ) {
   const tools = document.createElement('div')
@@ -88,6 +88,11 @@ export function selectionMenu(
       hooks.notify('选区过长，请选择较短的段落。')
       return
     }
+    if (!id) {
+      leave()
+      hooks.quote({ text, page })
+      return
+    }
     const stamp = seq
     const rev = revision()
     try {
@@ -113,6 +118,7 @@ export function selectionMenu(
   }
 
   for (const [name, icon] of [['引用', Quote], ['翻译', Languages], ['定位源码', FileCode2]] as const) {
+    if (!id && name === '定位源码') continue
     const button = document.createElement('button')
     button.type = 'button'
     button.append(createElement(icon, { 'aria-hidden': 'true' }), name)

@@ -1,5 +1,5 @@
 import {
-  BookOpen, ChevronDown, ChevronRight, ChevronsLeft, Clock3, Ellipsis, FileArchive, FileCode2, FileText,
+  ChevronDown, ChevronRight, ChevronsLeft, Clock3, Ellipsis, FileArchive, FileCode2, FileText,
   Folder, FolderOpen, FolderPlus, Layers, LayoutGrid, List, PanelLeftOpen, Plus, Search,
   Star, Trash2, Upload, X, type IconNode,
 } from 'lucide'
@@ -117,8 +117,7 @@ function importPane(imported: (project: Project) => Promise<void>, parent: () =>
   return { pane, choose, preview, close }
 }
 
-export function createLibrary(sheet: HTMLElement, open: (p: Project) => Promise<void>, opened: ReadonlyMap<string,unknown>,
-  example?: () => Promise<void>) {
+export function createLibrary(sheet: HTMLElement, open: (p: Project) => Promise<void>, opened: ReadonlyMap<string,unknown>) {
   const nav = el('aside','wl-nav'), center = div('wl-center'), heading = el('h2')
   const search = field('搜索项目')
   search.type = 'search'
@@ -388,12 +387,9 @@ export function createLibrary(sheet: HTMLElement, open: (p: Project) => Promise<
     if (location !== 'trash') {
       const pick = button('导入 ZIP', Upload, upload.choose, true, 'wl-pick')
       pick.dataset.guide = 'write-import'
-      actions.append(button('新建项目', Plus, create, true, 'primary'), pick)
-      if (example) {
-        const sample = button('示例论文', BookOpen, example, true)
-        sample.dataset.guide = 'write-example'
-        actions.append(sample)
-      }
+      const createProject = button('新建项目', Plus, create, true, 'primary')
+      createProject.dataset.guide = 'write-create'
+      actions.append(createProject, pick)
       actions.append(button('新建文件夹', FolderPlus, newFolder, true))
     }
     actions.append(skillManagerButton(), div('wl-views',view(false),view(true)))

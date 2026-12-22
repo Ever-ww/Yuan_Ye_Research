@@ -150,10 +150,8 @@ export function chatAutomation(signal: AbortSignal, refresh: () => void) {
   return { button, welcome, detect, diaryEnabled: () => diaryReady }
 }
 
-function openAutomation(parent: AbortSignal) {
-  const controller = new AbortController()
-  const signal = controller.signal
-  const dialog = document.createElement('dialog')
+// The tour reuses the view only. Only the live dialog binds the client and submits.
+export function automationView(dialog: HTMLElement) {
   dialog.className = 'yn-settings yn-automation'
   dialog.setAttribute('aria-label', '小记自动化')
   dialog.innerHTML =
@@ -172,6 +170,13 @@ function openAutomation(parent: AbortSignal) {
     '<p data-privacy hidden>启用后，论文或聊天内容会发送给小记使用的模型，可能产生费用。首次执行可能需要在 Orca 批准文件或命令访问。</p>' +
     '<p aria-live="polite" data-message></p><footer><button type="button" data-reload>重新检测</button>' +
     '<button type="button" data-cancel>取消</button><button type="button" data-save>保存</button></footer>'
+}
+
+function openAutomation(parent: AbortSignal) {
+  const controller = new AbortController()
+  const signal = controller.signal
+  const dialog = document.createElement('dialog')
+  automationView(dialog)
   const find = <T extends HTMLElement = HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!
   const [papers, diary] = dialog.querySelectorAll<HTMLButtonElement>('[role=switch]')
   const time = find<HTMLInputElement>('input')

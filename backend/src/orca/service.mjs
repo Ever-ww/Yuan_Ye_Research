@@ -316,6 +316,7 @@ export function createOrcaService({
     return reply(response, 202, { ok: true })
   }
   service.serviceName = 'orca'
+  service.uninstallStatus = () => operation || pairing || openingDesktop || processChange ? 'BUSY' : 'OK'
   service.shutdown = () => (shutdownTask ??= shutdown())
   return service
 }

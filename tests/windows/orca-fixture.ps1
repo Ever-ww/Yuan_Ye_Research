@@ -63,6 +63,10 @@ function Get-AuthenticodeSignature {
 function Start-Process {
     param($FilePath, [switch]$PassThru, [string[]]$ArgumentList, [string]$WindowStyle)
     $launches.Add($FilePath)
+    if ($simulateSetup) {
+        $script:files += @($standard, 'C:\YYFixture\Local\Programs\Orca\resources\app.asar')
+        $script:trusted += $standard
+    }
     $nodeLaunches.Add([bool]$env:ELECTRON_RUN_AS_NODE)
     $startOptions.Add(@{ args = $ArgumentList -join ' '; style = $WindowStyle })
     if ($PassThru) {
@@ -218,4 +222,13 @@ $cases.launches = $launches.ToArray()
 $cases.nodeLaunches = $nodeLaunches.ToArray()
 $cases.startOptions = $startOptions.ToArray()
 $cases.callerMode = $env:ELECTRON_RUN_AS_NODE
+$env:PROCESSOR_ARCHITEW6432 = 'ARM64'
+$cases.verifiedDownload = & $helper -Action verify -Receipt
+$cases.missingAfterWizard = & $helper -Action install -Receipt
+$simulateSetup = $true
+$cases.newInstallation = & $helper -Action install -Receipt
+$simulateSetup = $false
+$files += @($standard, 'C:\YYFixture\Local\Programs\Orca\resources\app.asar')
+$trusted += $standard
+$cases.existingInstallation = & $helper -Action install -Receipt
 $cases | ConvertTo-Json -Depth 4 -Compress

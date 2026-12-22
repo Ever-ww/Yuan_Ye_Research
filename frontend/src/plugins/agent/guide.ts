@@ -9,37 +9,43 @@ const setup: TourStep = {
   next:'暂时跳过',
 }
 
+const practice: NonNullable<TourGuide['practice']> = async (panel,signal) => {
+  const { agentPractice } = await import('./practice')
+  signal.throwIfAborted()
+  return agentPractice(panel)
+}
+
 export const guide = {
   description:'连接 Orca，与智能体协作',
   setup,
+  practice,
   steps:[
-    {...setup, id:'start', title:'准备 Orca 服务', advance:'agent:ready', skip:online,
-      alternate:{when:online, title:'Orca 服务已就绪', target:'agent-connect', next:'下一步',
-        body:'本机 Orca 网页已打开。下一步查看浏览器连接方式。'},
-      body:'使用下方的本机检测结果。Windows 可直接下载、安装并启动 Orca 后台。未配置时也可以先熟悉其他工作区。'},
-    {id:'pair', title:'让这个浏览器连接 Orca', target:'agent-connect', advance:'agent:paired', skip:setup.skip,
-      alternate:{when:panel=>!online(panel), target:['agent-start','agent-status'],
-        body:'本机服务就绪后，顶部会提供连接按钮。可以先按提示准备 Orca，也可以直接看下一步。'},
-      body:'已连接就直接继续。需要配对时点击「连接本机 Orca」，只授权自己的浏览器。提示隐藏后可从「插件 → Agent」重新显示。'},
-    {id:'environment',title:'检查智能体环境',target:'shell-settings',advance:'click',
-      body:'打开设置，选择 Agent 查看可用的 Harness。未找到时用「打开 Orca 桌面端」核对启动命令，并按对应智能体的提示登录。',
-      diagram:['设置','Agent','重新检测']},
-    {id:'project',title:'在项目中开启对话',body:'在 Orca 左侧添加本地项目。确认工作目录后新建聊天，在输入栏选择智能体、模型和思考强度。发送前检查用量与权限。',
-      diagram:['项目 ＋','本地文件夹','新对话','选择模型']},
-    {id:'review',title:'检查每次文件变更',body:'先让智能体说明计划。遇到审批时核对命令和目录，看到结果后展开变更文件检查差异，需要时回退并复核。',
-      diagram:['工具请求','审批','查看 Diff','回退']},
-    {id:'bot',title:'让 Bot 处理重复任务',body:'在 Orca 的 Bots 旁点 ＋，填写名称和职责，再选择模型与权限。用「设置 → 入门指南」查看如何为项目启用技能。',
-      diagram:['Bots ＋','设置身份','确认创建']},
+    {id:'start',title:'准备本机 Orca',target:'agent-guide-start',side:'right',advance:'click',skip:online,
+      body:'首次使用时按提示下载、安装并启动后台。示例按钮只演示操作，不会下载或启动软件。',
+      alternate:{when:online,title:'Orca 服务已就绪',body:'当前后台已运行，无需重新安装。这里演示首次使用的入口，退出后回到你的会话。'}},
+    {id:'pair',title:'连接这个浏览器',target:'agent-guide-connect',side:'bottom',advance:'click',skip:setup.skip,
+      body:'本机服务就绪后，点顶部按钮配对。只授权你信任的浏览器，它将能在本机执行命令。这里不会申请配对。',
+      alternate:{when:online,body:'已连接就直接继续。首次使用或换浏览器时可点这里配对，只授权你信任的浏览器。示例不会申请配对。'}},
+    {id:'environment',title:'检查智能体的启动命令',target:'agent-guide-check',side:'right',advance:'click',
+      body:'在「设置 → Agent」点「重新检测」检查 Harness。「已找到」表示已定位到程序，登录状态仍需在对应智能体中确认。'},
+    {id:'project',title:'添加本地项目',target:'agent-guide-project',side:'right',advance:'click',
+      body:'点「项目」旁的 ＋，选择论文所在的本地文件夹。新对话会以这个文件夹为工作目录。示例不会访问你的文件。'},
+    {id:'model',title:'选择模型和思考强度',target:['agent-guide-menu','agent-guide-model'],side:'left',
+      body:'打开输入框下方的模型菜单，先选 Harness，再选模型和思考强度。发送前确认当前项目及权限。'},
+    {id:'review',title:'核对工具审批和文件差异',target:'agent-guide-diff',side:'left',
+      body:'收到工具请求时，先核对命令和工作目录再批准。点文件名展开差异，绿色为新增，红色为删除。'},
+    {id:'bot',title:'创建自己的 Bot',target:'agent-guide-bot',side:'right',advance:'click',
+      body:'点「Bots」旁的 ＋，填写名称和职责，再确认模型与权限。结束引导会回到原来的连接状态。'},
   ],
   topics:[
     {id:'workspace',title:'在 Orca 中查阅笔记',trigger:'agent-shared-open',steps:[
       {id:'enable', title:'选择共享技能',target:['agent-shared','shell-settings'],body:'在「设置 → Agent」展开「共享技能 · Orca 工作区」。选择工作区与技能目录，再核对文件路径。工作区中其他客户端也可能读取已启用的技能。'},
-      {id:'lookup',title:'按需查阅 Note',target:'agent-shared',body:'确认启用 yy-note-read 并新建对话，或复制单次查阅指令。说明要查的论文，要求附上出处。笔记片段可能发给所选模型。',
+      {id:'lookup',title:'按需查阅 Note',target:['agent-shared','shell-settings'],body:'确认启用 yy-note-read 并新建对话，或复制单次查阅指令。说明要查的论文，要求附上出处。笔记片段可能发给所选模型。',
         diagram:['选择工作区','yy-note-read','新对话']},
     ]},
-    {id:'native',title:'登录、模型与工具审批',steps:[
-      {id:'login',title:'确认 Harness 已就绪',target:['agent-checks','shell-settings'],body:'在本机完成 Codex 或 Claude Code 的登录，再到「设置 → Agent」重新检测。检测仅检查程序位置，账号状态由对应智能体确认。'},
-      {id:'controls',title:'设置一次对话的运行方式',body:'在原生对话输入框下方打开模型菜单，先选 Harness，再选模型和思考强度。核对工具权限后再发消息。',
+    {id:'native',title:'登录、模型与工具审批',practice,steps:[
+      {id:'login',title:'确认 Harness 已就绪',target:'agent-guide-check',side:'right',body:'在本机完成 Codex 或 Claude Code 的登录，再到「设置 → Agent」重新检测。检测仅检查程序位置，账号状态由对应智能体确认。'},
+      {id:'controls',title:'设置一次对话的运行方式',target:['agent-guide-menu','agent-guide-model'],side:'left',body:'在原生对话输入框下方打开模型菜单，先选 Harness，再选模型和思考强度。核对工具权限后再发消息。',
         diagram:['Harness','模型','思考强度','权限']},
     ]},
   ],

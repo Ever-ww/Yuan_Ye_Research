@@ -2,7 +2,6 @@ import { FolderClosed, Plus, X, FileText } from 'lucide'
 import type { PluginLifecycle } from '../contract'
 import { div, button, api, ask, notify, run, set, get, type Project } from './ui'
 import { createLibrary } from './library'
-import { clearSample, openSample } from './guide'
 import type { Session } from './session'
 import './write.css'
 
@@ -12,7 +11,6 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
     root = div('ww ww-root', tabs, views)
   container.append(root)
   const sheet = div('ww-library')
-  tabs.addEventListener('click', () => clearSample(views))
   views.append(sheet)
   const opened = new Map<string, Session>()
   const loading = new Set<string>()
@@ -25,7 +23,6 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
         throw Error('小编有未发送的内容。请先处理草稿和队列，或用「停止」保留当前页面。')
       }
       for (const tab of tabs) await tab.flush()
-      clearSample(views)
     }
     lifecycle.resumed = () => {
       run(library.load)
@@ -33,10 +30,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
     }
   }
   let active = ''
-  const library = createLibrary(sheet, open, opened, async () => {
-    await openSample(root)
-    root.dispatchEvent(new CustomEvent('write:sample-opened', { bubbles: true }))
-  })
+  const library = createLibrary(sheet, open, opened)
   const activate = (id: string) => {
     active = id
     sheet.hidden = !!id
@@ -122,7 +116,6 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
   window.addEventListener('beforeunload', leave)
   return () => {
     window.removeEventListener('beforeunload', leave)
-    clearSample(views)
     for (const s of opened.values()) s.destroy()
     root.remove()
   }

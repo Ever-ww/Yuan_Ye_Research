@@ -1,4 +1,8 @@
+import { join } from 'node:path'
 import { localNoteBot, localOrca } from './agent-orca.mjs'
+import { regularText, replaceGenerated } from './automation-files.mjs'
+import { diaryBinding } from './diary-binding.mjs'
+import { diaryPrompt } from './diary-prompt.mjs'
 
 const name = 'YY · 小记 · 每日科研日记'
 const owner = { selector: { kind: 'self' } }
@@ -39,7 +43,7 @@ function checkTask(row, bot, prompt) {
   return parsed[1].padStart(2, '0') + ':' + parsed[2].padStart(2, '0')
 }
 
-async function inspect(call, bot, prompt) {
+async function inspect(call, bot, prompt, allRuns = false) {
   const { automations } = await call('automation.list', owner)
   const matches = automations.filter(item => item.creationKey === identity(bot) || item.name === name)
   if (!matches.length) return { status: defaults() }
@@ -48,19 +52,98 @@ async function inspect(call, bot, prompt) {
   const time = checkTask(task, bot, prompt)
   // Request a bounded preview and project only state and times. No chat output
   // or absolute path from an Orca automation is sent back to the browser.
-  const { runs } = await call('automation.runs', {
-    automationId: task.id, expectedOwner: owner, limit: 32, preview: true,
-  })
-  if (!Array.isArray(runs) || runs.some(run => run.automationId !== task.id)) throw Error('unavailable')
+  const seen = new Set()
+  let runs, cursor, active = false
+  do {
+    const page = await call('automation.runs', {
+      automationId: task.id, expectedOwner: owner, limit: 32, preview: true, ...(cursor && { cursor }),
+    })
+    if (!Array.isArray(page.runs) || page.runs.some(run => run.automationId !== task.id)) throw Error('unavailable')
+    runs ??= page.runs
+    active = page.runs.some(running)
+    if (!allRuns || active || page.nextCursor == null) break
+    cursor = page.nextCursor
+    if (typeof cursor !== 'string' || !cursor || seen.has(cursor) || seen.size >= 100) throw Error('unavailable')
+    seen.add(cursor)
+  } while (cursor)
   const status = {
     state: 'ready', enabled: task.enabled, scheduled: true, time, timezone: task.timezone,
-    running: runs.some(running),
+    running: active,
     ...(stamp(task.nextRunAt) && task.enabled && { nextRunAt: task.nextRunAt }),
     ...(stamp(task.lastRunAt) && { lastRunAt: task.lastRunAt }),
     ...(stamp(task.createdAt) && { createdAt: task.createdAt }),
     ...(runs[0] && { lastRunStatus: runs[0].status }),
   }
   return { status, task, runs }
+}
+
+async function confirmTask(call, task, bot, prompt, requireOwner = false) {
+  const { automation, owner: actual } = await call('automation.show', { id: task.id, expectedOwner: owner })
+  checkTask(automation, bot, prompt)
+  if (requireOwner && actual?.selector?.kind !== 'self') throw Error('conflict')
+  if (automation.id !== task.id || automation.updatedAt !== task.updatedAt ||
+      automation.enabled !== task.enabled || automation.rrule !== task.rrule ||
+      automation.timezone !== task.timezone || automation.lastRunAt !== task.lastRunAt) throw Error('conflict')
+  return automation
+}
+
+// Only the native uninstaller uses this. The vault's own receipt, local Bot,
+// exact installation paths in the prompt and Orca's owner fence must all agree.
+// No Note startup or recovery hooks: even an overdue summary must not run here.
+export async function uninstallDiary({ data, remove = false, getTransport = localOrca, binding = diaryBinding }) {
+  const path = join(data, '.yy-automations.json')
+  const prompt = diaryPrompt(data)
+  let before, config, transport, bot, task
+  try {
+    before = await regularText(path)
+    if (before === null) return 'absent'
+    config = JSON.parse(before)
+    if (config?.schema !== 'automations/1' || typeof config.enabled !== 'boolean') return 'conflict'
+    if (!config.enabled && config.diaryBot === undefined) return 'absent'
+    if (typeof config.diaryBot !== 'string' || !config.diaryBot) return 'conflict'
+  } catch { return 'conflict' }
+
+  try {
+    transport = await getTransport()
+    bot = await localNoteBot(transport)
+    if (bot.id !== config.diaryBot) return 'conflict'
+    const result = await inspect(transport.call, bot, prompt, true)
+    task = result.task
+    if (!task) return 'absent'
+    if (result.status.running) return 'busy'
+    if (typeof task.id !== 'string' || !stamp(task.updatedAt) || result.status.time !== config.time ||
+        result.status.enabled !== config.enabled) return 'conflict'
+    if (await regularText(path) !== before) return 'conflict'
+    const current = await confirmTask(transport.call, task, bot, prompt, true)
+    if (current.enabled && !stamp(current.nextRunAt)) return 'unavailable'
+    if (current.enabled && current.nextRunAt <= Date.now() + 60000) return 'busy'
+  } catch (error) {
+    return ['ambiguous', 'conflict', 'missing'].includes(error.message) ? 'conflict' : 'unavailable'
+  }
+  if (remove !== true) return 'ready'
+
+  // A lost reply is not permission to retry the mutation. Verify absence by
+  // id as well as by key and name, so a concurrent rename cannot look removed.
+  const { call } = transport
+  try {
+    await call('automation.delete', { id: task.id, expectedOwner: owner })
+  } catch { /* Read once to reconcile on this same local runtime. */ }
+  try {
+    const { automations } = await call('automation.list', owner)
+    if (automations.some(row => row.id === task.id || row.creationKey === identity(bot) || row.name === name))
+      return 'unknown'
+  } catch { return 'unknown' }
+
+  try {
+    if (await regularText(path) !== before) return 'partial'
+    // Remove only the unmodified YY-owned diary entry. Keep all other skills,
+    // the paper subscription, the Bot itself, every chat and every note.
+    const skill = await binding({ transport, bot, data }, 'remove')
+    config.enabled = false
+    delete config.diaryBot
+    await replaceGenerated(path, before, JSON.stringify(config) + '\n')
+    return skill.state === 'disconnected' ? 'removed' : 'partial'
+  } catch { return 'partial' }
 }
 
 // Scope is the local 小记 only. Prompt and Bot are server-owned; the client
@@ -89,13 +172,7 @@ export function createDiaryCron({ getTransport = localOrca, prompt }) {
     } else if (!task && !input.enabled) return { ...status, time: input.time }
     else if (status.enabled === input.enabled && status.time === input.time && status.timezone === timezone()) return status
 
-    if (task) {
-      const { automation } = await call('automation.show', { id: task.id, expectedOwner: owner })
-      checkTask(automation, bot, prompt)
-      if (automation.id !== task.id || automation.updatedAt !== task.updatedAt ||
-          automation.enabled !== task.enabled || automation.rrule !== task.rrule ||
-          automation.timezone !== task.timezone || automation.lastRunAt !== task.lastRunAt) throw Error('conflict')
-    }
+    if (task) await confirmTask(call, task, bot, prompt)
 
     if (run) {
       const known = new Set(runs.map(entry => entry.id))

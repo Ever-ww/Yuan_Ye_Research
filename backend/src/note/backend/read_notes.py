@@ -101,7 +101,8 @@ def _find(root, paper):
     if not _plain(info) or info.st_size > MAX_FILE:
         raise HTTPException(409, "笔记必须为 4 MiB 以内的普通 Markdown 文件。")
     content = _read(path)
-    if not content or content.count(f"<!-- YY:Read:paper {paper} -->") != 1:
+    if (not content or content.count("<!-- YY:Read:paper ") != 1
+            or f"<!-- YY:Read:paper {paper} -->" not in content):
         raise HTTPException(409, "已有文件缺少匹配的 Read 标记，已保留原文。")
     entries = {}
     try:
@@ -109,7 +110,7 @@ def _find(root, paper):
             source = match["quote"].replace("\r\n", "\n").removesuffix("\n")
             quote = "\n".join(html.unescape(line[2:]) for line in source.split("\n"))
             item = Entry(**json.loads(match["meta"]), quote=quote, text=match["text"])
-            entries[item.id] = item, match.span("text")
+            entries[item.id] = item, match
         if len(entries) != content.count(START) or len(entries) != content.count(END):
             raise ValueError
     except (ValueError, TypeError, RecursionError):
@@ -129,11 +130,35 @@ def _header(paper, draft, now):
     return f"---\n{header}\n---\n\n<!-- YY:Read:paper {paper} -->\n\n# {_literal(draft.title)}\n"
 
 
+def _heading(item):
+    stamp = item.createdAt[:19].replace("T", " ")
+    return f"## 第 {item.page} 页 · {stamp}"
+
+
 def _block(item):
     meta = item.model_dump_json(exclude={"text", "quote"})
     quote = "\n".join("> " + _literal(line) for line in item.quote.split("\n"))
-    stamp = item.createdAt[:19].replace("T", " ")
-    return f"\n## 第 {item.page} 页 · {stamp}\n\n{START}{meta} -->\n{quote}\n\n{item.text}\n{END}\n"
+    return f"\n{_heading(item)}\n\n{START}{meta} -->\n{quote}\n\n{item.text}\n{END}\n"
+
+
+def delete_note(root: Path, paper: str, expected: Entry):
+    """Compare the full selection under the plugin lock, then splice the original Markdown."""
+    path, before, entries = _find(root, paper)
+    saved = entries.get(expected.id)
+    if not saved or saved[0] != expected:
+        raise HTTPException(409, "这段笔记已修改或删除，请刷新后核对。")
+    start, end = saved[1].span()
+    # Match only the exact generated heading immediately above this block,
+    # including at most one separator line. Preserve hand-written headings.
+    heading = _heading(expected)
+    pattern = re.compile(rf"^(?:\r?\n)?{re.escape(heading)}\r?\n\r?\n\Z", re.M)
+    generated = pattern.search(before, max(0, start - len(heading) - 6), start)
+    if generated:
+        start = generated.start()
+    if before.startswith("\n", end):  # ENTRY consumes the optional CR but not LF.
+        end += 1
+    _write(path, before, before[:start] + before[end:], root=root)
+    return {"deleted": True, "id": expected.id}
 
 
 def read_notes(root: Path, paper: str, draft: Draft | None, now: str, stem: str):
@@ -144,7 +169,8 @@ def read_notes(root: Path, paper: str, draft: Draft | None, now: str, stem: str)
                 "path": path.relative_to(root).as_posix() if before else None}
     newline = "\r\n" if before and "\r\n" in before else "\n"
     if draft.id in entries:
-        item, (start, end) = entries[draft.id]
+        item, match = entries[draft.id]
+        start, end = match.span("text")
         if (item.page, item.quote) != (draft.page, draft.quote):
             raise HTTPException(409, "原文与已有选区不一致，请刷新后再试。")
         if item.text == draft.text:

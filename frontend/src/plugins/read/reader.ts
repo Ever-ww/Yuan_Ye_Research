@@ -66,6 +66,7 @@ interface Sheet {
   width: number
   height: number
   job?: AbortController
+  painting?: Promise<void>
   text?: string
   notice?: string
 }
@@ -214,6 +215,8 @@ export function createReader(
 
   const index = control('index', '目录', () => showIndex(indexPanel.hidden || !highlights.hidden), List)
   const highlighter = control('highlights', '高亮管理', () => showIndex(indexPanel.hidden || highlights.hidden, 'highlights'), Highlighter)
+  index.dataset.guide = 'read-index'
+  highlighter.dataset.guide = 'read-highlights'
   const star = control('star', '添加书签', toggleBookmark, Bookmark)
   const prev = control('prev', '上一页', () => go(current - 1), ChevronUp)
   const next = control('next', '下一页', () => go(current + 1), ChevronDown)
@@ -225,6 +228,7 @@ export function createReader(
   const marksTab = control('bookmarks', '书签', () => showIndex(true, 'bookmarks'))
   const highlightTab = control('marks', '高亮列表', () => showIndex(true, 'highlights'))
   const notesTab = control('notes', '笔记列表', () => showIndex(true, 'notes'))
+  notesTab.dataset.guide = 'read-notes-tab'
   control('closeIndex', '关闭目录', () => showIndex(false), X)
   control('priorHit', '上一处', () => showHit(-1), ChevronUp)
   control('nextHit', '下一处', () => showHit(1), ChevronDown)
@@ -504,11 +508,18 @@ export function createReader(
   function release(sheet: Sheet) {
     sheet.job?.abort()
     sheet.job = undefined
+    sheet.painting = undefined
     sheet.element.querySelectorAll('canvas,.textLayer,.yy-pdf-match').forEach(node => node.remove())
   }
 
-  async function render(sheet: Sheet) {
-    if (sheet.job || signal.aborted) return
+  // A guide may need a Range before the observer has finished painting. Join
+  // the same render task rather than starting a second PDF.js render.
+  function render(sheet: Sheet) {
+    if (!sheet.job && !signal.aborted) sheet.painting = paint(sheet)
+    return sheet.painting
+  }
+
+  async function paint(sheet: Sheet) {
     const job = sheet.job = new AbortController()
     const canvas = document.createElement('canvas')
     let page: PDFPageProxy | undefined
@@ -596,6 +607,7 @@ export function createReader(
   let dragging = false
   let selectionTimer = 0
   let lastRange: StaticRange | undefined
+  let excerpt: ReturnType<typeof captureSelection>
   function cancelPendingSelection() {
     window.clearTimeout(selectionTimer)
   }
@@ -635,6 +647,7 @@ export function createReader(
       const selected = captureSelection(stack, sheets, current)
       if (!selected) return
       lastRange = snapshot
+      if (sample) excerpt = selected
       notes.select(selected.text, selected.rects, selected.offset)
       const height = scroller.clientHeight
       onSelection(selected.text, selected.page)
@@ -696,15 +709,59 @@ export function createReader(
     void loadOutline(pdf)
   }
 
-  void start().catch(error => {
+  const ready = start().catch(error => {
     if (signal.aborted) return
     status.hidden = false
     status.textContent = error?.name === 'PasswordException'
       ? '此 PDF 需要密码，请上传可直接阅读的版本。'
       : '无法打开 PDF，请检查文件及 Read 服务，关闭此标签后重新打开。'
   })
+  async function demonstrate(step: string, sentence: string, draft: string, turn: AbortSignal) {
+    if (!sample) return
+    cancelPendingSelection()
+    showIndex(false)
+    showSearch(false)
+    notes.clear()
+    await abortable(ready, turn)
+    turn.throwIfAborted()
+    signal.throwIfAborted()
+    const sheet = sheets[0]
+    if (!sheet) throw Error('无法打开示例论文。')
+    if (!excerpt || step === 'select' || step === 'library') {
+      active.add(sheet)
+      // A resize can replace the text layer while the PDF is being painted.
+      let pending
+      do {
+        pending = render(sheet)
+        if (pending) await abortable(pending, turn)
+        turn.throwIfAborted()
+        signal.throwIfAborted()
+      } while (sheet.painting !== pending)
+      if (step === 'library') {
+        excerpt = undefined
+        go(1)
+        return
+      }
+      const line = [...sheet.element.querySelectorAll('.textLayer span')].find(el => el.textContent === sentence)
+      if (!line) throw Error('未能定位示例摘要。')
+      const range = new Range()
+      range.selectNodeContents(line)
+      excerpt = captureSelection(stack, sheets, range)
+    } else {
+      drawRects(sheet.element, excerpt.rects, 'yy-pdf-selection')
+    }
+    if (!excerpt?.rects.length) throw Error('未能定位示例选段。')
+    sheet.element.querySelector('.yy-pdf-selection i')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const { text, page, rects, offset } = excerpt
+    onSelection(text, page)
+    await notes.select(text, rects, offset, {
+      turn, draft: step === 'note' || step === 'locate' ? draft : undefined, save: step === 'locate',
+    })
+    // Margin icons are packed together on the next frame.
+    if (step === 'locate') await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  }
   return {
-    cancelPendingSelection,
+    demonstrate, cancelPendingSelection,
     destroy() {
       observer.disconnect()
       resizer.disconnect()

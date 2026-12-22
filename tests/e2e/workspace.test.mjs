@@ -44,7 +44,11 @@ test('发布插件的发现、保活、卸载和离线恢复', { timeout: 90000 
     return () => { input.remove(); document.documentElement.dataset.notesDisposed = 'yes' }
   }`)
 
-  const config = { root, configFile: false, logLevel: 'error' }
+  // The isolated plugin tree is outside the checkout's node_modules search path.
+  // Bundle the real icons used in Agent's walkthrough, just like the main build.
+  const config = { root, configFile: false, logLevel: 'error',
+    resolve: { alias: { lucide: path.resolve(frontend, '../node_modules/lucide') } },
+  }
   await build(config)
   const server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } })
   try {

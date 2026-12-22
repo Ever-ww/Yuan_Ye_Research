@@ -58,7 +58,10 @@ function pdfResources() {
   }
 }
 function registerWorkspace(server) {
-  const workspace = createWorkspaceMiddleware()
+  const workspace = createWorkspaceMiddleware({exit:() => {
+    if (typeof server.close === 'function') void server.close()
+    else server.httpServer?.close()
+  }})
   server.middlewares.use(workspace)
   server.httpServer?.once('close', () => {
     workspace.shutdown().catch(error => server.config.logger.error(error.message))

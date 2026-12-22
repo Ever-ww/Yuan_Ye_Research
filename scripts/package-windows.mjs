@@ -3,6 +3,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSy
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { packageNote } from './package-note-windows.mjs'
+import { buildUninstaller } from './build-uninstaller.mjs'
 import { installRuntimeLicenses, verifyRuntimeLicenses } from './runtime-licenses.mjs'
 import { verifyPackageLicenses } from './license-audit.mjs'
 import { verifyPackageFonts } from './font-audit.mjs'
@@ -53,6 +54,8 @@ try {
   for (const file of ['COPYRIGHT.md', 'THIRD_PARTY.md']) copy(join(root, file), join(folder, file))
   include('download-orca.cmd')
   include('scripts/launch-yy.mjs')
+  for (const file of ['uninstall.ps1','uninstall-cron.mjs','uninstall-catalog.mjs','uninstall-third-party.ps1'])
+    include(join('scripts',file))
   for (const [name, files] of [
     ['sirv', ['build.mjs']], ['@polka/url', ['build.mjs']],
     ['mrmime', ['index.mjs', 'license']], ['totalist', ['sync/index.mjs', 'dist/index.mjs', 'license']],
@@ -74,7 +77,7 @@ try {
   for (const [dir, files] of [
     ['', ['python-proxy.mjs', 'read-proxy.mjs', 'shared-skills.mjs', 'skill-paths.mjs',
       'skills-proxy.mjs', 'workspace.mjs', 'write-proxy.mjs']],
-    ['yy', ['diagnostics.mjs']],
+    ['yy', ['diagnostics.mjs', 'installation.mjs', 'uninstall.mjs']],
     ['orca', ['agent-diagnostics.mjs', 'bot-creator.mjs', 'bot.cjs', 'orca-bot-options.cjs',
       'orca-commands.cjs', 'orca-images.cjs', 'orca-journal.cjs', 'orca-live-text.cjs', 'orca-live.cjs',
       'orca-prompts.cjs', 'orca-steer.cjs', 'orca-switch.cjs', 'orca-workspace.cjs', 'project-observer.cjs',
@@ -109,6 +112,7 @@ try {
   writeFileSync(join(folder, '使用说明.txt'), '\uFEFF' + [
     'Windows 10/11。使用前请阅读 COPYRIGHT.md 和 THIRD_PARTY.md，其中包含微软运行时条款和第三方许可索引。',
     '完整解压后双击 YY-Research.exe。使用期间保留启动窗口。关闭启动窗口或按 Ctrl+C 退出。',
+    '卸载前先备份。请在设置的「存储与卸载」打开向导，或退出后双击 Uninstall.exe。默认保留科研资料、技能和独立软件。',
     '浏览器未打开时，请访问 http://127.0.0.1:5173/ 。',
     '五个插件均随包提供，解压后无需安装 Python、uv 或 Node.js。Orca 和 LaTeX 编译器按需另装。',
     'Note 使用独立服务，笔记保存在 %LOCALAPPDATA%\\YY-Research\\Note。小记、只读 MCP 和每日总结按需连接本机 Orca。',
@@ -146,6 +150,7 @@ try {
     '/nologo', '/codepage:65001', '/target:exe', '/optimize+', '/out:' + join(folder, 'YY-Research.exe'),
     join(root, 'scripts/YY-Research.cs'),
   ], { stdio: 'inherit' })
+  buildUninstaller({root, folder, stage, csc})
   verifyPackageFonts(folder)
   verifyPackageLicenses(folder)
   execFileSync(join(windows, 'System32/tar.exe'), ['-a', '-cf', name, 'YY-Research'], {

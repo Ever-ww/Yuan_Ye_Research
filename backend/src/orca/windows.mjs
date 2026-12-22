@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { lstat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -56,9 +56,10 @@ async function invoke(action, instance, timeoutCode = 'pair-check-timeout') {
     const { stdout } = await run(powershell, [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper, '-Action', action,
       ...(instance ? ['-Instance', instance] : []),
+      ...(['verify','install'].includes(action) ? ['-Receipt'] : []),
     ], { ...options, env, timeout: ({ install: 0, release: 50000, 'pair-target': pairCheckMs })[action] ?? 30000 })
     if (action === 'detect' || action === 'info' || action === 'pair-target') return JSON.parse(stdout)
-    if (action === 'start') return stdout.trim()
+    if (['start','verify','install'].includes(action)) return stdout.trim()
   } catch (error) {
     const code = {
       10: 'unsupported', 11: 'not-installed', 12: 'invalid-executable', 13: 'invalid-installer',
@@ -70,11 +71,19 @@ async function invoke(action, instance, timeoutCode = 'pair-check-timeout') {
   }
 }
 
+// Keep the detached serve owner and pairing paths independent of bookkeeping.
+async function rememberInstallation(observation) {
+  const { observeInstallations } = await import('../yy/installation.mjs')
+  await observeInstallations(observation)
+}
+
 export async function detectOrca() {
   if (process.platform !== 'win32') {
     return { supported: false, installed: false, running: false, downloaded: false }
   }
-  return invoke('detect')
+  const state = await invoke('detect')
+  if (state.installed) await rememberInstallation({ orcaInstalled: true })
+  return state
 }
 
 export async function getOrcaDesktopInfo() {
@@ -314,8 +323,10 @@ async function transferInstaller(report) {
   }
   // The final write and rename can occur between samples. Read the completed
   // size even for a chunked response.
-  const file = partial && await lstat(partial.replace(/\.\d+-\d+\.part$/, '')).catch(() => null)
-  report({ phase: 'verifying', received: file?.isFile() ? file.size : completed.received, total: completed.total })
+  const path = partial?.replace(/\.\d+-\d+\.part$/, '')
+  const file = path && await lstat(path, { bigint: true }).catch(() => null)
+  report({ phase: 'verifying', received: file?.isFile() ? Number(file.size) : completed.received, total: completed.total })
+  if (file?.isFile()) return { fileName: basename(path), before: file }
 }
 
 export async function downloadOrca(report = () => {}) {
@@ -326,14 +337,17 @@ export async function downloadOrca(report = () => {}) {
     if (error.code !== 'invalid-installer') throw error
   }
   // Keep the batch command constant, including when the project path contains spaces.
+  let download
   try {
-    await transferInstaller(report)
+    download = await transferInstaller(report)
   } catch {
     throw failure('download-failed')
   }
-  await invoke('verify')
+  const verified = await invoke('verify')
+  if (download && verified === download.fileName) await rememberInstallation({ download })
 }
 
 export async function installOrca() {
-  await invoke('install')
+  const orcaSource = await invoke('install')
+  await rememberInstallation({ orcaSource })
 }

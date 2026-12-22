@@ -39,6 +39,7 @@ export function translations(article:HTMLElement, life:AbortSignal, summaries?:H
   const status = el('small','sk-muted')
   const label = summaries?'翻译本页简介':'全文翻译'
   const full = btn(label,()=>open(),Languages,summaries?'plain blue':'')
+  if (!summaries) full.dataset.guide = 'skills-full-translation'
   const stop = btn('停止翻译',()=>halt(),Square,'plain',true)
   const tools = box('sk-row sk-trans-tools',status,stop,mode,language,full)
   if (summaries) language.hidden = true

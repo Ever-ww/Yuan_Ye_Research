@@ -1,4 +1,6 @@
 .yy-tour-layer, .yy-tour-layer *, .yt-menu * {box-sizing:border-box}
+.yy-tour-practice { position:absolute; inset:0; overflow:hidden; isolation:isolate; z-index:100; background:var(--workspace); color:var(--foreground) }
+.plugin-panel:has(> .yy-tour-practice) { overflow:hidden }
 .yy-tour-layer {
   position:fixed; inset:0; margin:0; padding:0; border:0; max-width:none; max-height:none;
   width:100%; height:100%; background:transparent; pointer-events:none; overflow:visible; z-index:2147483646;
@@ -123,6 +125,16 @@
   .yy-tour-card {padding:9px 12px}
   .yy-tour-card footer {margin-top:6px; padding-top:4px;gap:4px}
   .yy-tour-card :is(button,.yt-quiet) {min-height:30px; padding:4px}
+}
+@media(max-height:340px) {
+  .yy-tour-layer:not(.yy-tour-center) .yy-tour-card {padding:5px 10px}
+  .yy-tour-card:not(.yt-large) .yt-top {height:18px}
+  .yy-tour-card:not(.yt-large) .yt-top strong {font-size:12px}
+  .yy-tour-card:not(.yt-large) .yt-main {font-size:13px;line-height:17px}
+  .yy-tour-card:not(.yt-large) h2 {display:inline;font-size:13px;line-height:inherit;margin-right:6px}
+  .yy-tour-card:not(.yt-large) .yt-main>p {display:inline;font-size:inherit;line-height:inherit}
+  .yy-tour-card:not(.yt-large) footer {margin-top:4px}
+  .yy-tour-card:not(.yt-large) footer button {padding-block:3px;min-height:25px}
 }
 @media(forced-colors:active) {
   .yt-menu input {appearance:auto}

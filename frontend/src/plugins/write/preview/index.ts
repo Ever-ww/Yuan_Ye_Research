@@ -10,7 +10,9 @@ export type { BuildResult, PdfSelection, PreviewHooks } from './client'
 type Position = { page: number; offset: number; zoom: string }
 type DocumentState = Awaited<ReturnType<typeof paper>>
 
-export function createPreview(host: HTMLElement, id: string, hooks: PreviewHooks) {
+// A preview without a project ID accepts only a caller-owned example PDF.
+// It never consults the project service or persists reading positions.
+export function createPreview(host: HTMLElement, id: string | null, hooks: PreviewHooks) {
   const lifetime = new AbortController()
   const { signal } = lifetime
   const root = document.createElement('div')
@@ -49,8 +51,9 @@ export function createPreview(host: HTMLElement, id: string, hooks: PreviewHooks
   const storageKey = 'yy-write:pdf:' + id
   const warningKey = storageKey + ':dismissed-warning'
   let dismissedRevision: string | null = null
-  try { dismissedRevision = sessionStorage.getItem(warningKey) } catch { /* optional */ }
+  try { if (id) dismissedRevision = sessionStorage.getItem(warningKey) } catch { /* optional */ }
   function rememberDismissal(value: string | null) {
+    if (!id) return
     dismissedRevision = value
     try {
       if (value === null) sessionStorage.removeItem(warningKey)
@@ -64,7 +67,7 @@ export function createPreview(host: HTMLElement, id: string, hooks: PreviewHooks
   })
   let memory: Position = { page: 1, zoom: 'width', offset: 0 }
   try {
-    const value = JSON.parse(localStorage.getItem(storageKey) || 'null')
+    const value = id && JSON.parse(localStorage.getItem(storageKey) || 'null')
     if (value && Number.isInteger(value.page) && Number.isFinite(value.offset)
         && /^(width|page|[1-9]\d{1,2}%)$/.test(value.zoom)) memory = value
   } catch { /* browser with storage disabled */ }
@@ -114,7 +117,7 @@ export function createPreview(host: HTMLElement, id: string, hooks: PreviewHooks
 
   function remember() {
     clearTimeout(saveTimer)
-    if (!state) return
+    if (!state || !id) return
     try { localStorage.setItem(storageKey, JSON.stringify(memory)) } catch { /* optional */ }
   }
   function update() {
@@ -218,12 +221,15 @@ export function createPreview(host: HTMLElement, id: string, hooks: PreviewHooks
     empty.textContent = label
     if (label) empty.prepend(pdfIcon.cloneNode(true))
   }
-  async function refresh(result?: BuildResult) {
+  async function refresh(result?: BuildResult, exampleUrl?: string) {
     const stamp = ++version
     // A new compilation can produce different errors even with unchanged source.
     if (result?.ok || result?.previewWithErrors) rememberDismissal(null)
     try {
-      if (!result) result = await buildInfo(id, signal)
+      if (!result) {
+        if (!id) return
+        result = await buildInfo(id, signal)
+      }
       if (!result.ok && !result.previewWithErrors && state && result.hasPdf &&
           (!result.pdfRevision || result.pdfRevision === revision)) return
       if (signal.aborted || stamp !== version) return
@@ -234,13 +240,19 @@ export function createPreview(host: HTMLElement, id: string, hooks: PreviewHooks
       }
       message('正在打开 PDF…')
       revision = result.pdfRevision || result.revision
-      const url = pdfUrl(id, revision)
+      const url = id ? pdfUrl(id, revision) : exampleUrl
+      if (!url) return message('示例 PDF 不可用。')
+      if (!id) {
+        download.href = url
+        download.hidden = false
+        download.download = 'Sparse-Attention.pdf'
+      }
       loading = new AbortController()
       const nextPaper = await paper(url, loading.signal)
       if (signal.aborted || stamp !== version) return
       state = nextPaper
       warning.hidden = !result.previewWithErrors || revision === dismissedRevision
-      download.download = result.previewWithErrors ? 'paper-preview.pdf' : 'paper.pdf'
+      if (id) download.download = result.previewWithErrors ? 'paper-preview.pdf' : 'paper.pdf'
       download.title = result.previewWithErrors ? '下载含排版错误的预览 PDF' : '下载 PDF'
       download.setAttribute('aria-label', download.title)
       download.href = url
@@ -259,7 +271,7 @@ export function createPreview(host: HTMLElement, id: string, hooks: PreviewHooks
     }
   }
   async function locate(path: string, line: number, column = 1) {
-    if (!state) return hooks.notify('请先编译论文。')
+    if (!id || !state) return hooks.notify('请先编译论文。')
     const current = state
     try {
       const match = await sync(id, { path, line, column, revision }, signal)
@@ -295,13 +307,17 @@ export function createPreview(host: HTMLElement, id: string, hooks: PreviewHooks
   }
   message('正在检查编译结果…')
   update()
-  void refresh()
+  if (id) void refresh()
+  function sample(url: string) {
+    if (id) return
+    return refresh({ ok: true, hasPdf: true, revision: 'sample', engine: '', log: '', issues: [] }, url)
+  }
   function reveal(expected: string) {
     if (!state || revision !== expected) return hooks.notify('当前没有这次答复对应的 PDF 预览。')
     large(true)
     root.scrollIntoView({block:'nearest'})
   }
-  return { refresh, locate, restore, reveal, destroy() {
+  return { refresh, locate, restore, reveal, sample, destroy() {
     lifetime.abort()
     resizer.disconnect()
     reset()

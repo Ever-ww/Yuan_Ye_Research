@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('detect', 'info', 'desktop', 'start', 'verify', 'install', 'inspect', 'stop', 'release', 'pair-target')][string]$Action,
-    [ValidatePattern('^[1-9][0-9]{0,9}-[0-9]{18,19}$')][string]$Instance
+    [ValidatePattern('^[1-9][0-9]{0,9}-[0-9]{18,19}$')][string]$Instance,
+    [switch]$Receipt
 )
 $ErrorActionPreference = 'Stop'
 $script:accessDenied = $false
@@ -176,11 +177,23 @@ if (!$asset -and $Action -ne 'detect') { exit 10 }
 if ($Action -eq 'verify' -or $Action -eq 'install') {
     $installer = Find-OrcaInstaller
     if (!$installer) { exit 13 }
+    if ($Receipt -and $Action -eq 'verify') { [System.IO.Path]::GetFileName($installer) }
     if ($Action -eq 'install') {
+        if ($Receipt) {
+            $previous = Find-OrcaDesktop
+            $uncertain = $script:accessDenied
+        }
         $setup = Start-OrcaProgram $installer
         # Do not wait for the Orca app if the wizard starts it on completion.
         $setup.WaitForExit()
         if ($setup.ExitCode -ne 0) { exit 14 }
+        # Closing the wizard is not enough to establish a new installation.
+        if ($Receipt) {
+            $installed = Find-OrcaDesktop
+            if ($previous) { 'existing' }
+            elseif (!$uncertain -and $installed -and (Test-OrcaSignature $installed)) { 'yy' }
+            else { 'unknown' }
+        }
     }
     exit 0
 }

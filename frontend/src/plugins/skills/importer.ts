@@ -50,9 +50,10 @@ export function filesOf(item: Pick<Installed, 'files'|'text'>, load:(file:string
 
 // Only the active preview and checked rows need network access. A single queue
 // avoids duplicate requests when a user changes the selection during preflight.
-function reviewBatch(batch:Batch, target:string|undefined, all:boolean, signal:AbortSignal,
-                     detail:HTMLElement, render:(item:Installed,key:object)=>void,
-                     changed:(message:string, ready:boolean)=>void) {
+export function reviewBatch(batch:Batch, target:string|undefined, selectedPaths:boolean|readonly string[], signal:AbortSignal,
+                            detail:HTMLElement, render:(item:Installed,key:object)=>void,
+                            changed:(message:string, ready:boolean)=>void,
+                            load:(paths:string[])=>Promise<Reviews>) {
   const list = box('sk-candidates')
   const rows:Row[] = []
   const warnings = el('details','sk-pick-warnings sk-warning')
@@ -127,12 +128,10 @@ function reviewBatch(batch:Batch, target:string|undefined, all:boolean, signal:A
       if (!next.length) break
       const group = next.slice(0,20)
       const paths = group.map(row=>row.path)
-      const token = batch.token
       update()
       try {
-        const result:Reviews = group.length > 1
-          ? await api('library/previews',{token,paths},signal)
-          : {items:[await api<Installed>('library/preview',{token,path:paths[0]},signal)],errors:[]}
+        const result = await load(paths)
+        if (signal.aborted) return
         for (const row of group) {
           row.item = result.items.find(item=>item.path === row.path)
           if (!row.item) row.failure = Error(result.errors.find(e=>e.path === row.path)?.detail || '无法核对技能版本。')
@@ -158,7 +157,8 @@ function reviewBatch(batch:Batch, target:string|undefined, all:boolean, signal:A
     const button = btn(entry.name || entry.path,()=>{ show(row); return prepare() },undefined,'plain')
     const badge = el('span','sk-pick-badge')
     const row:Row = {...entry,toggle,button,badge,node:box('sk-row sk-pick-row',toggle,button)}
-    toggle.checked = all || entry.path === target
+    toggle.checked = entry.path === target ||
+      (typeof selectedPaths==='boolean' ? selectedPaths : selectedPaths.includes(entry.path))
     toggle.onchange = () => { if (toggle.checked) show(row); void prepare() }
     button.title = entry.path
     button.append(badge,el('small','',entry.path))
@@ -187,7 +187,7 @@ function reviewBatch(batch:Batch, target:string|undefined, all:boolean, signal:A
   return {content,selected,mark,update,start() {
     show(targetRow ?? rows[0])
     active.button.scrollIntoView({block:'nearest'})
-    void prepare()
+    return prepare()
   }}
 }
 
@@ -218,6 +218,7 @@ export function importer(host:HTMLElement, changed:()=>void, options:Source = {}
     if (!current || check) {
       review.dataset.guide = 'skills-review'
       files.dataset.guide = 'skills-files'
+      files.querySelector('select')!.dataset.guide = 'skills-file-picker'
     }
     // Older previews omit license data. Never override a current review or
     // unknown result with a more permissive catalog entry.
@@ -240,11 +241,14 @@ export function importer(host:HTMLElement, changed:()=>void, options:Source = {}
     if (!batch.items.length) throw Error('没有找到可安装的 SKILL.md。')
     if (!target && !group && batch.items.length === 1) target = batch.items[0].path
     reviews = reviewBatch(batch,group ? undefined : target,group && !!options.all,signal,detail,render,
-      (message,ready)=>{ note.textContent = message; install.disabled = !ready })
+      (message,ready)=>{ note.textContent = message; install.disabled = !ready },
+      async paths=>paths.length > 1
+        ? api<Reviews>('library/previews',{token:batch.token,paths},signal)
+        : {items:[await api<Installed>('library/preview',{token:batch.token,path:paths[0]},signal)],errors:[]})
     body.replaceChildren(...reviews.content)
     note.setAttribute('role','status')
     install.hidden = false
-    reviews.start()
+    void reviews.start()
   }
   async function save() {
     if (saving || install.disabled) return

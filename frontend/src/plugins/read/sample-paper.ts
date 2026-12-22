@@ -130,8 +130,10 @@ export function mountSample(page: HTMLElement) {
   aside.querySelector('strong')!.prepend(createElement(Languages,{width:18, height:18}))
   pin.prepend(createElement(Pin,{width:15, height:15}))
   const output = aside.querySelector<HTMLElement>('.rt-output')!
+  output.dataset.guide = 'read-example-output'
   const source = aside.querySelector('.rt-input')!
-  const message = aside.querySelector('.rt-message')!
+  const message = aside.querySelector<HTMLElement>('.rt-message')!
+  message.dataset.guide = 'read-example-message'
   const size = aside.querySelector('.rt-size span')!
   let pinned = false, latest = ''
   function update() {
@@ -164,5 +166,17 @@ export function mountSample(page: HTMLElement) {
     id:'yy-sample', kind:'pdf', title, name:'示例论文.pdf', size:data.length, pages:1, bookmarks:[],
     deleted:false, favorite:false, modified:'', recent:null, author:null, abstract:null, year:null, parentId:null,
   }
-  return createReader(pdf, paper, text => { latest = text; update() }, undefined, { data, annotations:sampleAnnotations() })
+  const reader = createReader(pdf, paper, text => { latest = text; update() }, undefined, { data, annotations:sampleAnnotations() })
+  return {
+    ...reader,
+    show(step: string, turn: AbortSignal) {
+      if (pinned) pin.click()
+      if (step === 'library') {
+        latest = output.textContent = source.textContent = ''
+        message.textContent = '试着选中摘要第一句，查看对应的示例译文。'
+        pin.disabled = true
+      }
+      return reader.demonstrate(step, lines[2][0], '窗口越小，计算量越低，但会不会漏掉远处的关键信息？', turn)
+    },
+  }
 }

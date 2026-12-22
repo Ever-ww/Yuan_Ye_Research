@@ -67,6 +67,7 @@ test('服务状态查询不启动 Python，控制接口拒绝跨源、缺少确�
     assert.equal(await send({}, { action: 'stop', pid: 42 }), 400)
     assert.equal(await send({}, { action: 'stop', extra: 'x'.repeat(256) }), 413)
     assert.equal(await send({}, { action: 'start' }, 'PATCH'), 405)
+    assert.equal(await send({}, { action: 'stop' }, 'DELETE'), 405)
     assert.equal((await host.control('read', 'stop')).state, 'stopped')
     assert.equal((await fetch(host.origin + '/api/read/items')).status, 503)
     assert.equal(launches, 0)
@@ -145,9 +146,11 @@ test('Read 选段笔记按需启动 Note，保存到对应的 Markdown，重启�
   timeout: 45000,
 }, async t => {
   const data = await mkdtemp(join(tmpdir(), 'yy-read-note-'))
-  const previous = { YY_NOTE_PORT: process.env.YY_NOTE_PORT, YY_NOTE_DATA: process.env.YY_NOTE_DATA }
+  const previous = { YY_NOTE_PORT: process.env.YY_NOTE_PORT, YY_NOTE_DATA: process.env.YY_NOTE_DATA,
+    YY_NOTE_ORCA_DISABLED: process.env.YY_NOTE_ORCA_DISABLED }
   process.env.YY_NOTE_PORT = '0'
   process.env.YY_NOTE_DATA = data
+  process.env.YY_NOTE_ORCA_DISABLED = '1'
   const host = await workspace([createNoteService()])
   t.after(async () => {
     await host.close()
@@ -162,8 +165,18 @@ test('Read 选段笔记按需启动 Note，保存到对应的 Markdown，重启�
   const draft = {id:'b'.repeat(32),title:'同名论文',filename:'paper.pdf',quote:'Research',page:2,
     rects:[{page:2,x:0.1,y:0.2,w:0.3,h:0.02}],text:'留作比较'}
   const save = (body, headers=host.headers) => fetch(url, {method:'POST',headers,body:JSON.stringify(body)})
+  const remove = (body, headers=host.headers, target=url) => fetch(target, {
+    method:'DELETE',headers,body:JSON.stringify(body),
+  })
   assert.equal((await fetch(base + 'index.md')).status, 404)
   assert.equal((await save(draft, {...host.headers,origin:'https://other.example'})).status, 403)
+  assert.equal((await remove(draft, {...host.headers,origin:'https://other.example'})).status, 403)
+  assert.equal((await remove(draft, {origin:host.origin,'content-type':'application/json'})).status, 403)
+  assert.equal((await remove(draft, {...host.headers,'sec-fetch-site':'cross-site'})).status, 403)
+  assert.equal((await remove(draft, host.headers, host.origin + '/api/note/agent')).status, 405)
+  assert.equal((await remove(draft, host.headers, host.url('note'))).status, 405)
+  assert.equal((await remove(draft, host.headers, base + 'index.md')).status, 404)
+  assert.equal((await remove({text:'x'.repeat(256 * 1024)})).status, 413)
   assert.equal((await host.control('note')).state, 'idle')
   assert.deepEqual(await (await fetch(url)).json(), {items:[],path:null})
   assert.equal((await host.control('note')).state, 'running')
@@ -179,9 +192,24 @@ test('Read 选段笔记按需启动 Note，保存到对应的 Markdown，重启�
   assert.match(await readFile(join(data, result.path),'utf8'),/留作比较/)
   for (const file of ['index.md','logs.md']) assert.ok((await readFile(join(data,file),'utf8')).includes(result.path))
   assert.deepEqual(await (await fetch(base + 'c'.repeat(32))).json(), {items:[],path:null})
+  assert.equal((await remove(first, {...host.headers,'content-type':'text/plain'})).status, 415)
+  assert.equal((await remove(first, host.headers, url + '?path=other.md')).status, 400)
+  assert.equal((await remove({...first,path:'other.md'})).status, 422)
+  assert.equal((await remove({...first,text:'旧的笔记'})).status, 409)
+  assert.deepEqual(await (await fetch(url)).json(), result)
+  const response = await remove(result.items[0])
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await response.json(), {deleted:true,id:first.id})
+  const content = await readFile(join(data,result.path),'utf8')
+  assert.match(content, /# 同名论文/)
+  assert.doesNotMatch(content, /留作比较|Research|## 第 2 页|YY:Read:selection/)
+  assert.deepEqual(await (await fetch(url)).json(), {items:[],path:result.path})
+  assert.equal((await remove(first)).status,409)
   await host.control('note','stop')
   assert.equal((await fetch(url)).status, 503)
   assert.equal((await save(draft)).status, 503)
+  assert.equal((await remove(first)).status, 503)
 })
 
 test('Note 初始化科研库、关联论文引用，并按 Write 项目 ID 隔离思路', {

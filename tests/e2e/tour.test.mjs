@@ -119,7 +119,7 @@ test('首次使用，真实控件、嵌套弹窗和完整科研流程不触发�
 test('跳过、设置重看、暂停恢复、升级增量、重置与禁用工作区', {timeout:60000}, async t=>{
   const {page,guide,click,step,settings,state,errors,shot}=await workspace(t,{
     'yy.plugins.disabled.v1':['write'],
-    'yy.tours.v1':{agent:{state:'done',seen:['start','pair','environment','project','review']}},
+    'yy.tours.v1':{agent:{state:'done',seen:['start','pair','environment','project','model','review']}},
   })
   await step('welcome')
   assert.equal(await guide.getByText('Write',{exact:true}).count(),0)
@@ -134,12 +134,12 @@ test('跳过、设置重看、暂停恢复、升级增量、重置与禁用工�
   await page.getByText('仅看新增',{exact:true}).click()
   await step('bot')
   await click('完成引导')
-  assert.equal((await state()).agent.seen.length,6)
+  assert.equal((await state()).agent.seen.length,7)
   await settings()
   const row=page.locator('.yt-row').filter({hasText:'Agent'})
   await row.getByText('重新体验').click()
   await step('start')
-  await click('暂时跳过')
+  await click('下一步')
   await step('pair')
   assert.match(await guide.innerText(),/本机服务就绪后/)
   await page.keyboard.press('Escape')
@@ -169,7 +169,7 @@ test('小尺寸深色界面可以从欢迎页直达 Agent，在切换插件后�
   await shot('mobile-start')
   await page.setViewportSize({width:1000,height:640})
   await page.locator('nav [data-plugin="read"]').click()
-  await guide.getByText('从一篇论文开始').waitFor()
+  await guide.getByText('从文献库导入论文').waitFor()
   assert.equal(await guide.count(),1)
   assert.equal((await state()).agent.state,'paused')
   await click('跳过引导')
@@ -177,6 +177,36 @@ test('小尺寸深色界面可以从欢迎页直达 Agent，在切换插件后�
   await page.getByRole('button',{name:'下载 Orca',exact:true}).waitFor()
   assert.equal((await state()).read.state,'skipped')
   assert.equal(await guide.count(),0)
+  assert.deepEqual(errors,[])
+})
+
+test('Agent 基础练习逐步指向实际操作位置，模型与差异只在本地预演', {timeout:50000},async t=>{
+  const {page,guide,step,errors,click,shot,checks}=await workspace(t,{'yy.tours.v1':{global:{state:'done'}}})
+  const steps = {start:'start',pair:'connect',environment:'check',project:'project',model:'model',review:'diff',bot:'bot'}
+  const live = page.locator('.orca-panel:not(.ag-practice .orca-panel)').first()
+  for (const [key,id] of Object.entries(steps)) {
+    await step(key)
+    const target=page.locator('[data-guide="agent-guide-'+id+'"]')
+    await target.waitFor()
+    const box=await target.boundingBox()
+    const ring=await page.locator('.yy-tour-ring').boundingBox()
+    assert.ok(ring && Math.abs(ring.x - box.x)<=6 && Math.abs(ring.width-box.width)<=11,key)
+    assert.ok(await live.evaluate(el=>el.inert))
+    await shot('agent-'+id)
+    if(key==='model'){
+      await target.click()
+      await page.locator('.ag-model').waitFor()
+      await click('下一步')
+    } else if(key==='review'){
+      await target.click()
+      assert.equal(await page.locator('.ag-content details').getAttribute('open'),null)
+      await click('下一步')
+    } else await target.click()
+  }
+  await guide.waitFor({state:'hidden'})
+  assert.equal(await page.locator('.yy-tour-practice').count(),0)
+  assert.ok(await live.evaluate(el=>!el.inert))
+  assert.deepEqual(checks,[])
   assert.deepEqual(errors,[])
 })
 
@@ -201,7 +231,7 @@ test('小窗浏览时固定关闭和导航按钮，仅引导正文可滚动', {t
   assert.deepEqual(errors,[])
 })
 
-test('进阶指南在刷新和暂停后都能继续，缺少控件时不会错误高亮侧栏', {timeout:45000}, async t=>{
+test('进阶指南在刷新和暂停后都能继续，未打开论文时高亮打开论文的加号', {timeout:45000}, async t=>{
   const {page,guide,click,step,settings,state,errors}=await workspace(t,{
     'yy.tours.v1':{'@auto':{state:'skipped'},'read/providers':{state:'active',step:'translator'}},
   })
@@ -214,7 +244,13 @@ test('进阶指南在刷新和暂停后都能继续，缺少控件时不会错�
   await resume()
   await step('translator')
   await page.locator('[data-guide="read-upload"]').waitFor()
-  assert.ok(await page.locator('.yy-tour-ring').isHidden())
+  await guide.getByText(/点「＋」打开一篇论文/).waitFor()
+  await page.waitForFunction(()=>{
+    const add = document.querySelector('[data-guide="read-open"]')?.getBoundingClientRect()
+    const rect = document.querySelector('.yy-tour-ring:not([hidden])')?.getBoundingClientRect()
+    return add && rect && Math.abs(rect.x-add.x)<=6 && Math.abs(rect.y-add.y)<=6 &&
+      Math.abs(rect.width-add.width)<=11 && Math.abs(rect.height-add.height)<=11
+  })
   await click('下一步')
   await step('feedback')
   await page.reload()
@@ -319,6 +355,25 @@ test('五个工作区的每项进阶指南均可单独打开并走完，不触�
     assert.ok(n>0,title)
     for (let j=1; j<=n; j++) {
       assert.equal(await guide.locator('.yt-top span').innerText(), j+' / '+n,title)
+      await page.locator('.yy-tour-ring').waitFor({state:'visible',timeout:4000}).catch(()=>{
+        assert.fail(title+' 第 '+j+' 步没有定位到操作入口')
+      })
+      if (/使用小记整理 Wiki|论文订阅与每日总结/.test(title)) {
+        // This workspace has no Bot. The target must be the setup action,
+        // not the header or an inactive input.
+        const aligned = id => page.waitForFunction(key=>{
+          const button = document.querySelector('[data-guide="'+key+'"]')?.getBoundingClientRect()
+          const ring = document.querySelector('.yy-tour-ring:not([hidden])')?.getBoundingClientRect()
+          return button?.width && ring && ['left','top','right','bottom'].every(edge=>Math.abs(button[edge]-ring[edge])<=6)
+        },id,{timeout:4000})
+        await aligned('note-create')
+        if (j===1) {
+          await page.locator('[data-guide="note-collapse"]').click()
+          await aligned('note-expand')
+          await page.locator('[data-guide="note-expand"]').click()
+          await aligned('note-create')
+        }
+      }
       const next = j<n ? '下一步' : '完成引导'
       const control = guide.getByRole('button',{name:next,exact:true})
       assert.ok(await control.evaluate(el=>{

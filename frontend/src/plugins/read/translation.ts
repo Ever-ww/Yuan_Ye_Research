@@ -81,6 +81,8 @@ export function createTranslation(root: HTMLElement, paperId: string, collapse: 
   const el = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!
   const [source, target, service, model] = root.querySelectorAll('select')
   const [machine, llm] = root.querySelectorAll<HTMLButtonElement>('.rt-kinds button')
+  service.dataset.guide = 'read-service'
+  llm.dataset.guide = 'read-llm'
   const [smaller, larger] = root.querySelectorAll<HTMLButtonElement>('.rt-size button')
   const [pin, copyOutput, copyInput] = root.querySelectorAll<HTMLButtonElement>('.rt-line button')
   const note = el('.rt-note')

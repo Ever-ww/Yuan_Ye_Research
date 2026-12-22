@@ -25,6 +25,28 @@ function div(name: string, ...content: (Node | string)[]) {
   return node
 }
 
+export function chatIntro() {
+  const intro = div('intro')
+  intro.innerHTML = '<svg viewBox="0 0 96 78" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M12 23v40c11-2 25-1 36 5 10-6 23-7 36-5V23" fill="var(--selected)"/>' +
+    '<path d="M48 24C37 18 27 16 17 17v40c12-1 23 1 31 6 8-5 19-7 31-6V34M48 24v39"/>' +
+    '<path d="M26 29q7 0 14 3m-14 6q7 0 14 3m-14 6 8 1M57 44l8-10 7 5"/>' +
+    '<circle cx="56" cy="46" r="3" fill="var(--workspace)"/><circle cx="65" cy="33" r="3" fill="var(--workspace)"/>' +
+    '<circle cx="72" cy="40" r="2.5" fill="var(--workspace)"/><path d="M72 5q0 12 12 12-12 0-12 12 0-12-12-12Q72 17 72 5Z" fill="var(--selected)"/></svg>' +
+    '<strong>今天想整理什么？</strong><p>打开一篇笔记提炼要点，或让小记<br>把相关笔记整理成有出处的 Wiki。</p>'
+  return intro
+}
+
+export function chatShortcuts() {
+  const summary = tool('总结当前笔记', BookOpenText, true)
+  summary.title = '在对话中总结右侧已保存的笔记，不修改原文'
+  const wiki = tool('整理 Wiki', Network, true)
+  wiki.dataset.guide = 'note-wiki'
+  wiki.title = '汇总元数据、论文、方法和引用，在 Wiki 文件夹中生成或更新索引和主题页'
+  const shortcuts = div('shortcuts', summary, wiki)
+  return { summary, wiki, shortcuts }
+}
+
 export function createChat(root: HTMLElement, collapse: HTMLButtonElement, notebook: Notebook) {
   const controller = new AbortController()
   const client = noteClient(controller.signal)
@@ -34,6 +56,7 @@ export function createChat(root: HTMLElement, collapse: HTMLButtonElement, noteb
   settings.onclick = () => openPluginSettings(root, 'note', 'xiaoji')
   const check = tool('重新检测小记', RefreshCw)
   check.className = 'yn-recheck'
+  check.dataset.guide = 'note-recheck'
   const mcp = tool('连接 MCP', Cable)
   mcp.className = 'yn-mcp-toggle'
   fresh.className = 'yn-new'
@@ -42,24 +65,12 @@ export function createChat(root: HTMLElement, collapse: HTMLButtonElement, noteb
   header.dataset.guide = 'note-toolbar'
   mcp.dataset.guide = 'note-mcp'
   automation.button.dataset.guide = 'note-automation'
-  const intro = div('intro')
-  intro.innerHTML = '<svg viewBox="0 0 96 78" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M12 23v40c11-2 25-1 36 5 10-6 23-7 36-5V23" fill="var(--selected)"/>' +
-    '<path d="M48 24C37 18 27 16 17 17v40c12-1 23 1 31 6 8-5 19-7 31-6V34M48 24v39"/>' +
-    '<path d="M26 29q7 0 14 3m-14 6q7 0 14 3m-14 6 8 1M57 44l8-10 7 5"/>' +
-    '<circle cx="56" cy="46" r="3" fill="var(--workspace)"/><circle cx="65" cy="33" r="3" fill="var(--workspace)"/>' +
-    '<circle cx="72" cy="40" r="2.5" fill="var(--workspace)"/><path d="M72 5q0 12 12 12-12 0-12 12 0-12-12-12Q72 17 72 5Z" fill="var(--selected)"/></svg>' +
-    '<strong>今天想整理什么？</strong><p>打开一篇笔记提炼要点，或让小记<br>把相关笔记整理成有出处的 Wiki。</p>'
+  const intro = chatIntro()
   const log = div('log')
   log.setAttribute('role', 'log')
   log.setAttribute('aria-label', '小记对话')
   const scroll = div('scroll', intro, log)
-  const summary = tool('总结当前笔记', BookOpenText, true)
-  summary.title = '在对话中总结右侧已保存的笔记，不修改原文'
-  const wiki = tool('整理 Wiki', Network, true)
-  wiki.dataset.guide = 'note-wiki'
-  wiki.title = '汇总元数据、论文、方法和引用，在 Wiki 文件夹中生成或更新索引和主题页'
-  const shortcuts = div('shortcuts', summary, wiki)
+  const {summary, wiki, shortcuts} = chatShortcuts()
   const input = document.createElement('textarea')
   input.rows = 2
   input.maxLength = 12000

@@ -49,7 +49,7 @@ for (const action of ['CtrlC', 'Close']) {
       join(import.meta.dirname, 'console-fixture.ps1'), action, process.execPath, nonce,
     ], {
       cwd: stage.path, windowsHide: true, stdio: 'inherit', timeout: 50000,
-      env: { ...process.env, YY_PORT: String(port), YY_NO_OPEN: '1' },
+      env: { ...process.env, LOCALAPPDATA: stage.path, YY_PORT: String(port), YY_NO_OPEN: '1' },
     })
     assert.deepEqual(readFileSync(file('release.log'), 'ascii').trim().split(/\r?\n/), [id])
     await assert.rejects(fetch('http://127.0.0.1:' + port + '/api/yy/health'))

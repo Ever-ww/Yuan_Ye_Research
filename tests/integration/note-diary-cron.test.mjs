@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { createDiaryCron } from '../../backend/src/note/diary-cron.mjs'
+import { fileURLToPath } from 'node:url'
+import { createDiaryCron, uninstallDiary } from '../../backend/src/note/diary-cron.mjs'
+import { diaryPrompt } from '../../backend/src/note/diary-prompt.mjs'
 
 const prompt = '小记专用测试技能，路径与指令不会出现在前端。'
 const owner = { selector: { kind: 'self' } }
 const enabled = { enabled: true, time: '22:05' }
 const local = { id: 'local-id', hostId: 'local', name: '小记', agent: 'codex' }
 
-function fixture() {
+function fixture(text = prompt) {
   const host = {
-    bots: [local], automations: [], runs: [], calls: [],
+    bots: [local], automations: [], runs: [], calls: [], owner,
     // One-shot transport fault, either side of an actual mutation.
     fail: '', lose: '', onShow: null, barrier: null,
   }
@@ -23,7 +29,7 @@ function fixture() {
       case 'automation.list': return { automations: structuredClone(automations) }
       case 'automation.show':
         host.onShow?.(automations[0])
-        return { automation: structuredClone(automations[0]), owner }
+        return { automation: structuredClone(automations[0]), owner: host.owner }
       case 'automation.create':
         automations.push({ ...args, id: 'native-id', executionTargetType: 'local',
           createdAt: 12345, updatedAt: 12345, nextRunAt: Date.now() + 600000 })
@@ -33,7 +39,12 @@ function fixture() {
         Object.assign(automations[0], args.updates)
         result = { automation: structuredClone(automations[0]) }
         break
+      case 'automation.delete':
+        host.automations = automations.filter(row => row.id !== args.id)
+        result = { removed: true, id: args.id }
+        break
       case 'automation.runs':
+        if (host.pages) return host.pages[args.cursor ?? 'first']
         return { runs: structuredClone(runs) }
       case 'automation.runNow': {
         if (host.barrier) await host.barrier.promise
@@ -52,7 +63,7 @@ function fixture() {
     return result
   } })
   return Object.assign(host, {
-    cron: createDiaryCron({ getTransport, prompt }),
+    cron: createDiaryCron({ getTransport, prompt: text }), getTransport,
     callsTo(method) { return this.calls.filter(row => row.method === method).map(row => row.args) },
   })
 }
@@ -171,4 +182,111 @@ test('补记结果未决时保留证据，不发送第二次，后续历史可�
   assert.equal(status.running, true)
   assert.equal((await f.cron.runNow()).triggered, undefined)
   assert.equal(f.callsTo('automation.runNow').length, 1)
+})
+
+async function removalFixture(t) {
+  const base = await realpath(tmpdir())
+  const data = await mkdtemp(join(base, 'yy-cron-removal-'))
+  t.after(async () => {
+    assert.equal(dirname(await realpath(data)), base)
+    await rm(data, { recursive: true, force: true })
+  })
+  const config = join(data, '.yy-automations.json')
+  const options = { schema: 'automations/1', papers: true, enabled: true, diaryBot: local.id, time: '22:05' }
+  await writeFile(config, JSON.stringify(options))
+  const f = fixture(diaryPrompt(data))
+  await f.cron.configure(enabled)
+  f.calls.length = 0
+  const bindings = []
+  const binding = async ({ bot }, action) => {
+    bindings.push([bot.id, action])
+    return { state: 'disconnected' }
+  }
+  const run = (remove, extra = {}) => uninstallDiary({ data, remove, binding, getTransport: f.getTransport, ...extra })
+  return { f, run, config, data, options, bindings }
+}
+
+test('卸载日记前只读核对，确认后仅删除本机当前安装的计划和日记技能入口，丢失回执时复核一次', async t => {
+  const { f, run, bindings, config, options } = await removalFixture(t)
+  const other = { name: '个人提醒', id: 'private-id' }
+  f.automations.push(other)
+  assert.equal(await run(), 'ready')
+  assert.deepEqual(f.calls.map(row => row.method), ['bots.list', 'automation.list', 'automation.runs', 'automation.show'])
+  assert.deepEqual(bindings, [])
+  assert.equal(await readFile(config, 'utf8'), JSON.stringify(options))
+  f.lose = 'automation.delete'
+  assert.equal(await run(true), 'removed')
+  assert.deepEqual(f.automations, [other])
+  assert.deepEqual(bindings, [[local.id, 'remove']])
+  const updated = JSON.parse(await readFile(config, 'utf8'))
+  assert.equal(updated.enabled, false)
+  assert.equal(updated.diaryBot, undefined)
+  assert.equal(updated.papers, true)
+  assert.equal(await run(true), 'absent')
+  assert.deepEqual(f.callsTo('automation.delete'), [{ id: 'native-id', expectedOwner: owner }])
+})
+
+test('卸载保留同名异主、其他安装、已改动、将调度、运行中和无法确认的计划', async t => {
+  const { f, run, bindings, config, options } = await removalFixture(t)
+  const [task] = f.automations
+  for (const patch of [{ creationKey: 'someone-else' }, { prompt: diaryPrompt(tmpdir()) }, { createdBy: 'user' },
+    { rrule: 'FREQ=DAILY;BYHOUR=9;BYMINUTE=30' }, { enabled: false }, { updatedAt: undefined }]) {
+    f.automations = [{ ...task, ...patch }]
+    assert.equal(await run(true), 'conflict')
+  }
+  f.automations = [task]
+  f.bots = [{ ...local, id: 'other' }]
+  assert.equal(await run(true), 'conflict')
+  f.bots = [local]
+  f.owner = undefined
+  assert.equal(await run(true), 'conflict')
+  f.owner = { selector: { kind: 'ssh' } }
+  assert.equal(await run(true), 'conflict')
+  f.owner = owner
+  f.onShow = row => { row.updatedAt++ }
+  assert.equal(await run(true), 'conflict')
+  f.onShow = undefined
+  f.pages = { first: { runs: [], nextCursor: 'more' }, more: { runs: [{ automationId: task.id, status: 'dispatched' }] } }
+  assert.equal(await run(true), 'busy')
+  f.pages.more = { runs: [], nextCursor: 'more' }
+  assert.equal(await run(true), 'unavailable')
+  f.pages = undefined
+  task.nextRunAt = Date.now() + 5000
+  assert.equal(await run(true), 'busy')
+  task.nextRunAt += 600000
+  f.fail = 'automation.show'
+  assert.equal(await run(true), 'unavailable')
+  assert.deepEqual(f.callsTo('automation.delete'), [])
+  f.fail = 'automation.delete'
+  assert.equal(await run(true), 'unknown')
+  assert.equal(f.callsTo('automation.delete').length, 1)
+  assert.deepEqual(bindings, [])
+  assert.equal(await readFile(config, 'utf8'), JSON.stringify(options))
+})
+
+test('用户修改过的日记技能无法移除时给出部分完成状态并关闭本地日记', async t => {
+  const { f, run, config } = await removalFixture(t)
+  assert.equal(await run(true, { binding: async () => ({ state: 'conflict' }) }), 'partial')
+  assert.equal(f.automations.length, 0)
+  assert.equal(JSON.parse(await readFile(config, 'utf8')).enabled, false)
+})
+
+test('卸载脚本只接受明确的操作参数，离线只返回状态码并保留记录', async t => {
+  const { data, config, options } = await removalFixture(t)
+  const script = fileURLToPath(new URL('../../scripts/uninstall-cron.mjs', import.meta.url))
+  function cli(...args) {
+    return spawnSync(process.execPath, [script, ...args], { windowsHide: true, encoding: 'utf8',
+      env: { ...process.env, YY_NOTE_DATA: data, YY_NOTE_ORCA_DISABLED: '1', YY_LOG_DIR: join(data, 'logs') } })
+  }
+  assert.equal(cli('--remove', 'user-task-id').status, 2)
+  for (const mode of ['--check', '--remove']) {
+    const result = cli(mode)
+    assert.equal(result.status, 11)
+    assert.equal(result.stdout.trim(), 'unavailable')
+    assert.equal(result.stderr, '')
+  }
+  assert.equal(await readFile(config, 'utf8'), JSON.stringify(options))
+  await writeFile(config, JSON.stringify({ schema: 'automations/1', enabled: false }))
+  assert.equal(cli('--check').status, 0)
+  assert.equal(cli('--remove').stdout.trim(), 'absent')
 })

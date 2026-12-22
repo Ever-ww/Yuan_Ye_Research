@@ -24,6 +24,10 @@ test('Windows Orca 识别安装位置和架构，启动前校验程序及安装�
   assert.equal(cases.wrongArch.downloaded, false)
   assert.equal(cases.invalid.downloaded, false)
   assert.equal(cases.altArm64.downloaded, true)
+  assert.equal(cases.verifiedDownload, 'YY-10-20-orca-windows-setup-arm64.exe')
+  assert.equal(cases.missingAfterWizard, 'unknown')
+  assert.equal(cases.newInstallation, 'yy')
+  assert.equal(cases.existingInstallation, 'existing')
   assert.deepEqual(cases.infoAbsent, { installed: false, version: null })
   assert.equal(cases.desktopAbsent, 11)
   for (const action of ['info', 'desktop']) {

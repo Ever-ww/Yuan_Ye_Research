@@ -1,0 +1,59 @@
+.ng-practice {container:note-example / inline-size}
+.ng-practice .yn-layout {--yn-width:clamp(310px, 29%, 388px)}
+.ng-practice .yn-head {gap:9px}
+.ng-practice .yn-head small,.ng-book small {font-size:12px;background:var(--selected);color:var(--selected-ink);border-radius:5px;padding:2px 6px}
+.ng-practice .yn-head svg:nth-last-child(3) {margin-left:auto}
+.ng-practice .yn-head > svg:not(:first-child),.ng-practice .yn-bar {color:var(--secondary)}
+.ng-practice .yn-bar {justify-content:space-between}
+.ng-practice .yn-shortcuts {width:fit-content}
+.ng-practice .yn-setup {font-size:12px;color:var(--secondary);display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
+.ng-practice .yn-setup button:not(.wa-prompt *) {color:var(--selected-ink);background:var(--selected)}
+.ng-book {position:relative;display:flex;flex:1;min-width:0;border-left:1px solid var(--line)}
+.ng-rail,.ng-files {background:var(--sidebar);border-right:1px solid var(--line);font-size:13px;overflow:auto;scrollbar-width:thin}
+.ng-rail {display:flex;flex-direction:column;gap:12px;align-items:center;flex:none;width:44px;padding:14px 0;color:var(--secondary)}
+.ng-rail > svg {flex:none;margin:4px}
+.ng-rail > svg:nth-last-child(3) {margin-top:auto}
+.ng-rail button {color:inherit;border:0;background:transparent;display:grid;place-items:center;flex:none;width:36px;height:36px}
+.ng-rail button:is(:hover,[aria-pressed=true]),.ng-active {border-radius:7px;background:var(--selected);color:var(--focus)}
+.ng-files {flex:0 0 216px;padding:0 8px}
+.ng-files header {display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);margin-bottom:22px}
+.ng-files header button,.ng-tools b {border:0;font-size:12px;border-radius:4px;background:var(--focus);color:var(--workspace);padding:4px 9px}
+.ng-files div:not(:has(>div)) {padding:5px 10px}
+.ng-files [data-guide=note-guide-ideas] {padding:5px 10px}
+.ng-book article {flex:1;min-width:0;position:relative;overflow:auto;line-height:1.7;font-size:16px;scrollbar-width:thin;padding:0 24px 16px}
+.ng-book article header {font-weight:620;font-size:18px;border:1px solid var(--line);border-radius:6px;padding:5px 12px;margin:12px 0;width:min(300px,100%)}
+.ng-tools {font-size:13px;color:var(--secondary);border-bottom:1px solid var(--line);margin-bottom:20px;padding:0 0 12px}
+.ng-book h1,.ng-book h2 {border-bottom:1px solid var(--line);margin:18px 0 9px}
+.ng-book table {border-collapse:collapse;font-size:14px;width:100%;text-align:left}
+.ng-book th,.ng-book td {border:1px solid var(--line);padding:8px}
+.ng-book th {background:var(--sidebar)}
+.ng-book pre {font:14px/1.65 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.ng-book pre span {display:block;width:fit-content;max-width:100%}
+.ng-book pre span[data-guide=note-guide-links] {color:var(--focus)}
+.ng-map {position:absolute;inset:0;display:grid;place-items:center;container-type:size;color:var(--focus)}
+.ng-map small {position:absolute;top:10px;right:10px}
+.ng-map > div {width:95cqmin;aspect-ratio:1;position:relative}
+.ng-map svg {width:100%;height:100%}
+.ng-map line {stroke:currentColor;stroke-width:.32}
+.ng-map button {position:absolute;transform:translate(-50%,-2.7cqmin);border:0;padding:0;background:none;color:var(--foreground);font-size:clamp(10px,2cqmin,14px);white-space:nowrap}
+.ng-map button {text-shadow:0 0 2px var(--workspace),0 0 4px var(--workspace),0 0 5px var(--workspace)}
+.ng-map button::before {content:"";display:block;margin:0 auto 4px;background:var(--focus);width:5.4cqmin;height:5.4cqmin;border-radius:50%}
+.ng-map [aria-pressed=true]::before {outline:3px solid var(--foreground)}
+.ng-shade {position:absolute;inset:0;background:#11182740;display:grid;place-items:center}
+.ng-shade .yn-automation {width:min(510px,96%);max-height:94dvh}
+.ng-shade footer {font-size:12px;color:var(--secondary)}
+@container note-example (max-width:940px) {
+  .ng-map {bottom:clamp(0px, 49%, 320px)}
+  .ng-practice .yn-layout:not([data-section=chat]) .yn-chat,
+  .ng-practice .yn-layout[data-section=chat] .ng-files {display:none}
+}
+@container note-example (max-width:640px) {
+  .ng-practice [data-section=files] article,.ng-practice [data-section=editor] .ng-files,.ng-practice [data-section=chat] .ng-book {display:none}
+  .ng-practice .yn-chat,.ng-files {flex:1}
+  .ng-practice .yn-head > svg:not(:first-child),.ng-practice .yn-head small {display:none}
+  .ng-book article {padding-inline:10px}
+  .ng-book pre {font-size:12px}
+  .ng-shade .yn-automation {padding:0 10px}
+  .ng-shade .yn-automation p {font-size:12px}
+}
+@media(max-height:420px){.ng-rail>svg:nth-child(3),.ng-rail>svg:nth-child(4),.ng-rail>svg:nth-child(5){display:none}}

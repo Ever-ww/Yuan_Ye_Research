@@ -20,7 +20,7 @@ Note 的笔记编辑器使用 [NoteDiscovery v0.36.5](https://github.com/gamosof
 
 笔记插件通过 `.yy-research-initialized` 记录初始化状态，重启不会恢复用户已删除的顶层目录。在 `思路/` 下用隐藏的 `.yy-write-<项目ID>` 标记项目归属，迁移时请保留。单独访问 6772 不会请求 Write。若想关闭新笔记预填和项目建目录，可在 Note 自己的插件设置中停用[YY 科研笔记](plugins/research_notes.py)。
 
-从 PDF 选段保存的笔记存入 `个人笔记/Read个人笔记/`，同一篇文献共用一份 Markdown。[在 Read 中添加和编辑](../read/README.md#选段笔记)。
+从 PDF 选段保存的笔记存入 `个人笔记/Read个人笔记/`，同一篇文献共用一份 Markdown。[在 Read 中添加、编辑和删除](../read/README.md#选段笔记)。确认删除时只移除匹配的选段笔记、引文和原样保留的自动小标题。最后一条删除后保留文件和手写段落。
 
 ## 小记助手
 

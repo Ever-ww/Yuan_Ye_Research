@@ -9,7 +9,7 @@ from threading import Lock
 from fastapi import APIRouter, HTTPException, Path as PathParam
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.read_notes import FOLDER, ID_PATTERN, Draft, read_notes
+from backend.read_notes import FOLDER, ID_PATTERN, Draft, Entry, delete_note, read_notes
 from backend.utils import _scan_cache_invalidate, resolve_vault_folder
 from backend.vault_register import sync_register, upgrade_guide
 
@@ -154,17 +154,24 @@ class Plugin:
         def save_selection(draft: Draft, paper_id: str = PathParam(pattern=ID_PATTERN)):
             return self._selections(paper_id, draft)
 
+        @router.delete("/read-notes/{paper_id}")
+        def delete_selection(entry: Entry, paper_id: str = PathParam(pattern=ID_PATTERN)):
+            return self._selections(paper_id, remove=entry)
+
         return router
 
-    def _selections(self, paper_id, draft=None):
+    def _selections(self, paper_id, draft=None, *, remove=None):
         if not self.enabled:
             raise HTTPException(503, "请先启用 Note 的科研笔记插件。")
         try:
-            operation = "selection.save" if draft else "selection.load"
+            operation = "selection.delete" if remove else "selection.save" if draft else "selection.load"
             with span("note", operation, editing=bool(draft and draft.previousText is not None)) as metrics, self.lock:
                 now = _now()
-                result = read_notes(self.root, paper_id, draft, now, _folder_name(draft.title) if draft else "")
-                if draft:
+                if remove:
+                    result = delete_note(self.root, paper_id, remove)
+                else:
+                    result = read_notes(self.root, paper_id, draft, now, _folder_name(draft.title) if draft else "")
+                if draft or remove:
                     sync_register(self.root, now, self.logger)
                 else:
                     metrics["count"] = len(result["items"])

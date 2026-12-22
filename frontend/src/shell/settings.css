@@ -41,6 +41,27 @@
   scrollbar-color: var(--switch-off) transparent;
   padding: 22px 24px;
 }
+.yy-uninstall { font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.yy-uninstall header, .yy-uninstall h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.yy-uninstall header { justify-content: space-between; }
+.yy-uninstall h3 { font-size: 16px; margin: 0; }
+.yy-uninstall h3 span {
+  font-size: 12px; font-weight: 500; padding: 1px 7px; border-radius: 5px;
+  color: var(--selected-ink); background: var(--selected);
+}
+.yy-uninstall button {
+  font-size: 13px; font-weight: 500; min-height: 34px; padding: 6px 12px;
+  border: 0; border-radius: 6px; color: var(--workspace); background: var(--foreground);
+}
+.yy-uninstall button:enabled:hover { opacity: .85; }
+.yy-uninstall button:disabled { opacity: .55; }
+.yy-uninstall p, .yy-uninstall dd { color: var(--secondary); margin: 8px 0 0; }
+.yy-uninstall p:empty { margin: 0; }
+.yy-uninstall [role=status] { color: var(--focus); }
+.yy-uninstall [role=alert] { color: light-dark(#a52b24, #ffc2ba); }
+.yy-uninstall dl { margin: 0; }
+.yy-uninstall dt { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 16px; font-size: 14px; font-weight: 600; }
+.yy-uninstall dd { margin-top: 4px; }
 @media (max-width: 520px) {
   .settings-header { padding: 8px 10px 8px 16px; gap: 8px; }
   .settings-content { padding: 16px; }

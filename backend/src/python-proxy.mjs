@@ -361,7 +361,8 @@ export function createPythonService(name, sizeLimit, launch = startService, loca
         (write && (headers.origin !== origin || headers['x-yy-action'] !== '1'))) {
       return fail(res, 403, '仅允许 YY 同源访问。')
     }
-    if (req.method !== 'GET' && req.method !== 'POST' && (manage || req.method !== 'PATCH')) {
+    const allowDelete = req.method === 'DELETE' && handled && local.allowDelete?.(route)
+    if (req.method !== 'GET' && req.method !== 'POST' && (manage || (req.method !== 'PATCH' && !allowDelete))) {
       return fail(res, 405, '不支持此操作。')
     }
     const limit = manage ? 256 : !handled ? sizeLimit(route)
@@ -388,9 +389,16 @@ export function createPythonService(name, sizeLimit, launch = startService, loca
     }
   }
   middleware.serviceName = name
-  middleware.shutdown = () => (closing ??= (async () => {
+  middleware.uninstallStatus = async () => {
+    const [code, info] = await inspect()
+    if (code !== 200 || info.busy || operation || (instance && state !== 'running')) return 'BUSY'
+    return info.live ? 'LIVE' : 'OK'
+  }
+  middleware.shutdown = (uninstall = false) => (closing ??= (async () => {
     await operation
-    try { await local?.shutdown?.() } finally { if (instance) await instance.stop() }
+    try { await local?.shutdown?.() } finally {
+      if (instance && await instance.stop() !== 0 && uninstall) throw new Error(unavailable)
+    }
     state = 'stopped'
   })())
   return middleware

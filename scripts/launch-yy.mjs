@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sirv from 'sirv'
 import { createWorkspaceMiddleware } from '../backend/src/workspace.mjs'
+import { observeInstallations } from '../backend/src/yy/installation.mjs'
 import { diagnose, flushLogs } from '../backend/src/yy/diagnostics.mjs'
 
 const host = '127.0.0.1'
@@ -38,7 +39,7 @@ if (!existsSync(join(dist, 'index.html'))) {
   await flushLogs()
   throw new Error('YY 网页缺失，请重新解压完整的 Windows 包。')
 }
-const middleware = createWorkspaceMiddleware()
+const middleware = createWorkspaceMiddleware({exit:shutdown})
 const serve = sirv(dist, { dev: true, etag: true, extensions: [] })
 const server = createServer((request, response) => {
   if (![host + ':' + port, 'localhost:' + port].includes(request.headers.host)) {
@@ -82,6 +83,7 @@ server.once('error', async error => {
 })
 server.listen(port, host, () => {
   diagnose('host', 'workspace.listening', { port })
+  void observeInstallations()
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, shutdown)
   openWorkspace()
   console.log('关闭此窗口或按 Ctrl+C 可退出 YY，同时停止本次启动的后台。')

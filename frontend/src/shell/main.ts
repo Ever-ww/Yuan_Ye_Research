@@ -174,6 +174,9 @@ if (views.some(view => view.manifest.guide)) {
   })
   shell.addSettings(tours.settings)
 }
+if (plugins.some(plugin => plugin.settings || plugin.guide)) {
+  shell.addSettings({ id: '@uninstall', title: '存储与卸载', load: () => import('./uninstall') })
+}
 applyPreferences(initialPlugin)
 shell.restoreSettings()
 tours?.start()

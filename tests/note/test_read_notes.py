@@ -1,5 +1,6 @@
 """Local ASGI tests for the Note plugin, without an Orca process or real vault."""
 
+import asyncio
 import json
 import logging
 import os
@@ -8,13 +9,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi import FastAPI
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend/src/note"))
 from backend import note_index
-from backend.read_notes import END, FOLDER
-from backend.vault_register import READ_SECTION
+from backend.read_notes import END, FOLDER, START
+from backend.vault_register import READ_SECTION, _write
 from plugins.research_notes import Plugin, GUIDE
 
 PAPER = "a" * 32
@@ -40,7 +42,7 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
                           quote="A & B <img> [[literal]]\n\n![chart](https://example.org)",
                           text="第一条\n\n我的想法。")
 
-    async def request(self, data=None, *, paper=PAPER, status=200):
+    async def request(self, data=None, *, paper=PAPER, status=200, method=None):
         messages = []
 
         async def receive():
@@ -49,12 +51,18 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
         async def send(message):
             messages.append(message)
 
-        scope = {"type": "http", "path": URL + paper, "method": "POST" if data is not None else "GET",
+        scope = {"type": "http", "path": URL + paper, "method": method or ("POST" if data is not None else "GET"),
                  "query_string": b"", "headers": [(b"content-type", b"application/json")]}
         await self.app(scope, receive, send)
         result = json.loads(b"".join(msg.get("body", b"") for msg in messages))
-        self.assertEqual(messages[0]["status"], status, result)
+        if isinstance(status, tuple):
+            self.assertIn(messages[0]["status"], status, result)
+        else:
+            self.assertEqual(messages[0]["status"], status, result)
         return result
+
+    async def delete(self, entry, **options):
+        return await self.request(entry, method="DELETE", **options)
 
     def read(self, path):
         return (self.root / path).read_text(encoding="utf-8")
@@ -117,6 +125,80 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
         await self.request(update, status=409)
         self.assertFalse(path.exists())
 
+    async def test_delete_middle_and_last_keeps_register_and_manual_text_byte_for_byte(self):
+        first = await self.request(self.draft)
+        relative = (await self.request())["path"]
+        path = self.root / relative
+        manual = "\r\n手写内容，保持原换行。\n".encode()
+        prefix = path.read_bytes().replace(b"\n", b"\r\n") + manual
+        path.write_bytes(prefix)
+        second = await self.request({**self.draft, "id": "c" * 32, "text": "只删除这一条"})
+        mid = path.read_bytes()
+        path.write_bytes(mid + manual)
+        third = await self.request({**self.draft, "id": "d" * 32, "text": "最后一条"})
+        suffix = path.read_bytes()[len(mid):]
+        history = self.read("logs.md")
+        self.assertEqual(await self.delete(second), {"deleted": True, "id": second["id"]})
+        self.assertEqual(path.read_bytes(), prefix + suffix)
+        self.assertEqual((await self.request())["items"], [first, third])
+        self.assertIn(f"更新 · `{relative}`", self.read("logs.md")[len(history):])
+        self.assertNotIn("只删除这一条", self.read("logs.md"))
+        await self.delete(third)
+        await self.delete(first)
+        header = prefix.split(b"\r\n## ", 1)[0]
+        self.assertEqual(path.read_bytes(), header + manual + manual)
+        self.assertEqual(await self.request(), {"items": [], "path": relative})
+        self.assertIn(relative, self.read("index.md"))
+        await self.request({**self.draft, "id": "f" * 32})
+        self.assertEqual((await self.request())["path"], relative)
+
+    async def test_delete_preserves_edited_heading_and_trailing_text(self):
+        first = await self.request(self.draft)
+        path = self.root / (await self.request())["path"]
+        before = self.read(path).replace("## 第 2 页", "## 另起标题")
+        after = "\n## 自己的其他记录\n未结束的尾注"
+        path.write_bytes((before + after).encode())
+        await self.delete(first)
+        self.assertEqual(self.read(path), before.split(START)[0] + after)
+
+    async def test_delete_checks_complete_current_selection_and_never_recreates(self):
+        first = await self.request(self.draft)
+        path = self.root / (await self.request())["path"]
+        before = path.read_bytes()
+        await self.delete(first, paper="d" * 32, status=409)
+        await self.delete(first, paper="wrong", status=422)
+        await self.delete(self.draft, status=422)
+        await self.delete({**first, "path": "other.md"}, status=422)
+        await self.delete({"id": first["id"]}, status=422)
+        for change in ({"id": "f" * 32}, {"text": "旧内容"}, {"quote": "另一段"},
+                       {"createdAt": "2019-12-31T10:11:12+08:00"},
+                       {"rects": [{**first["rects"][0], "x": 0.25}, first["rects"][1]]},
+                       {"page": 3, "rects": [first["rects"][1]]}):
+            await self.delete({**first, **change}, status=409)
+        self.assertEqual(path.read_bytes(), before)
+        history = self.read("logs.md")
+        path.unlink()
+        await self.delete(first, status=409)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.read("logs.md"), history)
+
+    async def test_delete_checks_vault_on_commit_and_serializes_concurrent_deletes(self):
+        first = await self.request(self.draft)
+        path = self.root / (await self.request())["path"]
+        manual = self.read(path) + "\n新增的手写部分\n"
+
+        def race(target, before, content, **kwargs):
+            target.write_bytes(manual.encode())
+            _write(target, before, content, **kwargs)
+
+        with patch("backend.read_notes._write", side_effect=race):
+            await self.delete(first, status=409)
+        self.assertEqual(self.read(path), manual)
+        replies = await asyncio.gather(*(self.delete(first, status=(200, 409)) for _ in range(2)))
+        self.assertEqual(sum(reply.get("deleted", False) for reply in replies), 1)
+        self.assertIn("新增的手写部分", self.read(path))
+        await self.delete(first, status=409)
+
     async def test_validation_rejects_invalid_coordinates_ids_extra_paths_and_markers(self):
         await self.request(self.draft, paper="wrong-id", status=422)
         for fields in [{"id": "../x"}, {"page": 3}, {"path": "AGENTS.md"}, {"text": "  "},
@@ -134,21 +216,28 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
         await self.request(self.draft, status=409)
         self.assertEqual(self.read(target), "保留原文")
         target.unlink()
-        await self.request(self.draft)
+        entry = await self.request(self.draft)
         result = await self.request()
         path = self.root / result["path"]
         additional = {**self.draft, "id": "d" * 32}
         alias = self.root / "alias.md"
         os.link(path, alias)
         await self.request(additional, status=409)
+        await self.delete(entry, status=409)
         alias.unlink()
-        broken = self.read(path).replace(END, "")
+        original = self.read(path)
+        extra = original + f"\n<!-- YY:Read:paper {'c' * 32} -->\n"
+        path.write_text(extra, encoding="utf-8")
+        await self.delete(entry, status=409)
+        self.assertEqual(self.read(path), extra)
+        broken = original.replace(END, "")
         path.write_text(broken, encoding="utf-8")
         await self.request(additional, status=409)
+        await self.delete(entry, status=409)
         self.assertEqual(self.read(path), broken)
 
     async def test_renamed_files_reuse_paper_marker_and_never_select_duplicate(self):
-        await self.request({**self.draft, "title": "../bad\\name", "filename": "../outside.md"})
+        entry = await self.request({**self.draft, "title": "../bad\\name", "filename": "../outside.md"})
         first = self.root / (await self.request())["path"]
         self.assertEqual(first.parent, self.folder)
         moved = self.folder / f"手写标题 · {PAPER[:12]}.md"
@@ -157,6 +246,7 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len((await self.request())["items"]), 2)
         first.write_bytes(moved.read_bytes())
         await self.request(status=409)
+        await self.delete(entry, status=409)
         await self.request({**self.draft, "id": "f" * 32}, status=409)
         self.assertEqual(first.read_bytes(), moved.read_bytes())
 

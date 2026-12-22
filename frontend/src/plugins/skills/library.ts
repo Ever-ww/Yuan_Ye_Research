@@ -7,6 +7,28 @@ import { skillRisk } from '../../shared/skill-review'
 import { mountOrcaSkills } from '../../shared/orca-skills'
 import { pickWrite } from './write-binding'
 
+export function bindingControls(item:Installed, project:()=>void, orca:()=>void,
+                                change:(consumer:string, bot:string, checked:boolean, toggle:HTMLInputElement)=>void) {
+  const bindings = box('sk-row sk-bindings')
+  for (const [consumer,bot] of Object.entries({note:'小记',translate:'小译',explain:'小释',finder:'小技'})) {
+    const toggle = input('为'+bot+'启用 '+item.name,'','checkbox')
+    toggle.checked = !!item.bindings?.includes(consumer) || (consumer==='note' && item.noteEnabled)
+    toggle.onchange = () => {
+      const on = toggle.checked
+      toggle.checked = !on
+      change(consumer,bot,on,toggle)
+    }
+    const label = el('label','sk-row')
+    label.append(toggle,bot)
+    bindings.append(label)
+  }
+  const pick = btn('小编 · 项目',project)
+  pick.dataset.guide = 'skills-project'
+  bindings.dataset.guide = 'skills-bots'
+  bindings.append(pick,btn('Orca',orca))
+  return bindings
+}
+
 export function localList(root:HTMLElement, lib:Library & {warning?:string}, query:string, changed:()=>void,
                           expanded = new Set<string>()) {
   const list = box('sk-installed')
@@ -64,26 +86,13 @@ export function localList(root:HTMLElement, lib:Library & {warning?:string}, que
     const content = box('sk-grow',title,repoLink(repo) ? repoAnchor(repo) : el('span','sk-muted',i.origin||'本地上传'))
     if (usage) content.append(el('div','sk-muted','使用方 · '+usage))
     if (i.warnings?.length) content.append(el('small','sk-warning',i.warnings.join(' · ')))
-    const bindings = box('sk-row sk-bindings')
-    for (const [consumer,bot] of Object.entries({note:'小记',translate:'小译',explain:'小释',finder:'小技'})) {
-      const toggle = input('为'+bot+'启用 '+i.name,'','checkbox')
-      toggle.checked = !!i.bindings?.includes(consumer) || (consumer==='note' && i.noteEnabled)
-      toggle.onchange = () => {
-        const on = toggle.checked
-        toggle.checked = !on
+    const bindings = bindingControls(i,()=>pickWrite(root,i,changed),()=>orca(i),
+      (consumer,bot,on)=>{
         const scope = consumer==='translate' ? '小译仅将技能说明作为翻译参考，合计最多 4,000 字，不运行技能脚本。'
           : bot+' 可在其 Orca 权限内使用技能，内容可能发送给模型。'
         confirmItem(i,'为'+bot+(on?'启用':'关闭'),on ? scope+skillRisk : '关闭后，YY 不再向新任务提供这项技能。已有上下文不受影响。',
           ()=>api('library/binding',{...key,consumer,enabled:on}))
-      }
-      const label = el('label','sk-row')
-      label.append(toggle,bot)
-      bindings.append(label)
-    }
-    const project = btn('小编 · 项目',()=>pickWrite(root,i,changed))
-    project.dataset.guide = 'skills-project'
-    bindings.dataset.guide = 'skills-bots'
-    bindings.append(project,btn('Orca',()=>orca(i)))
+      })
     content.append(bindings)
     const actions = box('sk-row sk-actions',btn('查看',details,FileText))
     if (repoLink(repo)) actions.append(btn('检查更新',()=>importer(root,changed,{current:i,check:true}),ArrowUpCircle))

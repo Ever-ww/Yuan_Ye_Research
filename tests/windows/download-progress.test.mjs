@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, readdirSync,
+import { copyFileSync, lstatSync, mkdirSync, mkdtempDisposableSync, readFileSync, readdirSync,
   realpathSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -17,7 +18,7 @@ async function exercise(t, mode) {
   const stage = mkdtempDisposableSync(join(temp, 'YY download 测试-'))
   assert.equal(dirname(realpathSync(stage.path)), temp)
   t.after(() => stage.remove())
-  const env = { USERPROFILE: stage.path, NO_PROXY: '127.0.0.1', PROCESSOR_ARCHITEW6432: 'AMD64' }
+  const env = { USERPROFILE: stage.path, LOCALAPPDATA: stage.path, NO_PROXY: '127.0.0.1', PROCESSOR_ARCHITEW6432: 'AMD64' }
   for (const [key, value] of Object.entries(env)) {
     const original = process.env[key]
     t.after(() => {
@@ -65,11 +66,14 @@ async function exercise(t, mode) {
   writeFileSync(join(stage.path, 'download-orca.cmd'), local)
   const mod = join(dir, 'windows.mjs')
   copyFileSync(new URL('../../backend/src/orca/windows.mjs', import.meta.url), mod)
+  mkdirSync(join(dir, '../yy'))
+  copyFileSync(new URL('../../backend/src/yy/installation.mjs', import.meta.url), join(dir, '../yy/installation.mjs'))
   writeFileSync(join(dir, 'windows.ps1'), [
-    'param($Action)',
+    'param($Action, [switch]$Receipt)',
     'if ($Action -ne "verify") { exit 10 }',
     '$files = Get-ChildItem -LiteralPath "$env:USERPROFILE\\Downloads" -Filter "YY-*.exe"',
     'if (!$files -or $files[0].Length -ne ' + total + ') { exit 13 }',
+    'if ($Receipt) { $files[0].Name }',
   ].join('\r\n'))
   const { downloadOrca } = await import(pathToFileURL(mod).href)
   const updates = []
@@ -87,6 +91,16 @@ async function exercise(t, mode) {
   assert.deepEqual(other, [])
   assert.deepEqual(readFileSync(join(downloads, file)), Buffer.concat([first, last]))
   assert.equal(readFileSync(join(downloads, name), 'utf8'), 'untouched')
+  const path = join(stage.path, 'YY-Research/installation-manifest.json')
+  const record = JSON.parse(readFileSync(path, 'utf8'))
+  assert.deepEqual(record.installers, [
+    { fileName: file, size: total, sha256: createHash('sha256').update(first).update(last).digest('hex'),
+      createdMs: Number(lstatSync(join(downloads, file), { bigint: true }).birthtimeNs / 1_000_000n) },
+  ])
+  // Verifying a cached file must never claim a replacement with the same name.
+  writeFileSync(join(downloads, file), Buffer.alloc(total))
+  await downloadOrca()
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), record)
 }
 
 test('Orca 下载按最终响应长度与本次临时文件字节数报告进度', windows, t => exercise(t, 'known'))

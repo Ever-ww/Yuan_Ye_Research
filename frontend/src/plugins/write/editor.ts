@@ -53,6 +53,8 @@ const folds = foldService.of((state, from, end) => {
   }
   return null
 })
+export const latexMode = [tex, folds, syntaxHighlighting(colors), EditorView.lineWrapping]
+
 type Hooks = {
   edited: () => void
   quote: (r: Reference) => void
@@ -97,11 +99,8 @@ export function createEditor(root: HTMLElement, host: HTMLElement, uid: string, 
   }
   const extensions = [
     basicSetup,
-    tex,
+    latexMode,
     tex.data.of({ autocomplete: complete }),
-    folds,
-    syntaxHighlighting(colors),
-    EditorView.lineWrapping,
     marks,
     edit.of(EditorState.readOnly.of(false)),
     EditorView.contentAttributes.of({ 'aria-label': 'LaTeX 源码', spellcheck: 'false' }),

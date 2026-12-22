@@ -67,6 +67,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
   const pages = root.querySelector<HTMLElement>('.read-pages')!
   const tabs: Tab[] = []
   let example: Tab | undefined
+  let pauseGuide: (() => void) | undefined
   let active: Tab
   let items: Item[] = []
   const narrow = window.matchMedia('(max-width: 840px)')
@@ -77,6 +78,8 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
   }
 
   function select(tab: Tab, focus = true) {
+    // Manual navigation out of practice wins over the captured return tab.
+    if (focus && tab !== active && tab !== example) pauseGuide?.()
     dismiss()
     if (active !== tab) active?.cancelPendingSelection?.()
     active = tab
@@ -93,10 +96,10 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
   }
 
   function close(tab: Tab) {
+    if (tab === example && pauseGuide) return pauseGuide()
     const i = tabs.indexOf(tab)
     if (i < 1) return
     tabs.splice(i, 1)
-    if (example === tab) example = undefined
     tab.destroy()
     tab.page.remove()
     tab.group.remove()
@@ -160,17 +163,48 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
   select(home, false)
   const library = createLibrary(home.page, open, sync)
   home.destroy = library.destroy
-  bindReadGuide(bar, signal, async () => {
-    const { mountSample } = await import('./sample-paper')
-    if (signal.aborted || !root.isConnected) return
-    if (!example) {
-      example = makeTab('yy-sample', '示例论文.pdf')
-      const reader = mountSample(example.page)
-      example.destroy = reader.destroy
-      example.cancelPendingSelection = reader.cancelPendingSelection
-    }
-    select(example)
-  }, () => { if (example) close(example) })
+  bindReadGuide(bar, signal, {
+    clear() { pauseGuide?.() },
+    begin(pause) {
+      const previous = active
+      pauseGuide = pause
+      let reader: ReturnType<typeof import('./sample-paper').mountSample> | undefined
+      function leaveExample(tab: Tab) {
+        // Select before closing so the adjacent document never receives focus.
+        select(tab, false)
+        const temporary = example
+        example = undefined
+        reader = undefined
+        if (temporary) close(temporary)
+      }
+      return {
+        async show(step, turn) {
+          if (step === 'import') return leaveExample(home)
+          if (!reader || !example) {
+            const { mountSample } = await import('./sample-paper')
+            turn.throwIfAborted()
+            signal.throwIfAborted()
+            example = makeTab('yy-sample', '示例论文.pdf')
+            example.group.dataset.guide = 'read-example-tab'
+            reader = mountSample(example.page)
+            example.destroy = reader.destroy
+            example.cancelPendingSelection = reader.cancelPendingSelection
+          }
+          select(example, false)
+          try {
+            await reader.show(step, turn)
+          } catch (error) {
+            if (!turn.aborted && !signal.aborted) leaveExample(home)
+            throw error
+          }
+        },
+        dispose() {
+          pauseGuide = undefined
+          if (!signal.aborted) leaveExample(tabs.includes(previous) ? previous : home)
+        },
+      }
+    },
+  })
 
   function showTranslation(tab: Tab, show: boolean, preview = false) {
     tab.page.classList.toggle('translation-closed', !show)
@@ -210,6 +244,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
       const toggle = current.previewToggle = document.createElement('button')
       toggle.type = 'button'
       toggle.className = 'rt-preview-toggle'
+      toggle.dataset.guide = 'read-expand'
       toggle.onclick = () => showTranslation(current, true, !current.page.classList.contains('translation-preview'))
       aside.querySelector('.rt-title')!.after(toggle)
       showTranslation(current, !narrow.matches)

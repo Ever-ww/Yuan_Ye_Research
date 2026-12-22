@@ -22,13 +22,13 @@ async function paperNotes(req, res, worker, paper) {
     res.end(JSON.stringify(data))
   }
   const fail = (status, detail) => reply(status, {detail})
-  if (req.method !== 'GET' && req.method !== 'POST') return fail(405, '仅支持查看和保存笔记。')
+  if (!['GET','POST','DELETE'].includes(req.method)) return fail(405, '仅支持查看、保存和删除笔记。')
   if (req.url.includes('?')) return fail(400, '笔记地址无效。')
   try {
     const { port } = await worker.ready
     const origin = 'http://127.0.0.1:' + port
     let body
-    if (req.method === 'POST') {
+    if (req.method !== 'GET') {
       if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return fail(415, '请提交 JSON 笔记。')
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -73,6 +73,7 @@ export function createNoteService(events) {
   }
   return createPythonService('note', null, launch, {
     matches: route => /^\/api\/note\/agent(?:\/|$)/.test(route) || readNotes.test(route),
+    allowDelete: route => readNotes.test(route),
     onDemand: route => readNotes.test(route),
     limit: route => route === '/api/note/agent/send' ? 6 * 1024 * 1024 : readNotes.test(route) ? 256 * 1024 : 128 * 1024,
     busy: () => !!(agent?.busy() || automation?.busy()),

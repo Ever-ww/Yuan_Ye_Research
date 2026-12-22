@@ -4,6 +4,8 @@ import { createReadService } from './read-proxy.mjs'
 import { createNoteService } from './note/service.mjs'
 import { createSkillsService } from './skills-proxy.mjs'
 import { EventEmitter } from 'node:events'
+import { fileURLToPath } from 'node:url'
+import { createUninstall, uninstallRoute } from './yy/uninstall.mjs'
 import { diagnose, flushLogs, observeRequest } from './yy/diagnostics.mjs'
 
 // Per-host event delivery. Providers expose operations, never worker addresses,
@@ -26,11 +28,30 @@ export function workspaceEvents() {
   }
 }
 
-export function createWorkspaceMiddleware({ services } = {}) {
+export function createWorkspaceMiddleware({ services, exit, wizard } = {}) {
   const events = workspaceEvents()
   services ??= [createNoteService(events), createSkillsService(), createWriteService(), createReadService(events), createOrcaService()]
   diagnose('host', 'workspace.ready', { count: services.length })
   let closing
+  let preparing = false
+  async function check() {
+    if (closing) return 'ERROR'
+    const results = await Promise.all(services.map(service=>service.uninstallStatus ? service.uninstallStatus() : 'OK'))
+    if (results.some(value=>!['OK','BUSY','LIVE'].includes(value))) return 'ERROR'
+    return results.includes('BUSY') ? 'BUSY' : results.includes('LIVE') ? 'LIVE' : 'OK'
+  }
+  const uninstall = createUninstall({
+    root:fileURLToPath(new URL('../../',import.meta.url)), exit, check, ...wizard,
+    async stop() {
+      preparing = true
+      try {
+        const status = await check()
+        if (status !== 'OK') return status
+        await middleware.shutdown(true)
+        return 'OK'
+      } finally { preparing = false }
+    },
+  })
 
   function middleware(request, response, next) {
     return observeRequest(request, response, () => handle(request, response, next))
@@ -47,7 +68,8 @@ export function createWorkspaceMiddleware({ services } = {}) {
       response.writeHead(404).end()
       return
     }
-    if (closing) return response.writeHead(503).end()
+    if (closing || preparing) return response.writeHead(503).end()
+    if (request.url.split('?')[0] === uninstallRoute) return uninstall(request,response)
     if (request.url === '/api/yy/health') {
       response.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'application/json' })
       response.end('{"app":"yy-research","version":1}')
@@ -60,11 +82,11 @@ export function createWorkspaceMiddleware({ services } = {}) {
     }
     return dispatch()
   }
-  async function shutdown() {
+  async function shutdown(uninstall = false) {
     // Let Read revoke its optional live viewer before stopping the local Orca server.
     let failed = false
     for (const service of services) {
-      try { await service.shutdown?.() } catch (error) {
+      try { await service.shutdown?.(uninstall) } catch (error) {
         failed = true
         diagnose(service.serviceName ?? 'host', 'service.shutdown.error', { error }, 'error')
       }
@@ -73,6 +95,6 @@ export function createWorkspaceMiddleware({ services } = {}) {
     await flushLogs()
     if (failed) throw new Error('部分后台服务未能确认已退出，请检查运行状态。')
   }
-  middleware.shutdown = () => (closing ??= shutdown())
+  middleware.shutdown = uninstall => (closing ??= shutdown(uninstall))
   return middleware
 }

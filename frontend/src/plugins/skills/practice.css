@@ -1,0 +1,29 @@
+.sk-demo :is(h1,.yn-name) .sk-badge { vertical-align:middle; margin-left:8px; font-weight:550; }
+.sk-demo [data-guide] { scroll-margin-block:12px; }
+.sk-demo .ys-chat { flex:0 0 max(306px,35.5%); border-right:1px solid var(--line); }
+.sk-demo .sk-bindings { width:fit-content; max-width:100%; }
+.sk-demo .sk-board .sk-demo-shade {
+  position:absolute; inset:0; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr);
+  place-items:center; background:#17233355; padding:12px;
+}
+.sk-demo .sk-demo-dialog { display:flex; flex-direction:column; width:min(900px,100%); max-width:100%; max-height:min(88dvh,100%); min-width:0; }
+.sk-demo .sk-demo-picks { align-self:start; min-width:0; }
+.sk-demo .sk-demo-picks .sk-pick-controls { gap:3px; }
+.sk-demo .sk-demo-picks .sk-pick-controls .sk-btn { padding-inline:6px; }
+.sk-demo .sk-demo-dialog .sk-dialog-body { overscroll-behavior:contain; }
+.sk-demo .sk-demo-dialog .sk-dialog-foot { gap:6px; }
+.sk-demo .sk-md .sk-match:not([hidden]) { display:block; }
+.sk-demo .sk-demo-feedback { margin-top:8px; }
+.sk-demo .sk-demo-feedback:empty { display:none; }
+.sk-demo .sk-card,.sk-demo .sk-repo:not([href]),.sk-demo .sk-btn[inert] { cursor:default; }
+@media(max-width:790px) {
+  .sk-demo .sk-open .sk-board { display:none; }
+  .sk-demo .ys-chat { flex-basis:100%; }
+}
+@container marketplace (max-width:600px) {
+  .sk-demo .sk-detail .sk-doc-tools { gap:4px; padding:5px; }
+  .sk-demo .sk-demo-dialog .sk-demo-picks[inert] .sk-candidates { max-height:16dvh; }
+  .sk-demo .sk-demo-dialog .sk-dialog-head,.sk-demo .sk-demo-dialog .sk-dialog-foot { padding:8px 10px; }
+  .sk-demo .sk-demo-dialog .sk-dialog-body { padding:10px; }
+  .sk-demo .sk-demo-dialog .sk-preview .sk-row { flex-wrap:wrap; }
+}

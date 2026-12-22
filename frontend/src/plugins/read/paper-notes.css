@@ -43,8 +43,14 @@
 .yy-pdf-notes > div { justify-content: space-between; padding-left: 6px; }
 .yy-pdf-notes ol { overflow: auto; scrollbar-width: thin; list-style: none; margin: 0; padding: 0; }
 .yy-pdf-notes li + li { border-top: 1px solid var(--line); }
-.yy-pdf-reader .yy-pdf-notes li button {
-  display: block; width: 100%; padding: 8px; height: auto; text-align: left; white-space: normal;
+.yy-pdf-notes li { display: flex; align-items: center; gap: 4px; }
+.yy-pdf-reader .yy-pdf-notes li button:first-child {
+  display: block; flex: 1; min-width: 0; padding: 8px; height: auto; text-align: left; white-space: normal;
+}
+.yy-pdf-reader .rn-trash { color: var(--secondary); flex: none; }
+.yy-pdf-reader .rn-trash:enabled:hover {
+  color: light-dark(#b32121, #ff9494);
+  background: light-dark(#fff0f0, #471e1e);
 }
 .yy-pdf-notes li span {
   display: -webkit-box;
@@ -57,7 +63,42 @@
 @container (max-width: 415px) {
   .rn-bubble footer small { display: none; }
 }
-@container (max-width: 290px) {
+@container (max-width: 365px) {
   .rn-bubble header small, .rn-bubble .rn-save svg { display: none; }
   .rn-bubble header strong { margin-right: auto; }
 }
+.rn-delete-dialog {
+  box-sizing: border-box;
+  width: min(400px, 92vw);
+  max-height: 92vh;
+  padding: 20px;
+  background: var(--workspace);
+  color: var(--foreground);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px #0002;
+  overflow-wrap: anywhere;
+}
+.rn-delete-dialog::backdrop { background: rgb(0 0 0 / 25%); }
+.rn-delete-dialog h2 { font-size: 18px; margin: 0 0 14px; }
+.rn-delete-dialog section { background: var(--hover); padding: 10px 12px; border-radius: 7px; }
+.rn-delete-dialog section p {
+  margin: 4px 0 0;
+  max-height: min(6em, 24vh);
+  white-space: pre-wrap;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.rn-delete-dialog small, .rn-delete-dialog > p { color: var(--secondary); }
+.rn-delete-dialog [role=alert] { color: light-dark(#b32121, #ff9494); }
+.rn-delete-dialog footer { margin-top: 20px; display: flex; justify-content: end; gap: 8px; flex-wrap: wrap; }
+.rn-delete-dialog button {
+  padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px;
+  font: inherit; background: var(--workspace); color: inherit;
+}
+.rn-delete-dialog button:enabled { cursor: pointer; }
+.rn-delete-dialog button:enabled:hover { background: var(--hover); }
+.rn-delete-dialog button:last-child { background: #b32121; color: white; border-color: transparent; }
+.rn-delete-dialog button:last-child:enabled:hover { background: #971b1b; }
+.rn-delete-dialog button:disabled { opacity: .5; }

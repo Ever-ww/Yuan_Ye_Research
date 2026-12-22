@@ -30,12 +30,15 @@ class NoteDiagnostics(unittest.TestCase):
                           rects=[dict(x=.1, y=.1, w=.2, h=.1, page=1)], quote="secret-quote", text="secret-content")
             with worker_logging("note"):
                 plugin.on_app_startup()
-                plugin._selections("a" * 32, draft)
+                saved = plugin._selections("a" * 32, draft)
                 plugin._selections("a" * 32)
+                plugin._selections("a" * 32, remove=saved)
             raw = next(Path(tmp).glob("note-*.jsonl")).read_text(encoding="utf8")
             self.assertNotIn("secret", raw)
             self.assertNotIn("a" * 32, raw)
+            self.assertNotIn("b" * 32, raw)
             items = {event["event"]: event for event in map(json.loads, raw.splitlines())}
             self.assertTrue(items["vault.startup.done"]["firstRun"])
             self.assertFalse(items["selection.save.done"]["editing"])
             self.assertEqual(items["selection.load.done"]["count"], 1)
+            self.assertIn("selection.delete.done", items)
