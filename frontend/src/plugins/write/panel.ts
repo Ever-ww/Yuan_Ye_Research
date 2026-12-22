@@ -12,7 +12,6 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
     root = div('ww ww-root', tabs, views)
   container.append(root)
   const sheet = div('ww-library')
-  tabs.dataset.guide = 'write-library'
   tabs.addEventListener('click', () => clearSample(views))
   views.append(sheet)
   const opened = new Map<string, Session>()
@@ -50,6 +49,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
       },
       true,
     )
+    home.dataset.guide = 'write-library'
     home.classList.toggle('active', !id)
     tabs.replaceChildren(home)
     for (const [key, tab] of opened) {
@@ -110,10 +110,9 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
     }
     activate(opened.has(preferred) ? preferred : '')
   })
-  tabs.append(
-    button('项目库', FolderClosed, () => library.load(), true, 'active'),
-    button('新建项目', Plus, library.create),
-  )
+  const initialHome = button('项目库', FolderClosed, () => library.load(), true, 'active')
+  initialHome.dataset.guide = 'write-library'
+  tabs.append(initialHome, button('新建项目', Plus, library.create))
   const leave = (ev: BeforeUnloadEvent) => {
     if ([...opened.values()].some((s) => s.dirty() || s.busy() || s.hasDraft())) {
       ev.preventDefault()

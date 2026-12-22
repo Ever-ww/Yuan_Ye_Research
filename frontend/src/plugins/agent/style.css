@@ -113,6 +113,29 @@
   background: var(--foreground);
   color: var(--workspace);
 }
+.orca-official-status { color: var(--secondary); line-height: 1.6; }
+.orca-transfer { display: grid; gap: 8px; min-width: 0; }
+.orca-transfer > div, .orca-pair-wait {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  font-size: 13px; line-height: 1.6;
+}
+.orca-transfer > div { justify-content: space-between; }
+.orca-transfer span + span, .orca-time { color: var(--secondary); font-variant-numeric: tabular-nums; }
+.orca-transfer progress { width: 100%; height: 8px; accent-color: var(--selected-ink); }
+.orca-pair .orca-pair-action[aria-busy=true] { opacity: 1; cursor: wait; }
+.orca-pair-action[aria-busy=true] svg { display: none; }
+.orca-status[data-operation]:not([data-operation=download]) .orca-status-title::before,
+.orca-pair-action[aria-busy=true]::before {
+  content: ''; display: inline-block; vertical-align: -2px;
+  width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: orca-busy .8s linear infinite;
+}
+.orca-status .orca-status-title::before { margin-right: 8px; }
+@keyframes orca-busy { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .orca-panel .orca-status[data-operation] .orca-status-title::before,
+  .orca-panel .orca-pair-action[aria-busy=true]::before { animation: none; }
+}
 .orca-primary:hover { opacity: .85; }
 .orca-retry:hover { background: var(--hover); }
 @media (max-width: 420px) {

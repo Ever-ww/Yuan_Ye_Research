@@ -62,6 +62,15 @@ test('Write 引导只在手动确认后编译示例，关闭后恢复项目库�
   })
   const guide = page.getByRole('dialog', { name: '入门引导', exact: true })
   const step = title => guide.getByText(title, { exact: true }).waitFor()
+  const navigate = name => guide.getByRole('button', { name, exact: true }).click()
+  const pointsTo = id => page.waitForFunction(id => {
+    const control = document.querySelector('[data-guide="' + id + '"]')
+    const ring = document.querySelector('.yy-tour-ring:not([hidden])')
+    if (!control || !ring) return false
+    const box = control.getBoundingClientRect(), rect = ring.getBoundingClientRect()
+    return Math.abs(box.x - rect.x) <= 6 && Math.abs(box.y - rect.y) <= 6 &&
+      Math.abs(box.width - rect.width) <= 11 && Math.abs(box.height - rect.height) <= 11
+  }, id)
   async function checkLayout(label) {
     for (const width of [320, 390, 1280]) {
       await page.setViewportSize({ width, height: 780 })
@@ -87,6 +96,42 @@ test('Write 引导只在手动确认后编译示例，关闭后恢复项目库�
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/index.html?plugin=write')
   await step('在项目库开始写作')
+  await pointsTo('write-example')
+  // Reading the guide without opening a sample must never target or compile
+  // a project. Opening the sample from a later step keeps that step active.
+  for (const title of ['找到论文的入口', '选择本机编译器', '生成第一份 PDF', '把模板保存到本机']) {
+    await navigate('下一步')
+    await step(title)
+    await pointsTo('write-example')
+    await button('打开示例论文').waitFor()
+  }
+  await navigate('上一步')
+  await step('生成第一份 PDF')
+  assert.equal(await page.locator('.ww-sample').count(), 0)
+  await button('打开示例论文').click()
+  await pointsTo('write-try-compile')
+  await step('生成第一份 PDF')
+  // An asynchronous completion from another project must not advance this guide.
+  await page.locator('.ww-library').evaluate(el => el.dispatchEvent(new CustomEvent('write:compiled', {bubbles:true})))
+  await step('生成第一份 PDF')
+  assert.deepEqual(posts, [])
+  await button('关闭示例').click()
+  await pointsTo('write-example')
+  await step('生成第一份 PDF')
+  await navigate('上一步')
+  await step('选择本机编译器')
+  await button('示例论文').click()
+  await pointsTo('write-engine')
+  await step('选择本机编译器')
+  await navigate('上一步')
+  await pointsTo('write-source-files')
+  await navigate('上一步')
+  await step('从当前示例开始')
+  await pointsTo('write-source-files')
+  assert.equal(await button('打开示例论文').count(), 0)
+  await button('关闭示例').click()
+  await step('在项目库开始写作')
+  await pointsTo('write-example')
   await button('打开示例论文').click()
   await step('找到论文的入口')
   await button('sections/analysis.tex').click()

@@ -1,6 +1,7 @@
 import icon from './icon.svg?url'
 import './style.css'
 import { mountPairing } from './pairing'
+import { downloadMeter } from './progress'
 import { orcaWeb, serviceChanged, submitAction, type Operation, type OrcaStatus } from './service'
 
 const labels = { start: '启动 Orca 后台', download: '下载 Orca', install: '安装 Orca' }
@@ -30,6 +31,7 @@ export function mount(container: HTMLElement): () => void {
           <span role="alert"></span>
           <a href="https://orca.dev/download" target="_blank" rel="noreferrer" hidden>前往官网下载</a>
         </div>
+        <span class="orca-official-status" role="status" hidden>已请求打开 Orca 官网，请在新标签页中继续。若未打开，请检查浏览器的弹窗设置。</span>
         <div class="orca-actions" hidden>
           <button type="button" class="orca-retry">重新检测</button>
           <button type="button" class="orca-primary" data-guide="agent-start" hidden></button>
@@ -42,7 +44,11 @@ export function mount(container: HTMLElement): () => void {
   const detail = panel.querySelector<HTMLElement>('.orca-status-detail')!
   const errorBox = panel.querySelector<HTMLElement>('.orca-error')!
   const errorText = errorBox.querySelector('span')!
+  const meter = downloadMeter()
+  errorBox.before(meter.root)
   const official = errorBox.querySelector('a')!
+  const officialStatus = panel.querySelector<HTMLElement>('.orca-official-status')!
+  official.onclick = () => { officialStatus.hidden = false }
   const actions = panel.querySelector<HTMLElement>('.orca-actions')!
   const retry = panel.querySelector<HTMLButtonElement>('.orca-retry')!
   const primary = panel.querySelector<HTMLButtonElement>('.orca-primary')!
@@ -76,6 +82,8 @@ export function mount(container: HTMLElement): () => void {
 
   function show(heading: string, description: string, next?: Action, error?: string) {
     workspace.hidden = true
+    meter.root.hidden = true
+    status.removeAttribute('data-operation')
     if (frame) frame.hidden = true
     status.hidden = false
     if (title.textContent !== heading) title.textContent = heading
@@ -86,14 +94,17 @@ export function mount(container: HTMLElement): () => void {
     if (errorText.textContent !== message) errorText.textContent = message
     errorBox.hidden = !message
     official.hidden = next !== 'download'
+    if (errorBox.hidden || official.hidden) officialStatus.hidden = true
     actions.hidden = false
     primary.hidden = !next
     primary.textContent = next ? labels[next] : ''
   }
 
-  function showProgress(operation: Operation) {
+  function showProgress(operation: Operation, transfer?: OrcaStatus['downloadProgress']) {
     const [heading, description] = progress[operation]
     show(heading, description)
+    status.dataset.operation = operation
+    if (operation === 'download') meter.update(transfer)
     actions.hidden = true
   }
 
@@ -129,7 +140,7 @@ export function mount(container: HTMLElement): () => void {
     } else if (state.available) {
       connect()
     } else if (state.operation) {
-      showProgress(state.operation)
+      showProgress(state.operation, state.downloadProgress)
     } else if (state.running) {
       show('等待 Orca 网页服务', '检测到已打开的 Orca 窗口。服务就绪后将自动连接。如需仅在后台运行，请先退出桌面端。', undefined, state.error)
     } else if (!state.supported) {
@@ -149,7 +160,7 @@ export function mount(container: HTMLElement): () => void {
     request?.abort()
     const current = new AbortController()
     request = current
-    const signal = () => AbortSignal.any([current.signal, AbortSignal.timeout(10000)])
+    const signal = () => AbortSignal.any([current.signal, AbortSignal.timeout(35000)])
     let delay = 5000
     try {
       if (submit) {
@@ -172,7 +183,8 @@ export function mount(container: HTMLElement): () => void {
       if (current.signal.aborted) return
       if (typeof state?.available !== 'boolean') throw new Error('Invalid status result')
       render(state)
-      if (state.operation) delay = 1500
+      if (state.operation === 'download') delay = 700
+      else if (state.operation) delay = 1500
       else if (state.available) delay = 20000
       else if (state.running) delay = 1500
     } catch {

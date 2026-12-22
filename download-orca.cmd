@@ -34,10 +34,17 @@ set "orca_partial=%orca_target%.%RANDOM%-%RANDOM%.part"
 if exist "%orca_partial%" goto :failed
 echo Downloading the Orca Windows installer with its runtime...
 set "orca_url=https://github.com/stablyai/orca/releases/latest/download/%orca_asset%"
-"%SystemRoot%\System32\curl.exe" --disable --fail --location --retry 1 --connect-timeout 15 --speed-limit 1024 --speed-time 60 --max-time 1800 --proto "=https" --proto-redir "=https" --output "%orca_partial%" "%orca_url%"
+rem Only YY's private pipe needs the file name and response headers. No header files on disk.
+set "orca_progress="
+if /i "%~1"=="--for-workspace" if defined YY_ORCA_WATCH_DOWNLOAD (
+    for %%P in ("%orca_partial%") do echo YY_PART %%~nxP
+    set "orca_progress=--silent --dump-header -"
+)
+"%SystemRoot%\System32\curl.exe" --disable %orca_progress% --fail --location --retry 1 --connect-timeout 15 --speed-limit 1024 --speed-time 60 --max-time 1800 --proto "=https" --proto-redir "=https" --output "%orca_partial%" "%orca_url%"
 if not errorlevel 1 goto :downloaded
 
 rem Windows PowerShell also honors the user's system proxy on networks where curl cannot connect.
+if defined orca_progress echo YY_RETRY
 echo Retrying with Windows network settings...
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command ^
     "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue';" ^

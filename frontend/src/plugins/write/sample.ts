@@ -143,7 +143,7 @@ export function showSample(views: HTMLElement) {
         releasePdf = undefined
       }
       status.textContent = '编译通过，已生成 PDF。'
-      announce('write:compiled')
+      announce('write:sample-compiled')
       try {
         const { paper, draw, release, size } = await import('./preview/paper')
         render.signal.throwIfAborted()

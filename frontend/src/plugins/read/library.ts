@@ -1,7 +1,7 @@
 import {
-  ArrowLeft, BookOpen, ChevronDown, ChevronRight, ChevronsLeft, Clock, Ellipsis,
+  ArrowLeft, BookOpen, ChevronDown, ChevronRight, ChevronsLeft, Clock3, Ellipsis,
   FileText, Folder, FolderInput, FolderOpen, FolderPlus, Layers, LayoutGrid,
-  List, PanelLeft, PanelRight, Pencil, RotateCcw, Search, Star, Trash2, Upload, X,
+  List, PanelLeftOpen, PanelRight, Pencil, RotateCcw, Search, Star, Trash2, Upload, X,
   createElement,
 } from 'lucide'
 import { api, type Item } from './api'
@@ -12,6 +12,8 @@ type Icon = Parameters<typeof createElement>[0]
 const locations = { all: '全部文献', recent: '最近阅读', favorite: '已收藏', trash: '回收站' }
 type Location = keyof typeof locations
 const names = new Intl.Collator('zh-CN', { numeric: true })
+const day = new Intl.DateTimeFormat('zh-CN')
+const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') {
   const node = document.createElement(tag)
@@ -45,13 +47,12 @@ function size(bytes: number) {
 
 function date(iso: string) {
   const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return '—'
   const now = new Date()
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const label = at.toDateString() === now.toDateString() ? '今天'
-    : at.toDateString() === yesterday.toDateString() ? '昨天'
-    : `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
-  return `${label} ${pad(at.getHours())}:${pad(at.getMinutes())}`
+  const hhmm = clock.format(at)
+  if (at.toDateString() === now.toDateString()) return '今天 ' + hhmm
+  now.setDate(now.getDate() - 1)
+  return (at.toDateString() === now.toDateString() ? '昨天' : day.format(at)) + ' ' + hhmm
 }
 
 export function createLibrary(container: HTMLElement, open: (item: Item) => void, changed: (items: Item[]) => void) {
@@ -123,7 +124,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     displayDetails()
   }
 
-  const showNav = button('展开文献目录', PanelLeft, () => setNav(true), 'rl-icon rl-open-nav')
+  const showNav = button('展开文献目录', PanelLeftOpen, () => setNav(true), 'rl-icon rl-open-nav')
   const showDetails = button('显示详情', PanelRight, () => setDetails(true), 'rl-icon rl-open-details')
   const hideDetails = button('收起详情', X, () => setDetails(false), 'rl-icon')
   const navHeader = element('div', 'rl-header')
@@ -131,7 +132,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   const locationButton = (key: Location, glyph: Icon) =>
     button(locations[key], glyph, () => navigate(key), 'rl-location')
   const locationsNav = {
-    all: locationButton('all', Layers), recent: locationButton('recent', Clock),
+    all: locationButton('all', Layers), recent: locationButton('recent', Clock3),
     favorite: locationButton('favorite', Star), trash: locationButton('trash', Trash2),
   }
   const folderHeader = element('div', 'rl-folders')
@@ -147,13 +148,15 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   menu.dataset.guide = 'read-file-menu'
   nav.dataset.guide = 'read-folders'
   const folderButton = button('新建文件夹', FolderPlus, () => edit('create'))
-  const removeButton = button('删除', Trash2, () => edit('delete', get(selection)), 'rl-plain')
-  const restoreButton = button('恢复', RotateCcw, () => restore(get(selection)), 'rl-plain')
+  const removeButton = button('删除', Trash2, () => edit('delete', get(selection)))
+  const restoreButton = button('恢复', RotateCcw, () => restore(get(selection)))
   const listButton = button('列表视图', List, () => switchView(false), 'rl-icon')
   const gridButton = button('网格视图', LayoutGrid, () => switchView(true), 'rl-icon')
-  tools.append(uploadButton, folderButton, removeButton, restoreButton, element('div', 'rl-spacer'), listButton, gridButton)
+  const views = element('div', 'rl-views')
+  views.append(listButton, gridButton)
+  tools.append(uploadButton, folderButton, removeButton, restoreButton, views)
   const headings = element('div', 'rl-headings')
-  for (const title of ['名称', '修改时间', '大小']) headings.append(element('span', '', title))
+  for (const title of ['文献名称', '大小', '修改时间']) headings.append(element('span', '', title))
   main.append(header, tools, message, headings, listing, empty, footer)
   root.append(nav, main, info, menu, dialog, picker)
   container.append(root)
@@ -193,7 +196,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
           toggle.dataset.folder = folder.id
           row.append(toggle)
         } else row.append(element('span'))
-        const link = button(folder.name, Folder, () => navigate('all', folder.id))
+        const link = button(folder.name, folder.id === directory ? FolderOpen : Folder, () => navigate('all', folder.id))
         if (folder.id === directory) link.setAttribute('aria-current', 'location')
         link.oncontextmenu = event => contextMenu(event, folder, link)
         row.append(link)
@@ -203,13 +206,12 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     }
     branch(null, 0)
     path.replaceChildren()
-    if (location !== 'all') path.append(element('strong', '', locations[location]))
-    else if (!directory) path.append(element('strong', '', '全部文献'))
+    if (!directory) path.append(element('h2', '', locations[location]))
     else {
       const up = button('上级目录', ArrowLeft, () => navigate('all', get(directory)?.parentId), 'rl-icon')
       path.append(up, button('文献库', null, () => navigate('all')))
       for (const dir of ancestors(get(directory))) {
-        path.append(element('span', '', '/'), dir.id === directory ? element('strong', '', dir.name)
+        path.append(element('span', '', '/'), dir.id === directory ? element('h2', '', dir.name)
           : button(dir.name, null, () => navigate('all', dir.id)))
       }
       path.title = ancestors(get(directory)).map(item => item.name).join(' / ')
@@ -271,7 +273,9 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     const more = element('span', 'rl-more')
     more.title = '更多操作'
     more.append(icon(Ellipsis))
-    row.append(name, element('span', '', date(item.modified)), element('span', '', item.kind === 'pdf' ? size(item.size) : '—'), more)
+    const modified = element('time', '', date(item.modified))
+    modified.dateTime = item.modified
+    row.append(name, element('span', '', item.kind === 'pdf' ? size(item.size) : '—'), modified, more)
     row.onclick = event => {
       select(item, row)
       if (more.contains(event.target as Node)) contextMenu(event, item, row)
@@ -298,8 +302,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     restoreButton.hidden = !trash
     folderButton.disabled = rootFolder.disabled = uploadButton.disabled = !loaded || busy
     removeButton.disabled = restoreButton.disabled = !selection || busy
-    footer.replaceChildren(element('span', '', `${listing.childElementCount} 个项目　·　已选中 ${selection ? 1 : 0} 项`))
-    if (!trash && listing.childElementCount) footer.append(element('span', '', '双击打开'))
+    footer.textContent = `${listing.childElementCount} 项` + (selection ? '　·　已选中 1 项' : '')
   }
 
   function switchView(asGrid: boolean) {
@@ -307,7 +310,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     listButton.setAttribute('aria-pressed', String(!grid))
     gridButton.setAttribute('aria-pressed', String(grid))
     listing.classList.toggle('rl-grid', grid)
-    headings.hidden = grid
+    headings.hidden = grid || listing.hidden
     listing.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
   }
 
@@ -315,6 +318,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     if (directory && (!get(directory) || get(directory)?.deleted)) directory = null
     renderNavigation()
     const shown = matchingItems()
+    headings.hidden = grid || !shown.length
     if (!shown.some(item => item.id === selection)) selection = null
     listing.replaceChildren(...shown.map(fileRow))
     listing.hidden = shown.length === 0
@@ -422,7 +426,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     } else {
       body.append(icon(Folder), element('h2', '', item.name))
       const count = children.get(item.id)?.filter(child => child.deleted === item.deleted).length ?? 0
-      field('包含', `${count} 个项目`)
+      field('包含', `${count} 项`)
       field('修改时间', date(item.modified))
       field('位置', ['文献库', ...ancestors(parent(item)).map(folder => folder.name)].join(' / '))
       body.append(summary)

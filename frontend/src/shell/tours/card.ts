@@ -65,6 +65,7 @@ export function tourCard(o: Options) {
   close.setAttribute('aria-label','关闭引导')
   close.title = '保留进度，可从「设置 → 入门指南」继续'
   const header = element('div','','yt-top')
+  header.title = '拖动引导窗口'
   if (!welcome) {
     header.append(element('strong',o.name), element('span',(index+1)+' / '+count))
   }
@@ -126,9 +127,11 @@ export function tourCard(o: Options) {
       message.textContent = ''
       try {
         await action.run(o.panel)
-        if (card.isConnected) o.next()
+        if (card.isConnected && !action.stay) o.next()
+        else run.disabled = false
       } catch (error) {
         message.textContent = error instanceof Error ? error.message : '暂时无法打开，请稍后再试。'
+        main.scrollTop = main.scrollHeight
         run.disabled = false
       }
     },'yt-primary')
@@ -136,6 +139,8 @@ export function tourCard(o: Options) {
   }
   footer.append(actions)
   card.append(header,main,footer)
+  // Clicking the coachmark must not dismiss a plugin's open chooser under it.
+  card.addEventListener('pointerdown',event=>event.stopPropagation())
   // Do not collapse a PDF selection or take focus out of a working editor.
   card.addEventListener('mousedown',event=>{
     if ((event.target as HTMLElement).closest('button')) event.preventDefault()

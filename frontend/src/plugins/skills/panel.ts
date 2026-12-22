@@ -28,6 +28,7 @@ export function mount(host:HTMLElement, lifecycle:PluginLifecycle = {}) {
   const upload = btn('导入',()=>importer(pane,changed),Import)
   sync.status.dataset.guide = 'skills-index'
   sync.supplement.dataset.guide = 'skills-supplement'
+  discover.dataset.guide = 'skills-discover'
   downloaded.dataset.guide = 'skills-downloaded'
   bot.dataset.guide = 'skills-assistant'
   query.dataset.guide = 'skills-search'

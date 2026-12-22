@@ -128,6 +128,22 @@ test('退出时终止未签发的配对并丢弃迟到的链接', async () => {
   }
 })
 
+test('配对超时按阶段返回可操作的提示，既不自动重试也不回传异常文本', async () => {
+  for (const [code, pattern] of [
+    ['pair-check-timeout', /配对前安全检查.*还没有申请/],
+    ['pair-command-timeout', /未及时返回配对结果/],
+    ['pair-recheck-timeout', /配对后安全复核.*未向浏览器交付/],
+  ]) {
+    const { request, calls } = fixture({ pair: async () => { throw Object.assign(new Error(offer()), { code }) } })
+    const { status, body } = await request()
+    assert.equal(status, 504)
+    assert.equal(body.code, code)
+    assert.match(body.error, pattern)
+    assert.doesNotMatch(JSON.stringify(body), /orca:\/\/pair|deviceToken/)
+    assert.deepEqual(calls, ['pair'])
+  }
+})
+
 test('配对结果必须是本机有效运行时链接，异常和状态不外泄 CLI 输出', async () => {
   const invalidLinks = [
     'not-an-offer', 'orca://pair?code=invalid', offer().replace('orca:', 'https:'),

@@ -21,7 +21,7 @@ export interface Group {
   trigger?:string
 }
 
-const shown = (el?: HTMLElement | null) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
+const shown = (el: HTMLElement) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
 const modal = () => [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1)
 function findTarget(panel:HTMLElement, target?:TourStep['target']) {
   const dialog = modal()
@@ -116,7 +116,9 @@ export function createTours(host:Host) {
     }
     function display(direction:number) {
       cleanup()
-      const step = steps[index]
+      const base = steps[index]
+      const alternate = base.alternate?.when(panel)
+      const step = alternate ? {...base,...base.alternate} : base
       const skip = () => mode==='auto' && direction >= 0 && step.skip?.(panel)
       if (skip()) {
         if (++index < steps.length) return display(1)
@@ -125,7 +127,7 @@ export function createTours(host:Host) {
       }
       save('active')
       const special = key==='global' && (step.id==='welcome'||step.id==='choose') ? step.id : undefined
-      const scene = key === 'workflow' ? workflow[index] : undefined
+      const scene = key === 'workflow' ? workflow.find(item=>item.id === step.id) : undefined
       const pause = () => finish('paused')
       const next = () => navigate(1)
       const card = tourCard({
@@ -143,6 +145,7 @@ export function createTours(host:Host) {
       let presented = false
       const sync = () => {
         if (signal.aborted) return
+        if (base.alternate?.when(panel) !== alternate) return display(direction)
         if (skip()) return next()
         const target = findTarget(panel,step.target)
         const dialog = modal()
@@ -152,9 +155,7 @@ export function createTours(host:Host) {
           card.closest<HTMLElement>('.yy-tour-layer')?.remove()
           return
         }
-        const nav = plugin ? document.querySelector<HTMLElement>('nav [data-plugin="'+CSS.escape(plugin.id)+'"]') : null
-        const anchor = target ?? (step.target && shown(nav) ? nav : null)
-        light.show(anchor,dialog || document.body)
+        light.show(target,dialog || document.body)
         if (!presented && !window.getSelection()?.toString() && !document.activeElement?.matches('input, textarea, [contenteditable]')) {
           card.focus({preventScroll:true})
         }
@@ -250,7 +251,9 @@ export function createTours(host:Host) {
       })) schedule()
     })
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,
-      attributeFilter:['open','hidden','data-guide','data-ready','aria-expanded']})
+      attributeFilter:['open','hidden','data-guide','data-ready','aria-expanded','aria-pressed']})
+    // Responsive rules can hide a target without mutating its DOM attributes.
+    window.addEventListener('resize',()=>{ if (current) schedule() })
     document.addEventListener('yy:panel-mounted',schedule)
     window.addEventListener('storage',ev=>{
       if (ev.key!==progressKey && ev.key!==null) return

@@ -21,6 +21,7 @@ export function splitNote(container: HTMLElement) {
   separator.setAttribute('aria-orientation', 'vertical')
   separator.title = '拖动调整小记宽度，双击恢复默认'
   const close = tool('收起小记', PanelLeftClose)
+  close.dataset.guide = 'note-collapse'
   const open = tool('展开小记', PanelLeftOpen)
   open.dataset.guide = 'note-expand'
   open.className = 'yn-expand'

@@ -12,6 +12,10 @@ export function mountPairing(container: HTMLElement, navigate: (url: string) => 
     <div class="orca-pair-copy" id="orca-pair-guide">
       <strong>首次连接或换了浏览器？<span>无需填写下方表单</span></strong>
       <span>点击「连接本机 Orca」会刷新 Agent，并允许此浏览器在本机执行命令。</span>
+      <div class="orca-pair-wait" hidden>
+        <span role="status">正在核对 Orca 签名和本机连接，请稍候。</span>
+        <span class="orca-time" aria-hidden="true"></span>
+      </div>
       <p role="alert" hidden></p>
     </div>
     <button type="button" class="orca-pair-action" data-guide="agent-connect" aria-describedby="orca-pair-guide">
@@ -25,6 +29,9 @@ export function mountPairing(container: HTMLElement, navigate: (url: string) => 
     </button>`
   const [connect, hide] = bar.querySelectorAll('button')
   const label = connect.querySelector('span')!
+  const wait = bar.querySelector<HTMLElement>('.orca-pair-wait')!
+  const elapsed = wait.querySelector<HTMLElement>('.orca-time')!
+  const intro = bar.querySelector<HTMLElement>('.orca-pair-copy > span')!
   const error = bar.querySelector('p')!
   let pending: AbortController | undefined
   let inView = false
@@ -65,6 +72,9 @@ export function mountPairing(container: HTMLElement, navigate: (url: string) => 
     bar.hidden = !pending && !pairHint.visible
     if (bar.hidden) error.hidden = true
     connect.disabled = hide.disabled = !!pending
+    intro.hidden = !!pending
+    wait.hidden = !pending
+    connect.setAttribute('aria-busy', String(!!pending))
     label.textContent = pending ? '正在连接…' : '连接本机 Orca'
     scheduleHide()
   }
@@ -73,11 +83,17 @@ export function mountPairing(container: HTMLElement, navigate: (url: string) => 
     if (pending || bar.hidden) return
     error.hidden = true
     const controller = pending = new AbortController()
+    const started = performance.now()
+    elapsed.textContent = ''
+    const timer = window.setInterval(() => {
+      elapsed.textContent = '已等待 ' + Math.floor((performance.now() - started) / 1000) + ' 秒'
+    }, 1000)
     render()
     try {
       const response = await fetch('/api/orca/pair', {
         method: 'POST', headers: { 'X-YY-Action': '1' }, cache: 'no-store', redirect: 'error',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(40000)]),
+        // Allow for both Windows checks (30 s each), CLI (12 s) and the web probe.
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(85000)]),
       })
       const result = await response.json().catch(() => null)
       if (controller.signal.aborted) return
@@ -100,6 +116,7 @@ export function mountPairing(container: HTMLElement, navigate: (url: string) => 
       error.textContent = '未能确认配对结果。请检查本机服务后重试，或使用下方的手动配对。'
       error.hidden = false
     } finally {
+      window.clearInterval(timer)
       pending = undefined
       render()
     }

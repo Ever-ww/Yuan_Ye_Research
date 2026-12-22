@@ -14,8 +14,12 @@ export const guide = {
   setup,
   steps:[
     {...setup, id:'start', title:'准备 Orca 服务', advance:'agent:ready', skip:online,
+      alternate:{when:online, title:'Orca 服务已就绪', target:'agent-connect', next:'下一步',
+        body:'本机 Orca 网页已打开。下一步查看浏览器连接方式。'},
       body:'使用下方的本机检测结果。Windows 可直接下载、安装并启动 Orca 后台。未配置时也可以先熟悉其他工作区。'},
     {id:'pair', title:'让这个浏览器连接 Orca', target:'agent-connect', advance:'agent:paired', skip:setup.skip,
+      alternate:{when:panel=>!online(panel), target:['agent-start','agent-status'],
+        body:'本机服务就绪后，顶部会提供连接按钮。可以先按提示准备 Orca，也可以直接看下一步。'},
       body:'已连接就直接继续。需要配对时点击「连接本机 Orca」，只授权自己的浏览器。提示隐藏后可从「插件 → Agent」重新显示。'},
     {id:'environment',title:'检查智能体环境',target:'shell-settings',advance:'click',
       body:'打开设置，选择 Agent 查看可用的 Harness。未找到时用「打开 Orca 桌面端」核对启动命令，并按对应智能体的提示登录。',

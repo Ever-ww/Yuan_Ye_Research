@@ -48,6 +48,7 @@ export function mountChat(root: HTMLElement, onSearch: Search) {
   const fresh = tool('新对话',SquarePen)
   const settings = tool('小技设置',Settings2)
   const collapse = tool('收起小技',PanelLeftClose)
+  collapse.dataset.guide = 'skills-collapse'
   fresh.className = 'yn-new'
   settings.onclick = () => openPluginSettings(root, 'skills','xiaoji')
   collapse.onclick = () => root.dispatchEvent(new CustomEvent('yy-skills-collapse',{bubbles:true}))

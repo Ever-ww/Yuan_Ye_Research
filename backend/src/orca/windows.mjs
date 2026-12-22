@@ -1,4 +1,7 @@
-import { execFile, fork } from 'node:child_process'
+import { execFile, fork, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { lstat } from 'node:fs/promises'
+import { createInterface } from 'node:readline'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +18,12 @@ const record = join(cache, 'orca-serve.instance')
 const validInstance = /^[1-9]\d{0,9}-\d{18,19}$/
 let volatileInstance
 let owner
+const pairCheckMs = 30000
+export const pairTimeouts = Object.freeze({
+  'pair-check-timeout': `配对前安全检查超过 ${pairCheckMs / 1000} 秒，还没有申请配对。请稍后重试。`,
+  'pair-command-timeout': 'Orca 未及时返回配对结果。请检查本机服务后再尝试连接。',
+  'pair-recheck-timeout': `配对后安全复核超过 ${pairCheckMs / 1000} 秒，未向浏览器交付链接。请稍后重新连接。`,
+})
 const messages = {
   unsupported: '仅支持 Windows x64 和 ARM64。',
   'detect-failed': '检测 Orca 失败，请检查 Windows PowerShell 是否可用。',
@@ -22,6 +31,7 @@ const messages = {
   'not-installed': '未找到 Orca，请重新检测。',
   'invalid-executable': '无法验证 Orca 程序的数字签名，请检查安装来源。',
   'unverified-listener': '未能确认本机 6768 端口由已安装的 Orca 提供，请检查运行状态。',
+  ...pairTimeouts,
   'pair-failed': '未能取得本机 Orca 访问链接，请检查 Orca 版本及运行状态，或使用手动配对。',
   'desktop-failed': '无法打开 Orca 桌面端，请从 Windows 开始菜单打开 Orca。',
   'start-failed': '无法启动 Orca 后台服务。请检查程序权限并重新检测。',
@@ -36,7 +46,7 @@ function failure(code) {
   return Object.assign(new Error(messages[code]), { code })
 }
 
-async function invoke(action, instance) {
+async function invoke(action, instance, timeoutCode = 'pair-check-timeout') {
   if (process.platform !== 'win32') throw failure('unsupported')
   const powershell = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   // A PowerShell 7 parent can point Windows PowerShell 5.1 at incompatible
@@ -46,7 +56,7 @@ async function invoke(action, instance) {
     const { stdout } = await run(powershell, [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper, '-Action', action,
       ...(instance ? ['-Instance', instance] : []),
-    ], { ...options, env, timeout: ({ install: 0, release: 50000, 'pair-target': 8500 })[action] ?? 30000 })
+    ], { ...options, env, timeout: ({ install: 0, release: 50000, 'pair-target': pairCheckMs })[action] ?? 30000 })
     if (action === 'detect' || action === 'info' || action === 'pair-target') return JSON.parse(stdout)
     if (action === 'start') return stdout.trim()
   } catch (error) {
@@ -55,7 +65,7 @@ async function invoke(action, instance) {
       15: 'access-denied', 16: 'not-managed', 17: 'stop-failed', 18: 'unverified-listener',
     }[error.code]
     if (action === 'release') throw failure(code ?? 'stop-failed')
-    if (action === 'pair-target') throw failure(code ?? 'unverified-listener')
+    if (action === 'pair-target') throw failure(error.killed ? timeoutCode : code ?? 'unverified-listener')
     throw failure(code ?? (action === 'verify' || action === 'info' ? 'detect-failed' : action + '-failed'))
   }
 }
@@ -81,8 +91,10 @@ export async function verifiedOrcaTarget() {
   return target
 }
 
-export async function pairOrca() {
+export async function pairOrca(canIssue = () => true) {
   const target = await verifiedOrcaTarget()
+  // Signature checks can take several seconds. Do not mint an offer for a departed browser.
+  if (!canIssue()) throw failure('pair-failed')
   let url
   try {
     // Use the signed native companion, never PATH, a shell, or a link supplied by the web client.
@@ -91,17 +103,17 @@ export async function pairOrca() {
       !/^(NODE_OPTIONS|NODE_PATH|ELECTRON_RUN_AS_NODE|ORCA_ENVIRONMENT|ORCA_PAIRING_CODE)$/i.test(name)))
     const { stdout } = await run(target.launcher, [
       'pair', '--environment', 'local', '--address', '127.0.0.1', '--json',
-    ], { ...options, env, timeout: 8000, maxBuffer: 65536 })
+    ], { ...options, env, timeout: 12000, maxBuffer: 65536 })
     const { ok, result } = JSON.parse(stdout)
     if (ok !== true || result?.available !== true || result.scope !== 'runtime' ||
         result.endpoint !== 'ws://127.0.0.1:6768' || typeof result.pairingUrl !== 'string' ||
         !/^orca:\/\/pair\?code=[A-Za-z0-9_-]+={0,2}$/.test(result.pairingUrl)) throw failure('pair-failed')
     url = result.pairingUrl
-  } catch {
+  } catch (error) {
     // Never pass through execFile's exception: both output streams may contain credentials.
-    throw failure('pair-failed')
+    throw failure(error.killed ? 'pair-command-timeout' : 'pair-failed')
   }
-  const current = await invoke('pair-target')
+  const current = await invoke('pair-target', undefined, 'pair-recheck-timeout')
   if (current?.instance !== target.instance || current.launcher !== target.launcher) {
     throw failure('unverified-listener')
   }
@@ -250,7 +262,63 @@ export function stopOwnedOrca(expected) {
   return stopInstance(expected, true)
 }
 
-export async function downloadOrca() {
+// Measure only this invocation's random partial file. The locations in GitHub
+// redirects can contain signed URLs: consume lines in memory and keep only the
+// positive Content-Length of the final 200 response. Never log the pipe.
+async function transferInstaller(report) {
+  const child = spawn(join(system, 'cmd.exe'), ['/d', '/c', '.\\download-orca.cmd', '--for-workspace'], {
+    ...options, env: { ...process.env, YY_ORCA_WATCH_DOWNLOAD: '1' }, stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+  let partial, successful, sampling = false
+  let progress = { phase: 'downloading', received: 0, total: null }
+  report(progress)
+  lines.on('line', line => {
+    const file = /^YY_PART ((?:YY-\d+-\d+-)?orca-windows-setup(?:-arm64)?\.exe\.\d+-\d+\.part)$/.exec(line)
+    if (file && !partial && process.env.USERPROFILE) {
+      partial = join(process.env.USERPROFILE, 'Downloads', file[1])
+    } else if (line === 'YY_RETRY' || /^HTTP\/[\d.]+ \d{3}\b/i.test(line)) {
+      successful = /^HTTP\/[\d.]+ 200\b/i.test(line)
+      progress = { phase: line === 'YY_RETRY' ? 'retrying' : 'downloading', received: 0, total: null }
+      report(progress)
+    } else if (successful && /^content-length:\s*\d+\s*$/i.test(line)) {
+      const size = Number(line.slice(line.indexOf(':') + 1))
+      if (Number.isSafeInteger(size) && size > 0) {
+        progress.total = size
+        report(progress)
+      }
+    }
+  })
+  const timer = setInterval(async () => {
+    if (!partial || sampling) return
+    const current = progress
+    sampling = true
+    // The partial file may not exist yet or may already have been renamed.
+    const stat = await lstat(partial).catch(() => null)
+    sampling = false
+    if (current === progress && stat?.isFile()) {
+      current.received = stat.size
+      if (stat.size > 0) current.phase = 'downloading'
+      report(current)
+    }
+  }, 400)
+  let completed
+  try {
+    const [code] = await once(child, 'close')
+    if (code !== 0) throw failure('download-failed')
+    completed = progress
+  } finally {
+    clearInterval(timer)
+    lines.close()
+    progress = null
+  }
+  // The final write and rename can occur between samples. Read the completed
+  // size even for a chunked response.
+  const file = partial && await lstat(partial.replace(/\.\d+-\d+\.part$/, '')).catch(() => null)
+  report({ phase: 'verifying', received: file?.isFile() ? file.size : completed.received, total: completed.total })
+}
+
+export async function downloadOrca(report = () => {}) {
   try {
     await invoke('verify')
     return
@@ -259,7 +327,7 @@ export async function downloadOrca() {
   }
   // Keep the batch command constant, including when the project path contains spaces.
   try {
-    await run(join(system, 'cmd.exe'), ['/d', '/c', '.\\download-orca.cmd', '--for-workspace'], options)
+    await transferInstaller(report)
   } catch {
     throw failure('download-failed')
   }

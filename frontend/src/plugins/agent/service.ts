@@ -9,6 +9,11 @@ export interface OrcaStatus {
   downloaded: boolean
   supported: boolean
   operation: Operation | null
+  downloadProgress?: {
+    phase: 'preparing' | 'downloading' | 'retrying' | 'verifying'
+    received: number
+    total: number | null
+  }
   error?: string
   canStop?: boolean
   ownedBySession?: boolean

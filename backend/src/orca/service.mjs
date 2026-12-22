@@ -4,7 +4,7 @@ import { diagnose } from '../yy/diagnostics.mjs'
 import { inspectAgentCommands } from './agent-diagnostics.mjs'
 import {
   detectOrca, downloadOrca, getOrcaDesktopInfo, identifyOrca, installOrca, openOrcaDesktop, startOrca, stopOrca,
-  stopOwnedOrca, pairOrca,
+  stopOwnedOrca, pairOrca, pairTimeouts,
 } from './windows.mjs'
 
 const actions = { start: startOrca, download: downloadOrca, install: installOrca, stop: stopOrca }
@@ -59,6 +59,7 @@ export function createOrcaService({
   let stopError = false
   let pendingScan
   let transferState
+  let downloadProgress
   let pendingDiagnostics
   let openingDesktop = false
   let pairing = false
@@ -130,6 +131,7 @@ export function createOrcaService({
     const started = Date.now()
     diagnose('orca', 'operation.start', { action })
     operation = action
+    if (action === 'download') downloadProgress = { phase: 'preparing', received: 0, total: null }
     target = instance
     displayedInstance = undefined
     error = undefined
@@ -174,7 +176,16 @@ export function createOrcaService({
         }
       } else {
         transferState = state
-        await commands[step]()
+        if (step === 'download') {
+          // Only this task's measurements belong in its public status. Never
+          // copy child process output, request headers or local paths.
+          const current = downloadProgress
+          await commands.download(({ phase, received, total }) => {
+            Object.assign(current, { phase, received, total })
+          })
+        } else {
+          await commands.install()
+        }
       }
     } catch (cause) {
       if (signal.aborted) return
@@ -188,6 +199,7 @@ export function createOrcaService({
         ok: !error && !signal.aborted, owned: !!owned, aborted: signal.aborted }, error ? 'error' : 'info')
       processChange = undefined
       transferState = undefined
+      downloadProgress = undefined
       target = undefined
       operation = null
     }
@@ -218,7 +230,7 @@ export function createOrcaService({
             if (owned?.id === displayedInstance && !owned.stopping) management.ownedBySession = true
           }
         }
-        return reply(response, 200, { ...state, ...management, operation, error })
+        return reply(response, 200, { ...state, ...management, operation, downloadProgress, error })
       } catch (cause) {
         diagnose('orca', 'status.error', { error: cause }, 'error')
         if (cause.code === 'access-denied') {
@@ -258,7 +270,7 @@ export function createOrcaService({
         if (!await probe()) return reply(response, 409, { error: '请先启动本机 Orca，等待网页就绪。' })
         if (response.destroyed) return
         if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
-        const offer = await pair()
+        const offer = await pair(() => !signal.aborted && !response.destroyed)
         if (response.destroyed) return
         if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
         if (!validLocalPairing(offer)) {
@@ -270,6 +282,9 @@ export function createOrcaService({
       } catch (cause) {
         diagnose('orca', 'pair.error', { error: cause }, 'error')
         if (response.destroyed) return
+        if (Object.hasOwn(pairTimeouts, cause?.code)) {
+          return reply(response, 504, { code: cause.code, error: pairTimeouts[cause.code] })
+        }
         const problem = desktopErrors.get(cause?.code) ??
           '无法完成本机配对。请确认 YY 和 Orca 由同一 Windows 账户运行，也可以在下方使用访问链接。'
         return reply(response, 503, { error: problem })

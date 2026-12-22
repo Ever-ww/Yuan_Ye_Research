@@ -92,6 +92,7 @@ export function openDetail(root:HTMLElement, item:Skill, back:()=>void, changed:
   const life = new AbortController(), {signal} = life
   const endpoint = 'catalog/'+encodeURIComponent(item.id)
   const go = btn('科研 Skill 广场',back,ArrowLeft,'plain')
+  go.dataset.guide = 'skills-back'
   const actions = box('sk-row sk-downloads')
   const head = box('sk-row sk-top',go,el('span','sk-muted','/'),el('strong','sk-crumb',packageTitle(item)),box('sk-fill'),actions)
   const single = (skill:Skill) => importer(root,changed,{skill})

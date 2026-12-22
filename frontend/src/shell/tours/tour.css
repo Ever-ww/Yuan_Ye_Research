@@ -7,7 +7,8 @@
 }
 .yy-tour-layer::backdrop {background:transparent;pointer-events:none}
 .yy-tour-layer [hidden] { display:none!important }
-.yy-tour-layer.yy-tour-center { background:var(--yt-shade); pointer-events:auto }
+.yy-tour-layer.yy-tour-center { background:var(--yt-shade) }
+.yy-tour-layer.yy-tour-center:has(.yt-large) { pointer-events:auto }
 .yy-tour-ring,.yy-tour-arrow,.yy-tour-card {position:fixed}
 .yy-tour-ring {
   border:2px solid var(--focus); border-radius:11px;
@@ -20,6 +21,7 @@
 .yy-tour-card {
   pointer-events:auto; background:var(--workspace); color:var(--foreground); isolation:isolate;
   border-radius:15px; box-shadow:0 12px 45px #06102926,0 1px 7px #06102912;
+  display:flex; flex-direction:column;
   outline:1px solid var(--line); padding:21px 23px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
   text-align:left; font:inherit; overflow-wrap:anywhere;
 }
@@ -38,6 +40,10 @@
 .yy-tour-card .yt-quiet {padding-inline:6px}
 .yy-tour-card .yt-close {width:30px; min-height:30px; margin:-4px -6px -4px auto; font-size:22px;line-height:1;padding:0}
 .yt-top {display:flex;align-items:center;gap:10px;color:var(--secondary);font-size:13px}
+.yy-tour-card .yt-top, .yy-tour-card footer { flex:none }
+.yy-tour-card .yt-top { cursor:grab; touch-action:none; user-select:none }
+.yy-tour-card .yt-top:active { cursor:grabbing }
+.yy-tour-card .yt-main { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin }
 .yt-top strong {color:var(--focus);font-size:14px;font-weight:600}
 .yy-tour-card h2 {font-size:21px; font-weight:650; letter-spacing:-.02em; line-height:1.35; margin:12px 0 9px}
 .yy-tour-card .yt-main>p {color:var(--secondary);line-height:1.75;font-size:14px}
@@ -51,7 +57,7 @@
 .yt-large {padding:22px 30px 24px}
 .yt-large h2 {font-size:25px;margin-top:14px}
 .yt-welcome .yt-main {text-align:center}
-.yt-welcome .yt-top {position:absolute;right:25px;top:22px}
+.yt-welcome .yt-top {position:absolute;left:25px;right:25px;top:22px}
 .yt-welcome .yt-hero {width:186px;height:114px;max-height:18vh;object-fit:contain;margin:3px auto 0}
 .yt-welcome h2 {display:flex;align-items:center;justify-content:center;gap:10px;font-size:clamp(20px,3.4vw,30px);margin:7px 0}
 .yt-welcome h2 img {width:31px;height:31px;object-fit:cover;border-radius:7px}
@@ -112,6 +118,11 @@
   .yt-dots {display:none}
   .yt-actions {gap:5px}
   .yt-menu button {padding:6px 9px;font-size:13px}
+}
+@media(max-height:320px) {
+  .yy-tour-card {padding:9px 12px}
+  .yy-tour-card footer {margin-top:6px; padding-top:4px;gap:4px}
+  .yy-tour-card :is(button,.yt-quiet) {min-height:30px; padding:4px}
 }
 @media(forced-colors:active) {
   .yt-menu input {appearance:auto}

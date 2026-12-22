@@ -592,12 +592,21 @@ export function createReader(
   })
 
   const notes = createAnnotations(item, scroller, stack, n => sheets[n - 1]?.element, notice, signal, highlights, paperNotes,
-    () => showIndex(false), sample?.annotations)
+    () => showIndex(false), clearHighlightSelection, sample?.annotations)
   let dragging = false
   let selectionTimer = 0
   let lastRange: StaticRange | undefined
   function cancelPendingSelection() {
     window.clearTimeout(selectionTimer)
+  }
+  function clearHighlightSelection() {
+    // A rapid re-selection of the same passage can coalesce with the clear
+    // into one selectionchange event. Invalidate the old range immediately.
+    const selection = window.getSelection()
+    if (!selection || !stack.contains(selection.anchorNode)) return
+    cancelPendingSelection()
+    lastRange = undefined
+    selection.removeAllRanges()
   }
   function currentRange() {
     if (!canCopy || dragging || document.hidden) return

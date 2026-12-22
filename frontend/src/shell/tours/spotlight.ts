@@ -13,6 +13,24 @@ export function spotlight(card: HTMLElement) {
   let frame = 0
   const controller = new AbortController()
   const signal = controller.signal
+  let manual: {x:number; y:number} | undefined
+  let drag: {pointer:number; dx:number; dy:number} | undefined
+  const handle = card.querySelector<HTMLElement>('.yt-top')!
+  handle.addEventListener('pointerdown', event=>{
+    if (drag || !event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')) return
+    event.preventDefault()
+    const rect = card.getBoundingClientRect()
+    drag = {pointer:event.pointerId, dx:event.clientX-rect.left, dy:event.clientY-rect.top}
+    handle.setPointerCapture(event.pointerId)
+  },{signal})
+  handle.addEventListener('pointermove', event=>{
+    if (drag?.pointer !== event.pointerId) return
+    manual = {x:event.clientX-drag.dx, y:event.clientY-drag.dy}
+    position()
+  },{signal})
+  handle.addEventListener('lostpointercapture', event=>{
+    if (drag?.pointer === event.pointerId) drag = undefined
+  },{signal})
   const resize = new ResizeObserver(position)
   resize.observe(card)
   window.addEventListener('resize', position, {signal})
@@ -32,8 +50,10 @@ export function spotlight(card: HTMLElement) {
     const width = viewport?.width ?? innerWidth, height = viewport?.height ?? innerHeight
     const right = left + width, bottom = top + height
     const clamp = (n:number, min:number, max:number) => Math.max(min, Math.min(max,n))
-    const gap = 20, margin = 12
+    const gap = 20, margin = Math.min(12, Math.floor(Math.min(width,height)/8))
     card.style.width = Math.min(card.classList.contains('yt-large') ? 570 : 406, width - 2*margin) + 'px'
+    // Never crop the controls to fit a narrow gap around a large target.
+    // Only the instruction body scrolls when the viewport itself is short.
     card.style.maxHeight = height - 2*margin + 'px'
     const rect = target?.getBoundingClientRect()
     const x1 = Math.max(left, (rect?.left ?? 0) - 5)
@@ -46,15 +66,15 @@ export function spotlight(card: HTMLElement) {
     const place = (el:HTMLElement,x:number,y:number) => { el.style.left = px(x); el.style.top = px(y) }
     const setCard = (x:number,y:number) => place(card,clamp(x,left+margin,right-w-margin),clamp(y,top+margin,bottom-card.offsetHeight-margin))
     ring.hidden = !rect || x2 <= x1 || y2 <= y1
-    arrow.hidden = ring.hidden
+    arrow.hidden = ring.hidden || !!manual
     layer.classList.toggle('yy-tour-center',ring.hidden)
-    if (ring.hidden) {
-      setCard(left+(width-w)/2, top+(height-h)/2)
-      return
+    if (!ring.hidden) {
+      place(ring, x1,y1)
+      ring.style.width = px(x2-x1)
+      ring.style.height = px(y2-y1)
     }
-    place(ring, x1,y1)
-    ring.style.width = px(x2-x1)
-    ring.style.height = px(y2-y1)
+    if (manual) return setCard(manual.x,manual.y)
+    if (ring.hidden) return setCard(left+(width-w)/2, top+(height-h)/2)
     const space = {right:right-x2, left:x1-left, top:y1-top, bottom:bottom-y2}
     const horizontal = Math.max(space.right,space.left) >= w+gap+margin
     const vertical = Math.max(space.top,space.bottom) >= h+gap+margin
@@ -66,9 +86,10 @@ export function spotlight(card: HTMLElement) {
     } else {
       const below = space.bottom >= space.top
       if (!vertical) {
-        const available = Math.max(space.bottom,space.top)-gap-margin
-        if (available >= 142) card.style.maxHeight = px(available)
-        else arrow.hidden = true
+        // A page, editor or file list can cover the entire viewport. Keep
+        // the card intact at the nearest edge, with no misleading arrow.
+        arrow.hidden = true
+        return setCard(cx-w/2, below ? bottom-h-margin : top+margin)
       }
       setCard(cx-Math.min(92,w/2),below ? y2+gap : y1-gap-card.offsetHeight)
       place(arrow,clamp(cx,card.offsetLeft+22,card.offsetLeft+w-22),card.offsetTop+(below ? 0 : card.offsetHeight))

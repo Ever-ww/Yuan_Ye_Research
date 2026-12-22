@@ -20,7 +20,7 @@ function segments(rects: PageRect[]) {
 
 export function createAnnotations(
   paper: Item, scroller: HTMLElement, stack: HTMLElement, sheetAt: SheetAt,
-  notify: (message: string) => void, signal: AbortSignal, panel: HTMLElement, notePanel: HTMLElement, closePanel: () => void,
+  notify: (message: string) => void, signal: AbortSignal, panel: HTMLElement, notePanel: HTMLElement, closePanel: () => void, clearHighlightSelection: () => void,
   sample?: ReturnType<typeof annotations>,
 ) {
   const stage = scroller.parentElement!
@@ -298,7 +298,7 @@ export function createAnnotations(
       if (fromToolbar && color && !sample) rememberColor(color)
       if (fromToolbar && current === thread) {
         clear()
-        if (stack.contains(window.getSelection()?.anchorNode ?? null)) window.getSelection()?.removeAllRanges()
+        clearHighlightSelection()
       } else if (current !== thread) releaseTemporary(thread)
     } catch (e) { if (!signal.aborted) notify((e as Error).message) }
   }

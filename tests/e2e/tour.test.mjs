@@ -141,6 +141,7 @@ test('跳过、设置重看、暂停恢复、升级增量、重置与禁用工�
   await step('start')
   await click('暂时跳过')
   await step('pair')
+  assert.match(await guide.innerText(),/本机服务就绪后/)
   await page.keyboard.press('Escape')
   assert.equal((await state()).agent.state,'paused')
   await page.reload()
@@ -179,6 +180,73 @@ test('小尺寸深色界面可以从欢迎页直达 Agent，在切换插件后�
   assert.deepEqual(errors,[])
 })
 
+test('小窗浏览时固定关闭和导航按钮，仅引导正文可滚动', {timeout:40000},async t=>{
+  const {page,guide,step,errors}=await workspace(t,{},true)
+  await step('welcome')
+  await page.setViewportSize({width:320,height:255})
+  const main=guide.locator('.yt-main')
+  await page.waitForFunction(()=>{
+    const el=document.querySelector('.yy-tour-card .yt-main')
+    return el && el.clientHeight>0 && el.scrollHeight>el.clientHeight
+  })
+  const before=await guide.locator('footer').boundingBox()
+  assert.ok(before.y+before.height<=255)
+  await main.evaluate(el=>el.scrollTop=el.scrollHeight)
+  assert.ok(await main.evaluate(el=>el.scrollTop>0))
+  assert.deepEqual(await guide.locator('footer').boundingBox(),before)
+  await guide.getByRole('button',{name:'开始体验'}).click()
+  await step('navigation')
+  await guide.getByRole('button',{name:'关闭引导'}).click()
+  await guide.waitFor({state:'hidden'})
+  assert.deepEqual(errors,[])
+})
+
+test('进阶指南在刷新和暂停后都能继续，缺少控件时不会错误高亮侧栏', {timeout:45000}, async t=>{
+  const {page,guide,click,step,settings,state,errors}=await workspace(t,{
+    'yy.tours.v1':{'@auto':{state:'skipped'},'read/providers':{state:'active',step:'translator'}},
+  })
+  async function resume() {
+    await settings()
+    const group=page.locator('.yt-entry').filter({has:page.getByText('Read',{exact:true})})
+    await group.locator('summary').click()
+    await group.getByRole('button',{name:/翻译服务与小译.*继续/}).click()
+  }
+  await resume()
+  await step('translator')
+  await page.locator('[data-guide="read-upload"]').waitFor()
+  assert.ok(await page.locator('.yy-tour-ring').isHidden())
+  await click('下一步')
+  await step('feedback')
+  await page.reload()
+  await resume()
+  await step('feedback')
+  await click('上一步')
+  await step('translator')
+  await click('关闭引导')
+  assert.equal((await state())['read/providers'].state,'paused')
+  await resume()
+  await step('translator')
+  await click('下一步')
+  await click('完成引导')
+  assert.equal((await state())['read/providers'].state,'done')
+  assert.deepEqual(errors,[])
+})
+
+test('仅看科研流程的新增步骤时，示例与实际步骤保持一致', {timeout:40000}, async t=>{
+  const seen = ['paper','translate','explain','note','wiki','find','enable','compose','journal']
+  const {guide,page,step,settings,state,click,errors}=await workspace(t,{
+    'yy.tours.v1':{'@auto':{state:'skipped'},workflow:{state:'done',seen}},
+  })
+  await settings()
+  await page.locator('.yt-row').filter({hasText:'体验完整科研流程'}).getByText('仅看新增').click()
+  await step('compile')
+  assert.equal(await guide.locator('.yt-caption strong').textContent(),'Write')
+  assert.match(await guide.locator('.yt-preview').textContent(),/PDF 编译通过/)
+  await click('完成引导')
+  assert.ok((await state()).workflow.seen.includes('compile'))
+  assert.deepEqual(errors,[])
+})
+
 test('已运行的 Orca 跳过启动和已隐藏的配对提示，刷新保持位置且不发起配对', {timeout:45000},async t=>{
   const {page,guide,step,click,state,settings,errors} = await workspace(t,{
     'yy.tours.v1': {global:{state:'done'}}, 'yy.agent.hidePairHint.v1':'1',
@@ -191,12 +259,79 @@ test('已运行的 Orca 跳过启动和已隐藏的配对提示，刷新保持�
   await page.keyboard.press('Escape')
   assert.equal((await state()).agent.step,'project')
   await settings()
+  await page.locator('.yt-row').filter({hasText:'Agent'}).getByText('重新体验').click()
+  await step('start')
+  assert.match(await guide.innerText(),/Orca 服务已就绪/)
+  await click('下一步')
+  await step('pair')
+  assert.match(await guide.innerText(),/已连接就直接继续/)
+  await page.keyboard.press('Escape')
+  await settings()
   await page.getByRole('switch',{name:/自动引导/}).uncheck()
   await page.getByRole('button',{name:'关闭设置'}).click()
   await page.locator('nav [data-plugin="read"]').click()
   await page.locator('[data-guide="read-tabs"]').waitFor()
   assert.equal((await state())['@auto'].state,'skipped')
   assert.equal(await guide.count(),0)
+  assert.deepEqual(errors,[])
+})
+
+
+test('五个工作区的每项进阶指南均可单独打开并走完，不触发配对、写入或示例操作', {timeout:100000}, async t=>{
+  const {page, guide, click, state, settings, errors} = await workspace(t, {
+    'yy.tours.v1':{'@auto':{state:'skipped'}},
+  })
+  // Leave the workspaces empty to exercise guides opened directly from settings.
+  await page.route('http://127.0.0.1:6772/', route=>route.request().method()==='GET'
+    ? route.fulfill({contentType:'text/html',body:'<p>NoteDiscovery</p>'}) : route.fallback())
+  await page.route('**/api/**', route=>{
+    const request = route.request(), url = new URL(request.url())
+    if (request.method()!=='GET' || url.origin!==new URL(page.url()).origin) return route.fallback()
+    const mocks = {
+      '/api/write/compilers':{engines:[]},
+      '/api/yy/services/note':{state:'running',address:'127.0.0.1:6772'},
+      '/api/yy/services/skills':{state:'running',address:'127.0.0.1:6773'},
+      '/api/note/agent':{messages:[],busy:false},
+      '/api/note/agent/catalog':{state:'missing',models:[]},
+      '/api/note/agent/mcp':{state:'disconnected'},
+      '/api/note/agent/automation':{initialized:true,bot:'missing',paper:{state:'idle'},diary:{enabled:false}},
+      '/api/skills/settings':{sort:'research',topics:[],catalogCount:0},
+      '/api/skills/library':{items:[]},
+      '/api/skills/sync':{running:false,errors:[]},
+      '/api/skills/catalog':{items:[],total:0,page:1,size:12},
+    }
+    return mocks[url.pathname] ? route.fulfill({json:mocks[url.pathname]}) : route.fallback()
+  })
+  await settings()
+  const entries = page.locator('.yt-entry:has(details)')
+  assert.deepEqual(await entries.locator('.yt-row strong').allTextContents(),['Agent','Read','Write','Note','Skills'])
+  const count = await entries.locator('details button').count()
+  assert.ok(count >= 5)
+  for (let i=0; i<count; i++) {
+    if (i) await settings()
+    const topic = entries.locator('details button').nth(i)
+    await topic.locator('..').locator('summary').click()
+    const title = await topic.innerText()
+    await topic.click()
+    await guide.waitFor()
+    await page.locator('.plugin-panel:not([hidden]) > .plugin-loading').waitFor({state:'hidden'})
+    const n = Number((await guide.locator('.yt-top span').innerText()).split('/')[1])
+    assert.ok(n>0,title)
+    for (let j=1; j<=n; j++) {
+      assert.equal(await guide.locator('.yt-top span').innerText(), j+' / '+n,title)
+      const next = j<n ? '下一步' : '完成引导'
+      const control = guide.getByRole('button',{name:next,exact:true})
+      assert.ok(await control.evaluate(el=>{
+        const box=el.getBoundingClientRect()
+        return box.top>=0 && box.bottom<=innerHeight && box.left>=0 && box.right<=innerWidth
+      }),title)
+      await click(next)
+    }
+    await guide.waitFor({state:'hidden'})
+  }
+  const finished=Object.entries(await state()).filter(([id,item])=>id.includes('/') && item.state==='done')
+  assert.equal(finished.length,count)
+  t.diagnostic('已检查 '+count+' 项进阶指南')
   assert.deepEqual(errors,[])
 })
 

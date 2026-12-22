@@ -15,6 +15,8 @@
 
 **看到 Connect to Orca 时，点击 Agent 顶部的「连接本机 Orca」即可。** 这会刷新 Agent 并授权当前浏览器在本机执行命令，请只在自己信任的浏览器中操作。已有有效配对时会自动重连。首次提示在进入 Orca 操作或页面空闲 8 秒后自动收起，实际连接状态以 Orca 页面为准。
 
+下载时可以看到已接收的大小。服务器提供总大小时还会显示百分比。下载完成后会单独校验签名，校验通过才能安装。点击「连接本机 Orca」后，按钮会显示等待状态和耗时，期间无需重复点击。
+
 需要重新配对时，从左下角「插件 → Agent → 显示配对提示」找回按钮。一键配对适用于 YY 启动的本机后台。若正在使用普通 Orca 桌面端，可在「共享此电脑 → 此电脑」创建访问链接，用原生配对框手动连接。启动、刷新和状态检测均不会申请新的授权。
 
 换电脑或遇到「找不到程序」时，打开左下角 **设置 → Agent**。这里会检查本机 Orca 桌面版本和 Codex、Claude Code、Gemini CLI 的程序位置。展开异常项可查看原因和修复步骤。检查不会启动 Agent，也不会改写配置。
@@ -54,6 +56,8 @@ YY 只提供技能说明位置和笔记库路径。Agent 按需用原生工具�
 
 状态中的 `available` 表示本机 Orca 自带网页就绪。另有 `supported`、`installed`、`running`、`downloaded`、`operation` 和可选的 `error`。网页就绪时直接返回可用，跳过安装包检查。`operation` 取值为 `null`、`download`、`install`、`start`、`stop` 或 `restart`。
 
+下载期间，`GET /api/orca/status` 还会提供 `downloadProgress`。其中 `phase` 为 `preparing`（准备）、`downloading`（下载）、`retrying`（尝试系统网络设置）或 `verifying`（校验签名）。`received` 和 `total` 的单位为字节，总大小未知时 `total` 为 `null`。下载结束后移除该字段。
+
 启动器把本次启动的 PID 和进程创建时间写入当前项目的 `.cache/orca-serve.instance`。目录不可写时仅在当前 YY 进程内保留。停止和重启请求还需携带 `X-YY-Instance`，与管理面板查询到的身份匹配。Windows 在执行时再检查记录、会话、安装路径、签名、主窗口、启动参数和监听端口。遇到外部实例、过期记录或不能验证的状态，YY 不会终止进程。
 
 当前 Windows 无窗口启动方式没有连接到可发送 Ctrl+C 的终端。确认后会直接结束目标进程，不对进程树或全部同名程序执行操作。连接可能断开，正在执行的任务可能中断。
@@ -67,6 +71,8 @@ YY 用固定参数 `--serve --serve-bind 127.0.0.1 --serve-port 6768 --serve-no-
 [操作接口](service.mjs)仅接受来自本机工作台同源、带 `X-YY-Action: 1` 的 POST，不接收外部命令、路径或下载地址。下载、安装和启停操作返回 202 后由插件继续查询状态。同一操作会合并，不同操作同时提交会返回 409。启动程序和安装包都要通过 Windows 数字签名、签署方及产品名检查。具体检测和调用见 [Windows 适配层](windows.mjs)与 [PowerShell 脚本](windows.ps1)。
 
 配对前后都会核对本机 6768 监听进程、Windows 会话、安装路径、固定回环地址的启动参数及配套程序签名。普通桌面实例不满足固定绑定条件，仍可使用原生手动配对。通过验证后执行本机 CLI 的 `pair --environment local --address 127.0.0.1 --json`，仅向发起方返回目标为 `ws://127.0.0.1:6768` 的运行时链接。配对期间再次提交或要求更改服务状态会返回 409。YY 不自动重试、不记录命令输出、不把链接写入状态接口或持久化存储。链接交给 Orca Web 后，是否连接成功由原生网页显示。
+
+Windows 配对前检查和配对后复核各最多等待 30 秒，CLI 最多等待 12 秒，浏览器等待上限为 85 秒。若某个阶段超时，接口返回 HTTP 504 和对应的 `pair-check-timeout`、`pair-command-timeout` 或 `pair-recheck-timeout`。预检期间浏览器断开会取消后续申请，复核失败时不会交付链接。
 
 Agent 插件直接加载 `http://127.0.0.1:6768/web-index.html`。Orca 网页负责配对、保存授权和建立 WebSocket 连接，YY 状态接口不接收配对信息。YY 不提供 Orca 静态资源或网页代理。
 

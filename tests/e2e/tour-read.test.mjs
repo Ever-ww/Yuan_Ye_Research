@@ -9,7 +9,22 @@ import { samplePDF } from '../fixtures/sample-pdf.mjs'
 
 const sentence = 'Sparse attention reduces the cost of processing long sequences.'
 
-async function reader(t, allowUpload = false) {
+async function openGuideSettings(page) {
+  // The default Agent settings can mount before the user switches sections.
+  // Only allow that single, bodyless environment check during this interaction.
+  const url = new URL('/api/orca/diagnostics',page.url()).href
+  const inspect = route => {
+    const req = route.request()
+    if (req.method() !== 'POST' || req.postData() !== null) return route.fallback()
+    return route.fulfill({json:{desktop:{installed:false},profile:'local-default',agents:[]}})
+  }
+  await page.route(url,inspect,{times:1})
+  await page.locator('[data-guide="shell-settings"]').click()
+  await page.getByLabel('选择设置页面').selectOption({label:'入门指南'})
+  await page.unroute(url,inspect)
+}
+
+async function reader(t, allowUpload = false, library = []) {
   const data = await mkdtemp(join(tmpdir(), 'yy-tour-read-'))
   let server, browser
   t.after(async () => {
@@ -46,7 +61,7 @@ async function reader(t, allowUpload = false) {
         if (path === '/api/orca/status') return json({available:false})
         if (path === '/api/read/providers') return json([{id:'google',name:'Google 翻译',models:[],kind:'engine',configured:true}])
         if (path === '/api/read/xiaoshi') return json({state:'ready',agent:'codex',model:'example',revision:'test'})
-        if (path === '/api/read/items') return json(uploads.length ? [paper] : [])
+        if (path === '/api/read/items') return json(uploads.length ? [paper] : library)
         if (uploads.length && path === resource + '/pdf') return route.fulfill({contentType:'application/pdf',body:sample})
         if (uploads.length && path === resource + '/annotations') return json([])
         if (uploads.length && path === '/api/note/read-notes/' + paper.id) return json({items:[]})
@@ -65,7 +80,15 @@ async function reader(t, allowUpload = false) {
   const guide = page.getByRole('dialog',{name:'入门引导',exact:true})
   const button = name => page.getByRole('button',{name,exact:true})
   await guide.getByText('从一篇论文开始').waitFor()
-  return {page, guide, button, errors, uploads, sample}
+  const pointsTo = id => page.waitForFunction(id=>{
+    const control = document.querySelector('[data-guide="' + id + '"]')
+    const ring = document.querySelector('.yy-tour-ring:not([hidden])')
+    if (!control || !ring) return false
+    const box = control.getBoundingClientRect(), rect = ring.getBoundingClientRect()
+    return Math.abs(box.x - rect.x) <= 6 && Math.abs(box.y - rect.y) <= 6 &&
+      Math.abs(box.width - rect.width) <= 11 && Math.abs(box.height - rect.height) <= 11
+  },id)
+  return {page, guide, button, errors, uploads, sample, pointsTo}
 }
 
 test('Read 示例 PDF 真实划词、对照、笔记和小释问答仅在标签中演练，关闭清空', {timeout:70000}, async t => {
@@ -108,9 +131,23 @@ test('Read 示例 PDF 真实划词、对照、笔记和小释问答仅在标签�
   await button('移除书签').waitFor()
   await select()
   await button('高亮颜色').click()
+  // Re-select the same line before the reader sees an empty selection,
+  // as when the browser coalesces two rapid selectionchange notifications.
+  await line.evaluate(el=>{
+    function reselect() {
+      const selection=window.getSelection()
+      if (!selection.isCollapsed) return
+      document.removeEventListener('selectionchange',reselect,true)
+      const range=new Range()
+      range.selectNodeContents(el)
+      selection.addRange(range)
+    }
+    document.addEventListener('selectionchange',reselect,true)
+  })
   await button('高亮为绿色').click()
   await example.locator('.yy-pdf-highlight i').first().waitFor()
-  await select()
+  await button('记笔记').waitFor()
+  await button('取消高亮').waitFor()
   await button('问一问小释').click()
   await page.getByRole('textbox',{name:'向小释提问'}).fill('demo-question 为什么需要的比较更少？')
   await button('发送问题').click()
@@ -128,7 +165,7 @@ test('Read 示例 PDF 真实划词、对照、笔记和小释问答仅在标签�
 })
 
 test('Read 引导只在上传成功后前进，双击真实论文后继续划词步骤', {timeout:60000}, async t => {
-  const {page, guide, button, errors, uploads, sample} = await reader(t,true)
+  const {page, guide, button, errors, uploads, sample, pointsTo} = await reader(t,true)
   const picker = page.waitForEvent('filechooser')
   await button('上传文件').click()
   const chooser = await picker
@@ -144,6 +181,76 @@ test('Read 引导只在上传成功后前进，双击真实论文后继续划词
   await button('跳过引导').click()
   await guide.waitFor({state:'hidden'})
   assert.equal(await page.locator('.read-example').count(),0)
+  // Replay from a document. The instruction and its target must agree,
+  // then follow the user switching between the library and the open PDF.
+  await openGuideSettings(page)
+  await page.locator('.yt-row').filter({hasText:'Read'}).getByText('重新体验').click()
+  await guide.getByText('从当前论文开始').waitFor()
+  await pointsTo('read-home')
+  if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/tour-read-paper.png'})
+  await page.getByRole('tab',{name:'文献库'}).click()
+  await guide.getByText('从一篇论文开始').waitFor()
+  await pointsTo('read-upload')
+  await page.getByRole('tab',{name:'author.pdf'}).click()
+  await guide.getByText('从当前论文开始').waitFor()
+  await button('下一步').click()
+  await pointsTo('read-tabs')
+  await button('下一步').click()
+  await pointsTo('read-page')
+  await button('关闭引导').click()
+  assert.equal(uploads.length,1)
+  assert.deepEqual(errors,[])
+})
+
+test('没有论文时可跳过、拖动及恢复引导，在文件夹列表中可直接打开示例', {timeout:60000}, async t=>{
+  const folder = {id:'b'.repeat(32),name:'deep learning',kind:'folder',parentId:null,modified:new Date().toISOString()}
+  const {page, guide, button, errors, uploads, pointsTo}=await reader(t,false,[folder])
+  await page.getByRole('option',{name:folder.name}).waitFor()
+  await button('下一步').click()
+  await guide.getByText('在标签之间切换').waitFor()
+  await pointsTo('read-open')
+  const visibleActions = () => page.waitForFunction(()=>{
+    const footer = document.querySelector('.yy-tour-card footer')
+    return footer && [...footer.querySelectorAll('button')].every(el=>{
+      const r=el.getBoundingClientRect()
+      return r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
+        el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+    })
+  })
+  await visibleActions()
+  if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/tour-read-folder.png'})
+  await button('打开文献').click()
+  await pointsTo('read-chooser')
+  await visibleActions()
+  await button('打开文献').click()
+  await pointsTo('read-open')
+  const bar = guide.locator('.yt-top')
+  const box = await bar.boundingBox()
+  await page.mouse.move(box.x+20,box.y+12)
+  await page.mouse.down()
+  await page.mouse.move(box.x+220,box.y+170,{steps:5})
+  await page.mouse.up()
+  await page.waitForFunction(left=>document.querySelector('.yy-tour-card').offsetLeft>left+150, box.x)
+  await visibleActions()
+  await page.setViewportSize({width:320,height:240})
+  await visibleActions()
+  await button('下一步').click()
+  await guide.getByText('选中一句原文').waitFor()
+  await visibleActions()
+  if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/tour-read-compact.png'})
+  await page.keyboard.press('Escape')
+  await guide.waitFor({state:'hidden'})
+  await page.setViewportSize({width:1090,height:620})
+  await page.reload()
+  await openGuideSettings(page)
+  await page.locator('.yt-row').filter({hasText:'Read'}).getByText('继续').click()
+  await guide.getByText('选中一句原文').waitFor()
+  await button('使用示例论文').click()
+  await pointsTo('read-page')
+  await guide.getByText('选中一句原文').waitFor()
+  await button('跳过引导').click()
+  await guide.waitFor({state:'hidden'})
+  assert.equal(uploads.length,0)
   assert.deepEqual(errors,[])
 })
 

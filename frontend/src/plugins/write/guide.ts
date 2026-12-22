@@ -11,31 +11,54 @@ export async function openSample(panel: HTMLElement) {
   if (views.isConnected && !views.closest('[hidden]')) showSample(views)
 }
 
+const sampleOpen = (panel: HTMLElement) => !!panel.querySelector('.ww-views > .ww-sample')
+const sampleAction = { label: '打开示例论文', run: openSample }
+
+// Replaying a step or closing the example may leave a live editor underneath.
+// Never direct a sample instruction at that project's controls or events.
+const resumeSample = (body: string) => ({
+  when: (panel: HTMLElement) => !sampleOpen(panel),
+  target: 'write-example',
+  action: { ...sampleAction, stay: true },
+  body,
+  advance: undefined,
+  diagram: undefined,
+})
+
 export const guide = {
   description: '用 LaTeX 写论文，编译并预览 PDF',
   clearDemo: clearSample,
   steps: [
     {
-      id: 'start', title: '在项目库开始写作', target: ['write-start', 'write-library'],
-      body: '可以新建空白项目，也可以导入 ZIP。先打开双文件示例练习编译，示例不会进入项目库，也不会调用小编。',
-      action: { label: '打开示例论文', run: openSample }, advance: 'write:sample-opened',
+      id: 'start', title: '在项目库开始写作', target: ['write-example', 'write-library'],
+      body: '在「项目库」可以新建项目或导入 ZIP。也可以直接打开只读示例练习编译，示例不会进入项目库，也不会调用小编。',
+      action: sampleAction, advance: 'write:sample-opened',
+      alternate: {
+        when: sampleOpen, title: '从当前示例开始', target: 'write-source-files',
+        body: '只读示例已打开。点「下一步」查看这两个 LaTeX 文件。关闭示例后可回到原来的页面。',
+        action: undefined, advance: undefined,
+      },
     },
     {
-      id: 'source', title: '找到论文的入口', target: ['write-source-files', 'write-files', 'write-example'],
+      id: 'source', title: '找到论文的入口', target: 'write-source-files',
+      alternate: resumeSample('示例论文由 main.tex 和章节文件组成。打开只读示例，看看主文件如何引用章节。'),
       body: '示例的 main.tex 是主文件。点另一个标签查看它引用的章节。在自己的项目里，点源码右上角的「…」管理文件和指定主文件。',
       advance: 'write:sample-file',
     },
     {
-      id: 'engine', title: '选择本机编译器', target: ['write-engine', 'write-compile-settings', 'write-example'],
+      id: 'engine', title: '选择本机编译器', target: 'write-engine',
+      alternate: resumeSample('打开示例可查看本机已有的 LaTeX 编译器。即使没有安装编译器，也可以查看和下载示例源码。'),
       body: '英文示例可用 pdfLaTeX。中文和系统字体适合 XeLaTeX，LuaLaTeX 支持 Lua，Tectonic 需要本机缓存。未检测到编译器时，可按 TinyTeX 安装说明配置。',
     },
     {
-      id: 'compile', title: '生成第一份 PDF', target: ['write-try-compile', 'write-compile', 'write-example'],
+      id: 'compile', title: '生成第一份 PDF', target: 'write-try-compile',
+      alternate: resumeSample('打开示例后，手动点「编译示例」即可在临时目录生成 PDF。此操作不会编译或修改当前项目。'),
       body: '点「编译示例」在临时目录运行本机 LaTeX。成功后可预览和下载 PDF。暂时没有编译器也可跳过，先下载源码。',
-      advance: 'write:compiled',
+      advance: 'write:sample-compiled',
     },
     {
-      id: 'template', title: '把模板保存到本机', target: ['write-download', 'write-import', 'write-library'],
+      id: 'template', title: '把模板保存到本机', target: 'write-download',
+      alternate: resumeSample('打开示例后，点「下载示例 ZIP」保存两个 LaTeX 文件。稍后可以从项目库导入这个压缩包。'),
       body: '下载 ZIP，再关闭示例。从项目库点「导入 ZIP」，预览文件并确认 main.tex，点击「导入并打开项目」后才会创建你的项目。',
       diagram: ['下载 ZIP', '导入 ZIP', '确认主文件'], advance: 'write:downloaded',
     },

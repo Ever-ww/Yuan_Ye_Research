@@ -94,14 +94,37 @@ test('首次打开 Agent 时按本机状态下载、安装、启动并自动连�
   assert.ok(await page.locator('.orca-panel').evaluate(el => el.scrollWidth <= el.clientWidth))
   await button('下载 Orca').click()
   await page.getByText('下载失败，请稍后重试。').waitFor()
-  assert.equal(await page.getByRole('link', { name: '前往官网下载' }).getAttribute('href'), 'https://orca.dev/download')
+  const official = page.getByRole('link', { name: '前往官网下载' })
+  assert.equal(await official.getAttribute('href'), 'https://orca.dev/download')
+  await official.evaluate(link=>link.addEventListener('click',event=>event.preventDefault(),{once:true}))
+  await official.click()
+  await page.getByText(/已请求打开 Orca 官网/).waitFor()
   await runAction('下载 Orca', 'download')
   assert.ok(await button('下载 Orca').isHidden())
+  const progress = page.getByRole('progressbar', { name:'Orca 安装包下载进度' })
+  await progress.waitFor()
+  assert.equal(await progress.getAttribute('value'), null)
+  state.downloadProgress = { phase:'downloading', received:1048576, total:4194304 }
+  await page.getByText('1.0 MB / 4.0 MB · 25%').waitFor()
+  assert.equal(await progress.getAttribute('value'), '25')
+  assert.ok(await page.locator('.orca-status-card').evaluate(el => el.scrollWidth <= el.clientWidth))
+  state.downloadProgress = { phase:'retrying', received:0, total:null }
+  await page.getByText('正在切换下载方式').waitFor()
+  assert.equal(await progress.getAttribute('value'), null)
+  state.downloadProgress = { phase:'downloading', received:2097152, total:null }
+  await page.getByText('已下载 2.0 MB').waitFor()
+  assert.equal(await progress.getAttribute('value'), null)
+  delete state.downloadProgress
   Object.assign(state, { operation: null, error: '安装包下载中断，请稍后再试。' })
   await page.getByText('安装包下载中断，请稍后再试。').waitFor()
+  assert.ok(await progress.isHidden())
   await runAction('下载 Orca', 'download')
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.emulateMedia({ colorScheme: 'light' })
+  state.downloadProgress = { phase:'verifying', received:4194304, total:4194304 }
+  await page.getByText('正在校验安装包签名').waitFor()
+  assert.equal(await progress.getAttribute('value'), null)
+  delete state.downloadProgress
   Object.assign(state, { operation: null, downloaded: true })
   await runAction('安装 Orca', 'install')
   Object.assign(state, { operation: null, installed: true })

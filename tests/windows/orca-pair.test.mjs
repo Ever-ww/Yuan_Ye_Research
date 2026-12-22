@@ -24,7 +24,7 @@ test('本机配对只接受同会话、固定回环地址的 Orca 后台和已�
   for (const [key, code] of Object.entries(wrongListener)) assert.equal(code, 18, key)
 })
 
-test('本机配对限定调用参数，校验前后实例，拒绝异常结果且错误不含命令输出', windows, async t => {
+test('本机配对限定调用参数，校验前后实例，拒绝异常结果且错误不含命令输出', { ...windows, timeout: 85000 }, async t => {
   const temp = realpathSync(tmpdir())
   const fixture = mkdtempDisposableSync(join(temp, 'YY pair fixture-'))
   assert.equal(dirname(realpathSync(fixture.path)), temp)
@@ -37,6 +37,7 @@ test('本机配对限定调用参数，校验前后实例，拒绝异常结果�
   writeFileSync(join(dir, 'windows.ps1'), [
     'param($Action)',
     'if ($Action -ne "pair-target") { exit 18 }',
+    'if ((Get-Content mode) -eq "slow") { Start-Sleep -Milliseconds 10140 }',
     '$ticks = "638921997000000000"',
     'if ((Get-Content mode) -eq "changed" -and (Test-Path issued)) { $ticks = "638921998000000000" }',
     '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
@@ -58,10 +59,13 @@ test('本机配对限定调用参数，校验前后实例，拒绝异常结果�
     "console.log(JSON.stringify({ok:true,result:offer}))",
   ].join('\n'))
   const { pairOrca } = await import(pathToFileURL(module))
-  const modes = ['ok', 'error', 'invalid', 'mobile', 'remote', 'unavailable', 'extra', 'changed']
+  writeFileSync(join(fixture.path, 'mode'), 'ok')
+  // A tab closed while PowerShell verified the target. There must be no CLI call.
+  await assert.rejects(pairOrca(() => false), { code: 'pair-failed' })
+  const modes = ['ok', 'slow', 'error', 'invalid', 'mobile', 'remote', 'unavailable', 'extra', 'changed']
   for (const mode of modes) {
     writeFileSync(join(fixture.path, 'mode'), mode)
-    if (mode === 'ok') {
+    if (mode === 'ok' || mode === 'slow') {
       assert.equal(await pairOrca(), 'orca://pair?code=fixture')
     } else {
       await assert.rejects(pairOrca(), error => {

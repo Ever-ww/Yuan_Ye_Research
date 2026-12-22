@@ -29,6 +29,7 @@ test('Note 与 Skills 引导独立，自动化和技能预览仅在用户打开�
     if (window!==top || localStorage.getItem('yy.tours.v1')) return
     localStorage.setItem('yy.tours.v1',JSON.stringify({global:{state:'done'}}))
     localStorage.setItem('yy.plugins.disabled.v1',JSON.stringify(['agent','read','write']))
+    localStorage.setItem('yy.note.assistant.layout.v1',JSON.stringify({collapsed:false}))
   })
   // No real server, vault, Orca bridge or GitHub. In particular no POST is
   // expected while walking through either tour or inspecting automation.
@@ -47,11 +48,16 @@ test('Note 与 Skills 引导独立，自动化和技能预览仅在用户打开�
         case '/api/yy/services/write': return json({state:'stopped'})
         case '/api/yy/services/note': return json({state:'running',address:'127.0.0.1:6772'})
         case '/api/yy/services/skills': return json({state:'running',address:'127.0.0.1:6773'})
+        case '/api/orca/status': return json({available:false})
         case '/api/note/agent': return json({messages:[],busy:false})
         case '/api/note/agent/catalog': return json({state:'ready',agent:'codex',models:[],hint:''})
         case '/api/note/agent/mcp': return json({state:'connected'})
         case '/api/note/agent/automation': return json(automation)
         case '/api/note/agent/automation/activity': return json(automation.paper)
+        case '/api/skills/agent': return json({session:'demo',messages:[],sessions:[],busy:false})
+        case '/api/skills/agent/catalog': return json({state:'missing',models:[],hint:'尚未创建'})
+        case '/api/skills/library/bot-bindings': return json({items:[]})
+        case '/api/skills/library/bot-skills': return json({note:{state:'ready',skills:[],agentOnly:[],conflicts:[],unknown:[]}})
         case '/api/skills/settings': return json({sort:'research',topics:['research'],catalogRepo:'demo/catalog',catalogCount:1})
         case '/api/skills/library': return json({items:[{name:'本地示例',origin:'本地上传',path:'SKILL.md',
           version:'b'.repeat(64),files:['SKILL.md'],text:'# 示例',bindings:[],warnings:[],consumers:[]}],directory:'demo'})
@@ -70,6 +76,19 @@ test('Note 与 Skills 引导独立，自动化和技能预览仅在用户打开�
   const guide = page.getByRole('dialog',{name:'入门引导',exact:true})
   const step = title=>guide.getByText(title,{exact:true}).waitFor()
   const next = ()=>guide.getByRole('button',{name:'下一步',exact:true}).click()
+  const pointsTo = id=>page.waitForFunction(id=>{
+    const control = document.querySelector('[data-guide="'+id+'"]')
+    const ring = document.querySelector('.yy-tour-ring:not([hidden])')
+    if (!control || !ring) return false
+    const box = control.getBoundingClientRect(), rect = ring.getBoundingClientRect()
+    return box.width > 0 && Math.abs(box.x - rect.x) <= 6 && Math.abs(box.y - rect.y) <= 6 &&
+      Math.abs(box.width - rect.width) <= 11 && Math.abs(box.height - rect.height) <= 11
+  },id)
+  async function replay(name) {
+    await page.locator('[data-guide="shell-settings"]').click()
+    await page.getByLabel('选择设置页面').selectOption({label:'入门指南'})
+    await page.locator('.yt-row').filter({hasText:name}).getByText('重新体验').click()
+  }
   async function checkCard(width, colorScheme) {
     await page.setViewportSize({width,height:680})
     await page.emulateMedia({colorScheme})
@@ -77,10 +96,9 @@ test('Note 与 Skills 引导独立，自动化和技能预览仅在用户打开�
       const card = document.querySelector('[role="dialog"][aria-label="入门引导"]')
       if (!card) return false
       const rect = card.getBoundingClientRect()
-      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight
+      return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+        card.scrollWidth<=card.clientWidth + 1 && parseFloat(getComputedStyle(card).paddingInlineStart)>=10
     })
-    assert.ok(await guide.evaluate(card=>card.scrollWidth<=card.clientWidth + 1 &&
-      parseFloat(getComputedStyle(card).paddingInlineStart)>=10))
   }
   async function finish() {
     await guide.getByRole('button',{name:'完成引导',exact:true}).click()
@@ -90,6 +108,12 @@ test('Note 与 Skills 引导独立，自动化和技能预览仅在用户打开�
   await step('找到本机笔记库')
   await page.locator('[data-guide="note-automation"]').waitFor()
   assert.equal(await page.locator('.yy-note-frame').count(),1)
+  await checkCard(420,'dark')
+  await guide.getByText(/收起小记/).waitFor()
+  await pointsTo('note-collapse')
+  await checkCard(1440,'light')
+  await pointsTo('note-notebook')
+  await guide.getByText(/AGENTS.md/).waitFor()
   for (const title of ['资料放在哪个目录？','写下第一条个人笔记','把想法连到已有笔记','自己决定自动整理的范围']) {
     await next()
     await step(title)
@@ -109,8 +133,28 @@ test('Note 与 Skills 引导独立，自动化和技能预览仅在用户打开�
     assert.equal(await page.getByRole('switch',{name}).getAttribute('aria-checked'),'false')
   }
   await page.getByRole('button',{name:'取消',exact:true}).click()
+  await replay('Note')
+  await checkCard(420,'light')
+  await pointsTo('note-collapse')
+  await page.getByRole('button',{name:'收起小记',exact:true}).click()
+  await step('找到本机笔记库')
+  await pointsTo('note-notebook')
+  await guide.getByRole('button',{name:'关闭引导'}).click()
+  await page.setViewportSize({width:1440,height:872})
   await page.getByRole('navigation').getByRole('button',{name:'Skills',exact:true}).click()
   await step('先认识科研技能')
+  await page.locator('[data-guide="skills-assistant"]').click()
+  await page.locator('[data-guide="skills-collapse"]').waitFor()
+  await checkCard(420,'light')
+  await pointsTo('skills-collapse')
+  await guide.getByText(/收起小技/).waitFor()
+  await checkCard(1440,'dark')
+  await pointsTo('skills-index')
+  await checkCard(420,'light')
+  await pointsTo('skills-collapse')
+  await page.getByRole('button',{name:'收起小技',exact:true}).click()
+  await pointsTo('skills-index')
+  await checkCard(1440,'light')
   await next()
   await step('试着搜索「科研绘图」')
   const search = page.locator('[data-guide="skills-search"]')
@@ -145,5 +189,40 @@ test('Note 与 Skills 引导独立，自动化和技能预览仅在用户打开�
   const bindings = page.locator('[data-guide="skills-bots"]')
   assert.equal(await bindings.getByRole('checkbox').count(),4)
   assert.equal(await bindings.locator(':checked').count(),0)
+  // The installed tab has its own search box. It must not be used for a
+  // catalog search, even when replaying from a previously opened workspace.
+  await replay('Skills')
+  await step('先认识科研技能')
+  await next()
+  await pointsTo('skills-discover')
+  await guide.getByText(/切换到「发现」/).waitFor()
+  await page.getByRole('button',{name:'发现',exact:true}).click()
+  await pointsTo('skills-search')
+  await search.fill('科研绘图')
+  await search.press('Enter')
+  await step('本机没找到时再查 GitHub')
+  await pointsTo('skills-supplement')
+  await next()
+  await pointsTo('skills-package')
+  await next()
+  await pointsTo('skills-assistant')
+  await page.locator('[data-guide="skills-assistant"]').click()
+  await pointsTo('skills-create')
+  await checkCard(420,'light')
+  await pointsTo('skills-create')
+  await next()
+  await pointsTo('skills-collapse')
+  await page.getByRole('button',{name:'收起小技',exact:true}).click()
+  await pointsTo('skills-downloaded')
+  await checkCard(1280,'light')
+  await step('下载一次，按需启用')
+  await page.getByRole('button',{name:'README',exact:true}).click()
+  await pointsTo('skills-back')
+  await page.getByRole('button',{name:'科研 Skill 广场',exact:true}).click()
+  // The return click must not satisfy the underlying library step's advance.
+  await pointsTo('skills-downloaded')
+  await step('下载一次，按需启用')
+  await finish()
+  assert.equal(opened,2)
   assert.deepEqual(unexpected,[])
 })

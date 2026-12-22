@@ -199,6 +199,10 @@ test('本机配对仅由显式操作触发，隔离授权信息、复用已有�
     await pending
     await page.clock.fastForward(9000)
     assert.ok(await button('正在连接…').isVisible())
+    assert.ok(await button('正在连接…').isDisabled())
+    assert.ok(await hint.getByRole('status').isVisible())
+    assert.match(await hint.innerText(), /已等待 \d+ 秒/)
+    assert.ok(await hint.evaluate(el => el.scrollWidth <= el.clientWidth))
     // A second activation while the first POST is pending must not mint a second link.
     await page.keyboard.press('Enter')
   } finally {

@@ -2,6 +2,7 @@ import { box, el, readPref, savePref } from './ui'
 
 export function split(container: HTMLElement, onSearch: (query: string, repos?: string[], session?: string) => void) {
   const pane = box('sk-board')
+  pane.dataset.guide = 'skills-board'
   const aside = el('aside','sk-agent')
   aside.setAttribute('aria-label','小技')
   const handle = box('sk-divider')
@@ -59,6 +60,7 @@ export function split(container: HTMLElement, onSearch: (query: string, repos?: 
       }
     } catch {
       const close = el('button', 'sk-btn', '返回广场')
+      close.dataset.guide = 'skills-collapse'
       close.onclick = () => void show(false)
       aside.replaceChildren(box('sk-empty','小技暂不可用，请检查服务。',close))
     } finally { pending = false }

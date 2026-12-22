@@ -473,8 +473,10 @@ test('操作前重查状态，跳过不适用或已完成的命令', async () =>
 
 test('下载期间重复请求合并，其他操作冲突，完成后可安装', async () => {
   const pending = Promise.withResolvers()
+  let report
   const { request, status, calls } = fixture({ commands: {
-    async download(local) {
+    async download(local, update) {
+      report = update
       await pending.promise
       local.downloaded = true
     },
@@ -483,7 +485,14 @@ test('下载期间重复请求合并，其他操作冲突，完成后可安装',
   try {
     assert.equal((await request('download')).status, 202)
     assert.equal((await status()).operation, 'download')
+    assert.deepEqual((await status()).downloadProgress, { phase: 'preparing', received: 0, total: null })
+    report({ phase: 'downloading', received: 128, total: 1024, path: 'sensitive local directory' })
     assert.equal((await request('download')).status, 202)
+    assert.deepEqual((await status(true)).downloadProgress, { phase: 'downloading', received: 128, total: 1024 })
+    report({ phase: 'retrying', received: 0, total: null })
+    assert.deepEqual((await status()).downloadProgress, { phase: 'retrying', received: 0, total: null })
+    report({ phase: 'verifying', received: 1024, total: null })
+    assert.equal((await status()).downloadProgress.phase, 'verifying')
     assert.equal((await request('install')).status, 409)
     assert.deepEqual(calls, ['download'])
   } finally {
@@ -491,11 +500,40 @@ test('下载期间重复请求合并，其他操作冲突，完成后可安装',
     await setImmediate()
   }
   assert.equal((await status()).downloaded, true)
+  assert.equal((await status()).downloadProgress, undefined)
   assert.equal((await request('install')).status, 202)
   const installed = await status()
   assert.equal(installed.installed, true)
   assert.equal(installed.operation, null)
   assert.deepEqual(calls, ['download', 'install'])
+})
+
+test('失败的进度不会泄露到下一次下载，迟到的旧任务报告无效', async () => {
+  const pending = Promise.withResolvers()
+  let stale
+  const { request, status } = fixture({ commands: {
+    async download(local, report) {
+      if (!stale) {
+        stale = report
+        report({ phase: 'downloading', received: 20, total: 200 })
+        throw new Error('private failure')
+      }
+      await pending.promise
+      local.downloaded = true
+    },
+  } })
+  await request('download')
+  const failed = await status()
+  assert.equal(failed.downloadProgress, undefined)
+  assert.match(failed.error, /下载失败/)
+  await request('download')
+  stale({ phase: 'downloading', received: 199, total: 200 })
+  const again = await status()
+  assert.equal(again.error, undefined)
+  assert.deepEqual(again.downloadProgress, { phase: 'preparing', received: 0, total: null })
+  pending.resolve()
+  await setImmediate()
+  assert.equal((await status()).downloaded, true)
 })
 
 test('已安装且关闭时可启动，直到网页服务可用才结束操作', { timeout: 5000 }, async () => {

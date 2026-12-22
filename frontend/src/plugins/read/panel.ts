@@ -55,10 +55,13 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
   const bar = root.querySelector<HTMLElement>('.read-tabs')!
   bar.dataset.guide = 'read-tabs'
   const add = root.querySelector<HTMLButtonElement>('.read-add')!
+  add.dataset.guide = 'read-open'
   add.append(icon(Plus))
   const resume = root.querySelector<HTMLButtonElement>('.read-resume')!
+  resume.dataset.guide = 'read-translation-toggle'
   resume.append(icon(Languages))
   const chooser = root.querySelector<HTMLElement>('.read-chooser')!
+  chooser.dataset.guide = 'read-chooser'
   const search = chooser.querySelector('input')!
   const options = chooser.querySelector('div')!
   const pages = root.querySelector<HTMLElement>('.read-pages')!
@@ -153,6 +156,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
   }
 
   const home = makeTab('', '文献库')
+  home.button.dataset.guide = 'read-home'
   select(home, false)
   const library = createLibrary(home.page, open, sync)
   home.destroy = library.destroy

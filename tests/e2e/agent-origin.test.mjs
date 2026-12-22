@@ -17,6 +17,7 @@ test('开发和预览服务隔离旧 Agent 地址，构建排除遗留网页', {
   const config = {
     configFile: fileURLToPath(new URL('../../vite.config.mjs', import.meta.url)),
     root: fixture.path,
+    resolve: { alias: { 'pdfjs-dist': fileURLToPath(new URL('../../node_modules/pdfjs-dist', import.meta.url)) } },
     build: { outDir: path.join(fixture.path, 'dist') },
     logLevel: 'error',
   }
@@ -29,7 +30,14 @@ test('开发和预览服务隔离旧 Agent 地址，构建排除遗留网页', {
     await mkdir(bundle, { recursive: true })
     await writeFile(path.join(bundle, 'web-index.html'), '<title>Legacy Agent</title>')
   }
-  await writeFile(path.join(config.root, 'index.html'), '<meta charset="utf-8"><title>YY 工作台</title>')
+  // Keep the production license audit enabled. A bare HTML fixture would
+  // omit both required PDF.js chunks, failing before any origin is exercised.
+  await writeFile(path.join(config.root, 'index.html'), `<meta charset="utf-8"><title>YY 工作台</title>
+    <script type="module">
+      import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
+      window.loadPDF = () => import('pdfjs-dist/legacy/build/pdf.mjs')
+      window.workerURL = worker
+    </script>`)
   await staleBundle(path.join(config.root, 'public'))
   await build(config)
   assert.equal(existsSync(path.join(config.build.outDir, 'agent-web')), false)

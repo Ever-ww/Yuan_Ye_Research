@@ -2,27 +2,36 @@ import type { TourGuide } from '../../shared/tour'
 
 // The notebook runs on its own origin. Illustrate the editor steps without
 // reading its DOM, opening a private note or creating a sample in the vault.
-const notebook = 'note-notebook'
+const notebook = {
+  target: 'note-notebook',
+  alternate: {
+    // On narrow screens the iframe still has a layout box under the chat.
+    when: (panel: HTMLElement) => !!panel.querySelector('.yn-narrow .yn-chat:not([hidden]) [data-guide="note-collapse"]'),
+    target: 'note-collapse',
+    body: '小记占满了窗口。点右上角「收起小记」查看笔记库，或加宽窗口并排查看。',
+    diagram: undefined,
+  },
+}
 const assistant = ['note-toolbar', 'note-expand']
 
 export const guide = {
   description: '整理科研笔记，关联论文与方法',
   steps: [
     {
-      id: 'vault', title: '找到本机笔记库', target: notebook,
+      id: 'vault', title: '找到本机笔记库', ...notebook,
       body: 'Windows 默认目录是 %LOCALAPPDATA%\\YY-Research\\Note。笔记以 Markdown 文件保存。先打开库根的 AGENTS.md，查看分类、字段和引用规范。',
     },
     {
-      id: 'folders', title: '资料放在哪个目录？', target: notebook,
+      id: 'folders', title: '资料放在哪个目录？', ...notebook,
       body: '检索线索放「元数据」，摘要放「论文」，可复用的步骤放「方法」，证据和出处放「引用」。为 Write 准备的材料放「思路」，自己的观察放「个人笔记」。',
     },
     {
-      id: 'first-note', title: '写下第一条个人笔记', target: notebook,
+      id: 'first-note', title: '写下第一条个人笔记', ...notebook,
       body: '在「日记」旁点加号，新建「实验计划」。保留自动填入的字段，在下方用「# 实验计划」写标题，另起一行用「- 」列出明天要做的实验。',
       diagram: ['个人笔记', '日记', '＋ 新建笔记', 'Ctrl + S'],
     },
     {
-      id: 'links', title: '把想法连到已有笔记', target: notebook,
+      id: 'links', title: '把想法连到已有笔记', ...notebook,
       body: '在 tags 中填主题词。在正文输入 [[ 后选一篇已有笔记，保存后用反向链接找引用它的笔记，在知识图谱中查看它们的关系。',
       diagram: ['实验计划', '[[方法/交叉验证]]', '知识图谱'],
     },
@@ -41,19 +50,19 @@ export const guide = {
     {
       id: 'organize', title: '整理笔记与写作材料', steps: [
         {
-          id: 'metadata', title: '补齐一条记录的来源', target: notebook,
+          id: 'metadata', title: '补齐一条记录的来源', ...notebook,
           body: '按 AGENTS.md 填写领域 domain、标签 tags 和来源 source。type 使用顶层目录名，created 保留首次建档时间。引用论文时标出页码或图表。',
         },
         {
-          id: 'personal', title: '区分三种个人记录', target: notebook,
+          id: 'personal', title: '区分三种个人记录', ...notebook,
           body: '「日记」留给自己手写，「Agent日记」保存每日总结。「Read个人笔记」按论文归档选段和想法，编辑时请保留文件名末尾的标识和 YY 注释。',
         },
         {
-          id: 'ideas', title: '给论文准备一份项目概览', target: notebook,
+          id: 'ideas', title: '给论文准备一份项目概览', ...notebook,
           body: 'Write 正在运行时，进入 Note 会按项目名和 ID 在「思路」中建子目录。可在其中写「项目概览」，链接论证需要的证据。论文正文不会自动复制过来。',
         },
         {
-          id: 'register', title: '核对文件与更新记录', target: notebook,
+          id: 'register', title: '核对文件与更新记录', ...notebook,
           body: '保存或刷新笔记库后，在 index.md 查当前文件，在 logs.md 查按日期追加的变更。用外部编辑器修改后，先刷新再核对。',
         },
       ],

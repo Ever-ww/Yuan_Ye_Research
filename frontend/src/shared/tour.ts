@@ -8,9 +8,13 @@ export interface TourStep {
   // completion event may bubble from anywhere within this plugin.
   advance?: string
   skip?: (panel: HTMLElement) => boolean
-  action?: { label: string; run: (panel: HTMLElement) => void | Promise<void> }
+  action?: { label: string; run: (panel: HTMLElement) => void | Promise<void>; stay?: boolean }
   diagram?: string[]
   next?: string
+  // The same step can be reached in another view, for example after a tab
+  // change or replaying the guide while a document is already open.
+  alternate?: { when: (panel: HTMLElement) => boolean } &
+    Partial<Pick<TourStep, 'title' | 'body' | 'target' | 'action' | 'advance' | 'next' | 'diagram'>>
 }
 
 export interface TourTopic {

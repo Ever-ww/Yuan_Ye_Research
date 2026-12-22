@@ -55,8 +55,9 @@ export function settingsPanel({host,progress,groups,play,automatic,reset}:Menu):
           list.append(element('summary','进阶指南 · '+advanced.length))
           for (const topic of advanced) {
             const record = progress.get(topic.key)
-            const child = button(topic.title,()=>play(topic,record?.state==='paused'?'resume':'replay'))
-            child.append(element('span',record?.state==='done'?'已完成  ›':record?.state==='paused'?'继续  ›':'›'))
+            const resume = record?.state === 'paused' || record?.state === 'active'
+            const child = button(topic.title,()=>play(topic,resume?'resume':'replay'))
+            child.append(element('span',record?.state==='done'?'已完成  ›':resume?'继续  ›':'›'))
             list.append(child)
           }
           wrap.append(list)

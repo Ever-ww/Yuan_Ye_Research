@@ -41,6 +41,9 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
   const app = join(root, 'app')
   verifyPackageFonts(root)
   verifyPackageLicenses(root)
+  for (const file of ['download-orca.cmd','backend/src/orca/windows.mjs','backend/src/orca/service.mjs']) {
+    assert.deepEqual(readFileSync(join(app,file)), readFileSync(resolve(import.meta.dirname,'../..',file)),file)
+  }
   assert.match(readFileSync(join(root, '使用说明.txt'), 'utf8'), /fonts\\NOTICE\.md/)
   const helper = join('extensions', 'xiaoyi-form')
   assert.ok(readFileSync(join(root, '使用说明.txt'), 'utf8').includes(helper))
