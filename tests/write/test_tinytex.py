@@ -10,7 +10,7 @@ from unittest.mock import patch
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "src"))
-from write import tex, tex_archive, tex_download as download
+from write import tex, tex_archive, tex_download as download, tex_receipt
 from write.api import create_app
 from write.tinytex import Installer
 
@@ -41,6 +41,8 @@ class InstallTest(unittest.IsolatedAsyncioTestCase):
         self.replace(tex, "executable", lambda engine: engine == "pdflatex" and (self.root / "marker").is_file())
         self.replace(download, "SIZE", len(BUNDLE))
         self.replace(download, "SHA256", hashlib.sha256(BUNDLE).hexdigest())
+        if sys.platform != "win32":
+            self.replace(tex_receipt, "_protect", lambda plain: b"fixture")
 
         async def transfer(path, progress):
             self.transfers += 1
@@ -87,6 +89,10 @@ class InstallTest(unittest.IsolatedAsyncioTestCase):
         data = await self.finish()
         self.assertEqual(data["engines"], ["pdflatex"])
         self.assertEqual(data["tinytex"]["state"], "ready")
+        self.assertEqual(data["tinytex"]["recorded"], 1)
+        receipt = (self.root / tex_receipt.RECEIPT).read_bytes()
+        self.assertTrue(receipt)
+        self.assertNotIn(b"YY-TinyTeX/1", receipt)
         self.assertFalse((await self.client.get("/_yy/service", headers=CONTROL)).json()["busy"])
         await self.client.post(START, json={})
         self.assertEqual(self.transfers, 1)
@@ -129,6 +135,15 @@ class InstallTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("未覆盖", (await self.finish())["tinytex"]["error"])
         self.assertEqual((self.root / "keep").read_text(), "keep")
         self.assertEqual(self.transfers, 1)
+
+    async def test_failed_receipt_does_not_publish_or_leave_staging_files(self):
+        with patch.object(tex_receipt, "_protect", side_effect=OSError("private details")):
+            await self.client.post(START, json={})
+            data = await self.finish()
+        self.assertEqual(data["tinytex"]["state"], "error")
+        self.assertIn("安装清单", data["tinytex"]["error"])
+        self.assertNotIn("private details", str(data))
+        self.assertFalse(list(self.root.parent.iterdir()))
 
     async def test_only_authorized_empty_body_and_supported_system(self):
         self.assertEqual((await self.client.post(START, json={}, headers={"x-yy-write-token": "wrong"})).status_code, 403)

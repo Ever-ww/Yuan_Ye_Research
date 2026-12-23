@@ -11,7 +11,7 @@ namespace YYRemoval
 {
     // This code never consumes a browser-supplied path, registry uninstall
     // string, or an arbitrary directory from installation-manifest.json.
-    internal sealed class Cleanup
+    internal sealed partial class Cleanup
     {
         internal readonly string App, Data, Downloads;
         internal readonly List<string> Notices = new List<string>();
@@ -76,6 +76,7 @@ namespace YYRemoval
 
         internal void ReadReceipt()
         {
+            ReadTinyProof();
             var path = Path.Combine(Data,"installation-manifest.json");
             if (!Safe(path) || !File.Exists(path)) return;
             try {

@@ -142,6 +142,9 @@ namespace YYRemoval
         internal void Run(HashSet<string> chosen, Action<string,int> progress)
         {
             if (Custom && chosen.Any(x=>x!="app")) throw new InvalidOperationException("自定义存储路径已受保护。");
+            var removeTeX = chosen.Contains("yyTinyTeX");
+            if (removeTeX && !Store.HasManagedTinyTeX)
+                throw new InvalidOperationException("无法核实 YY 的 TinyTeX 安装记录。请取消勾选该项。");
             if (Store.Root.StartsWith(Store.Data+"\\",StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(Store.Root, Store.Data, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("程序目录与数据目录重叠，请先将程序移至独立文件夹。");
@@ -174,7 +177,12 @@ namespace YYRemoval
             }
             progress("正在清理勾选的文件…",40);
             Store.Local(chosen);
-            if (chosen.Contains("app")) Store.Program(Digest,n=>progress("正在核对并移除程序文件…",42+n*56/100));
+            var removeApp = chosen.Contains("app");
+            var appStart = removeTeX ? 76 : 42;
+            if (removeTeX)
+                Store.RemoveTinyTeX(n=>progress("正在核对并卸载 YY 的 TinyTeX…",42+n*(removeApp ? 34 : 56)/100));
+            if (removeApp)
+                Store.Program(Digest,n=>progress("正在核对并移除程序文件…",appStart+n*(98-appStart)/100));
             progress("清理结束",100);
         }
     }

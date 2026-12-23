@@ -16,7 +16,7 @@ YY 是在 Windows 本机运行的科研工作台。在浏览器中读论文、�
 
 便携包暂未签名。如需校验，请在 PowerShell 运行 `Get-FileHash .\YY-Research-Windows-x64.zip`，将结果与发布页的 `SHA256SUMS.txt` 比对。
 
-**卸载与清理**　保存工作并结束任务后，在 **设置 → 存储与卸载** 打开本机向导。也可以退出 YY 后双击便携包的 `Uninstall.exe`。默认保留论文、笔记、共享 Skills、用户配置、Orca 和 TinyTeX。若使用了小记每日总结，建议在 Orca 在线时从设置进入，核对是否一并移除计划和运行记录。详见[清理范围与备份](backend/README.md#存储与卸载)。
+**卸载与清理**　保存工作并结束任务后，在 **设置 → 存储与卸载** 打开本机向导。也可以退出 YY 后双击便携包的 `Uninstall.exe`。默认保留论文、笔记、共享 Skills、用户配置、Orca 和 TinyTeX。需要移除 Write 安装的工具链时，单独勾选「卸载由 YY 安装的 TinyTeX」。没有可核实的安装记录时，请查看手动卸载指引。若使用了小记每日总结，建议在 Orca 在线时从设置进入，核对是否一并移除计划和运行记录。详见[清理范围与备份](backend/README.md#存储与卸载)。
 
 **从源码启动**　[下载源码 ZIP](https://github.com/Ever-ww/Yuan_Ye_Research/archive/refs/heads/main.zip)，解压后双击 [`YY-Research.cmd`](YY-Research.cmd)。首次启动会联网准备运行环境和依赖，网络中断后可再次双击重试。退出后可双击 [`Uninstall-YY.cmd`](Uninstall-YY.cmd) 清理本机数据，保留源码和开发环境。[开发、打包与后台管理](backend/README.md)
 

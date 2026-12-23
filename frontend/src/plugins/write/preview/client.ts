@@ -57,6 +57,7 @@ export interface CompilerInfo {
     downloaded: number
     total: number
     speed: number
+    recorded?: number
     error: string
   }
 }

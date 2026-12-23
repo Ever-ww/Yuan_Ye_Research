@@ -40,10 +40,10 @@ try {
             $env:YY_WIZARD_NODE = if (Test-Path -LiteralPath $runtime -PathType Leaf) { $runtime }
                 else { (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
         }
-        $sources = @('Cleanup', 'Runner', 'Wizard') | ForEach-Object {
+        $sources = @('Cleanup', 'TinyTeX', 'Runner', 'Wizard') | ForEach-Object {
             [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot "uninstall\$_.cs"))
         }
-        Add-Type -TypeDefinition ($sources -join [Environment]::NewLine) -ReferencedAssemblies 'System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions'
+        Add-Type -TypeDefinition ($sources -join [Environment]::NewLine) -ReferencedAssemblies 'System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.Security'
         $digest = ''
     }
     Set-Location -LiteralPath $env:SystemRoot

@@ -122,6 +122,7 @@ try {
     'Read 内置 Python 服务。首次打开 Read 后，可在文献库上传 PDF、双击阅读及划词翻译。',
     'Write 可新建论文或导入 ZIP 模板。项目位于 %LOCALAPPDATA%\\YY-Research\\Write。',
     '若未安装 TeX，可在 Write 的 PDF 预览区或编译时一键下载安装 TinyTeX。请预留 2 GB 空间，只编译可信模板。',
+    '若要卸载，在「设置 → 存储与卸载」的本机向导单独勾选「卸载由 YY 安装的 TinyTeX」。未核实来源的安装会保留。',
     '文献和书签保存在 %LOCALAPPDATA%\\YY-Research\\Read。打开「设置 → Read」选择并配置翻译服务，保存后立即生效。',
     '启动 Orca 后在 Read 翻译栏选「Orca · 小译」。没有同名 Bot 时可使用内置小译，也可点击创建按钮，核对信息并在 Orca 中亲自确认创建。',
     '在 PDF 中选中文字后可以复制、高亮、创建小释或向它提问。问答可收起、逐页查看和删除。小释沿用 Orca 中的模型、权限与推理设置。',

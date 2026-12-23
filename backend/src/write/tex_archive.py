@@ -151,9 +151,16 @@ def verify(root: Path, cancelled: Event) -> None:
                 tool = tools / (engine + ".exe")
                 if not _plain(tool):
                     raise InstallError(_VERIFY)
-                args = (["-halt-on-error", "-interaction=nonstopmode", "-no-shell-escape", "./check.tex"]
-                        if engine == "pdflatex" else ["--version"])
+                args = ["--version"]
+                if engine in ("xelatex", "pdflatex"):
+                    args = ["-halt-on-error", "-interaction=nonstopmode", "-no-shell-escape"]
+                    if engine == "xelatex":
+                        # Build the machine's font cache before recording file identities.
+                        args.append("-no-pdf")
+                    args.append("./check.tex")
                 _run(tool, args, work, cancelled, 45, _VERIFY)
+                if engine == "xelatex" and not _plain(work / "check.xdv"):
+                    raise InstallError(_VERIFY)
             tex._check_pdf(work / "check.pdf")
     except (OSError, tex.BuildError):
         raise InstallError(_VERIFY) from None

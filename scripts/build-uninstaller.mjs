@@ -23,8 +23,8 @@ export function buildUninstaller({root, folder, stage, csc}) {
   writeFileSync(inventory,files.sort().join('\n'))
   execFileSync(csc, [
     '/nologo','/codepage:65001','/target:winexe','/optimize+','/out:'+join(folder,'Uninstall.exe'),
-    '/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll',
+    '/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll','/r:System.Security.dll',
     '/resource:'+inventory+',yy.inventory',
-    ...['Cleanup','Runner','Wizard','Launcher'].map(name=>join(root,'scripts/uninstall',name+'.cs')),
+    ...['Cleanup','TinyTeX','Runner','Wizard','Launcher'].map(name=>join(root,'scripts/uninstall',name+'.cs')),
   ],{windowsHide:true,stdio:'inherit'})
 }

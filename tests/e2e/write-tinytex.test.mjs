@@ -126,6 +126,9 @@ We study retrieval for tabular prediction.
   tinytex.state = 'verifying'
   await progress.getByText('正在校验安装包').waitFor()
   assert.ok(await button('取消下载',progress).isHidden())
+  Object.assign(tinytex, {state:'checking', recorded:500})
+  await progress.getByText('正在生成卸载清单').waitFor()
+  await progress.getByText('已记录 500 个文件').waitFor()
   tinytex.state = 'ready'
   await progress.waitFor({state:'hidden'})
   await preview.getByText('编译后在这里预览 PDF').waitFor()

@@ -22,7 +22,7 @@ export function mount(container: HTMLElement) {
       <dt>科研资料与个人设置</dt>
       <dd>默认保留文献、论文项目、笔记、已下载的 Skills 和用户配置。清理科研资料前，请先备份。</dd>
       <dt>第三方软件</dt>
-      <dd>默认保留 Orca 和 TinyTeX。清理 YY 下载的安装包不会卸载已经安装的软件。</dd>
+      <dd>默认保留 Orca 和 TinyTeX。可单独卸载有 YY 安装记录的 TinyTeX。清理安装包不会卸载软件。</dd>
     </dl>`
   container.append(root)
   const badge = root.querySelector('span')!

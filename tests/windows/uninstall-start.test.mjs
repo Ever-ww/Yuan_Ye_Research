@@ -37,7 +37,7 @@ if (process.argv[2] === '--fixture-host') {
     const source = join(root, 'scripts', 'uninstall')
     await mkdir(source, { recursive: true })
     await copyFile(resolve(import.meta.dirname, '../../scripts/uninstall.ps1'), join(root, 'scripts/uninstall.ps1'))
-    for (const name of ['Cleanup.cs', 'Runner.cs']) await writeFile(join(source, name), '')
+    for (const name of ['Cleanup.cs', 'TinyTeX.cs', 'Runner.cs']) await writeFile(join(source, name), '')
     await writeFile(join(source, 'Wizard.cs'), fixtureSource())
     await promisify(execFile)(process.execPath, [import.meta.filename, '--fixture-host'], {
       cwd: root, windowsHide: true, timeout: 28000, env: { ...process.env, YY_LOG_LEVEL: 'off' },

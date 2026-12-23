@@ -51,6 +51,7 @@ test('存储与卸载只在主动点击时打开向导，区分便携版、源�
   await select()
   await open.waitFor()
   assert.match(await panel.innerText(), /默认保留 Orca/)
+  assert.match(await panel.innerText(), /可单独卸载有 YY 安装记录的 TinyTeX/)
   assert.equal(await panel.locator('input').count(), 0)
   if (process.env.YY_TEST_SHOTS) await page.screenshot({ path: '.cache/uninstall-settings.png' })
   await open.evaluate(button => button.click())

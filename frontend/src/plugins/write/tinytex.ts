@@ -108,7 +108,8 @@ function meter() {
   bar.setAttribute('aria-label', 'TinyTeX 安装进度')
   return { node, update() {
     const job = info?.tinytex
-    label.textContent = phase() ?? ''
+    const recording = job?.state === 'checking' && !!job.recorded
+    label.textContent = recording ? '正在生成卸载清单' : phase() ?? ''
     const downloading = !command && job?.state === 'downloading'
     if (downloading && job.total > 0) {
       bar.value = Math.min(1, job.downloaded / job.total)
@@ -117,7 +118,8 @@ function meter() {
       bar.removeAttribute('value')
       percent.textContent = ''
     }
-    amount.textContent = downloading ? bytes(job.downloaded) + (job.total ? ' / ' + bytes(job.total) : '') : ''
+    amount.textContent = recording ? '已记录 ' + job.recorded + ' 个文件' :
+      downloading ? bytes(job.downloaded) + (job.total ? ' / ' + bytes(job.total) : '') : ''
     speed.textContent = downloading && job.speed ? bytes(job.speed) + '/s' : ''
   } }
 }

@@ -13,6 +13,7 @@
 - **进度与恢复**　安装使用 [TinyTeX 官方 Windows 包](https://github.com/rstudio/tinytex-releases/releases/tag/v2026.12.04)，约 165 MiB，预留 2 GB 空间。可后台运行、查看进度和取消下载。同一个 Write 后台只启动一次安装，中途网络异常会尝试续传。解压和检查期间请勿退出 YY。失败可重试，已有目录不会被覆盖。
 - **安装位置**　Write 在 `%LOCALAPPDATA%\YY-Research\Tools\TinyTeX` 使用独立副本，无需管理员权限，不修改系统 PATH。安装包经长度和 SHA-256 校验后，由 Windows 系统 tar 解出内容，在临时目录验证引擎并试编译。验证成功后自动识别 pdfLaTeX、XeLaTeX、LuaLaTeX。部分模板仍需额外宏包。升级或清理 YY 默认保留这份工具链。
 - **编译日志**　pdfLaTeX、XeLaTeX 和 LuaLaTeX 默认遇到可恢复错误时继续生成预览。看到「PDF 预览含排版错误」时，点「查看日志」核对问题。编译设置中的「遇到首个错误时停止编译」可按项目开启。源码版若使用 `.cache/TinyTeX`，在根目录运行 `npm.cmd run setup:write:ieee` 可补齐 IEEE 期刊模板常用宏包。
+- **卸载**　在「设置 → 存储与卸载」打开本机向导，单独勾选「卸载由 YY 安装的 TinyTeX」。[安装清单](tex_receipt.py)随工具链一起写入，使用 Windows 当前账户保护。[清理向导](../../../scripts/uninstall/TinyTeX.cs)在确认后重新核对目录身份、文件身份和 SHA-256。修改过的文件和后来添加的宏包保留在原目录，如需重装，请先核对和备份剩余文件。用户已有的 TeX、源码缓存及 v0.1.7 无专属清单的安装不会自动移除。
 - **文件名**　若 Windows 的 TeX 安装路径含中文且 XeLaTeX 在中文主文件名处退出或超时，可用 `main.tex` 作为入口。论文正文可保留中文。
 - **选区**　选中源码或 PDF 后，点「引用」把原文放到输入框上方，点「翻译」使用 Read 引擎弹出英译中结果。关闭气泡后 Write 不保存译文。外部服务与 Orca 可能保留记录。
 

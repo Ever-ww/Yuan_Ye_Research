@@ -96,7 +96,11 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(kwargs["cwd"].parent, self.stage)
                 if "-no-shell-escape" in args[0]:
                     self.assertTrue((kwargs["cwd"] / "check.tex").is_file())
-                    (kwargs["cwd"] / "check.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+                    if Path(args[0][0]).name == "xelatex.exe":
+                        self.assertIn("-no-pdf", args[0])
+                        (kwargs["cwd"] / "check.xdv").write_bytes(b"xdv")
+                    else:
+                        (kwargs["cwd"] / "check.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
                 return 0
 
             proc.poll.side_effect = finish

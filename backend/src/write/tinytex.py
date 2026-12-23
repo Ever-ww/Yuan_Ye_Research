@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from yy.diagnostics import log_event
-from . import tex, tex_archive, tex_download
+from . import tex, tex_archive, tex_download, tex_receipt
 from .tex_archive import InstallError
 
 
@@ -52,7 +52,7 @@ class Installer:
         self.root = tex.tinytex_root()
         self.state = "idle"
         self.id = self.error = ""
-        self.downloaded = self.speed = 0
+        self.downloaded = self.speed = self.recorded = 0
         self.start_lock = asyncio.Lock()
         self.task = None
         self.transfer = None
@@ -75,6 +75,9 @@ class Installer:
     def _progress(self, downloaded, speed):
         self.downloaded, self.speed = downloaded, speed
 
+    def _recorded(self, count: int):
+        self.recorded = count
+
     def _prepare(self, archive: Path):
         self.state = "extracting"
         stage = archive.parent / "stage"
@@ -82,12 +85,15 @@ class Installer:
         unpacked = tex_archive.unpack(archive, stage, self.cancelled)
         self.state = "checking"
         tex_archive.verify(unpacked, self.cancelled)
+        tex_receipt.write_receipt(unpacked, self.cancelled, progress=self._recorded)
         if self.cancelled.is_set():
             return
         if os.path.lexists(self.root) or _engines():
             raise InstallError("检测到其他编译环境，未覆盖。请重新检测。")
         # Same volume, and Windows rename never replaces an existing directory.
         for attempt in range(5):
+            if self.cancelled.is_set():
+                return False
             try:
                 unpacked.rename(self.root)
                 return True
@@ -146,7 +152,7 @@ class Installer:
             "supported": self.root is not None, "id": self.id,
             "state": "idle" if self.state == "ready" and not engines else self.state,
             "downloaded": self.downloaded, "total": tex_download.SIZE,
-            "speed": self.speed, "error": self.error,
+            "speed": self.speed, "error": self.error, "recorded": self.recorded,
         }
         return {"engines": engines, "install": "https://miktex.org/download",
                 "synctex": not active and bool(tex.executable("synctex")), "tinytex": status}
@@ -160,7 +166,7 @@ class Installer:
                 self.cancelled = threading.Event()
                 self.id = uuid.uuid4().hex
                 self.state, self.error = "downloading", ""
-                self.downloaded = self.speed = 0
+                self.downloaded = self.speed = self.recorded = 0
                 self.task = asyncio.create_task(self._run())
             return await asyncio.to_thread(self.info)
 

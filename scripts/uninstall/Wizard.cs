@@ -63,8 +63,10 @@ namespace YYRemoval
 
         private void UpdateButton()
         {
-            confirm.Enabled = !loading && !working && options.Any(pair=>pair.Value.Checked);
-            confirm.Text = options.ContainsKey("app") && options["app"].Checked ? "确认卸载…" : "确认清理…";
+            confirm.Enabled = !loading && !working && options.Values.Any(box=>box.Checked && box.Enabled);
+            var uninstall = options.Any(pair=>(pair.Key=="app" || pair.Key=="yyTinyTeX") &&
+                pair.Value.Checked && pair.Value.Enabled);
+            confirm.Text = uninstall ? "确认卸载…" : "确认清理…";
         }
 
         internal Wizard(Runner job)
@@ -106,9 +108,10 @@ namespace YYRemoval
                 Option("cache","YY 诊断日志和 Skills 文档缓存（保留索引）",true);
                 Option("installer","仅清理 YY 下载并核实的 Orca 安装包").Enabled=false;
                 Option("cron","小记每日总结计划及该计划的运行记录").Enabled=false;
-                Heading("独立软件 · 另行确认");
+                Heading("独立软件 · 默认保留");
                 Option("orca","打开 Orca 卸载向导");
-                Option("tinytex","查看 TinyTeX 系统或官方卸载指引");
+                Option("yyTinyTeX","卸载由 YY 安装的 TinyTeX").Enabled=false;
+                Option("tinytex","仅查看 TinyTeX 系统或官方卸载指引（手动处理）");
                 Heading("本机配置");
                 Option("settings","删除翻译配置、密钥、GitHub Token 和技能广场偏好");
                 Option("skills","删除共享 Skills 库，保留已复制到项目中的文件");
@@ -164,7 +167,9 @@ namespace YYRemoval
                 setup.Enabled=setup.Checked=store.Installers.Count>0;
                 setup.Text+=setup.Enabled ? " · "+store.Installers.Count+" 个" : " · 未找到可清理项";
                 options["orca"].Text+=store.Orca=="yy" ? " · YY 引导安装" : store.Orca=="existing" ? " · 已有安装" : " · 来源未确认";
-                options["tinytex"].Text+=store.Tiny=="existing" ? " · 已有安装" : "";
+                var tex=options["yyTinyTeX"];
+                tex.Enabled=store.HasManagedTinyTeX;
+                tex.Text+=tex.Enabled ? " · 仅移除核实的文件" : " · 未找到可核实的安装";
                 options["cron"].Enabled=options["cron"].Checked=cron==10;
                 if (cron!=10) options["cron"].Text+=cron==0 ? " · 未关联" : " · 未核实，保留";
                 if (cron!=0 && cron!=10) options["note"].Enabled=false;
@@ -185,6 +190,9 @@ namespace YYRemoval
                 return;
             }
             var summary=String.Join("\n",selected.Select(key=>"• "+options[key].Text));
+            if (selected.Contains("yyTinyTeX"))
+                summary+="\n\n将卸载以下目录中已核实的 YY 工具链，保留其他文件和其他 TeX 环境。\n"+
+                    Path.Combine(runner.Store.Data,@"Tools\TinyTeX");
             if (MessageBox.Show(this,"请确认已保存工作，Orca 中的独立任务也已结束。"+(runner.Linked ? "本次将退出 YY。" : "")+
                 "\n\n"+summary+"\n\n继续处理以上项目吗？",Text,MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
