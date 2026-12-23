@@ -105,7 +105,7 @@ namespace YYRemoval
             if (store.Portable) Option("app","YY 程序、内置插件和运行环境",true);
             Row(new Label {Text=store.Root, AutoSize=true,MaximumSize=new Size(465,0),UseMnemonic=false,ForeColor=Color.DimGray});
             if (!job.Custom) {
-                Option("cache","YY 诊断日志和 Skills 文档缓存（保留索引）",true);
+                Option("cache","YY 诊断日志、Agent 路径缓存和 Skills 文档缓存（保留索引）",true);
                 Option("installer","仅清理 YY 下载并核实的 Orca 安装包").Enabled=false;
                 Option("cron","小记每日总结计划及该计划的运行记录").Enabled=false;
                 Heading("独立软件 · 默认保留");

@@ -32,6 +32,7 @@ for (const action of ['CtrlC', 'Close']) {
     writeFileSync(file('dist/index.html'), nonce)
     const id = process.pid + '-638921997000000000'
     writeFileSync(file('backend/src/orca/status.mjs'), "export const probeOrca = async () => false")
+    writeFileSync(file('backend/src/orca/agent-launch.mjs'), "export const agentLaunchPath = async () => ''")
     writeFileSync(file('backend/src/orca/windows.ps1'), [
       'param($Action, $Instance)',
       'if ($Action -eq "detect") { Write-Output \'{"installed":true,"supported":true,"running":false}\'; exit 0 }',

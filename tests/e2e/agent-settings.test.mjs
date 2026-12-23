@@ -126,9 +126,53 @@ test('运行环境按需检测和引导修复，独立于 Agent 启停并保留�
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await codexRow.getByText('已找到').waitFor()
   assert.equal(await dialog.getByText('路径失效').count(), 0)
+  const all = button('查看全部 47 项')
+  assert.equal(await all.count(), 0)
+  report.agents.push(
+    ...Array.from({ length: 40 }, (_, index) => ({
+      id: 'other-' + index, name: 'Other Agent ' + index, status: 'unknown', source: 'default', reason: 'not-on-path',
+    })),
+    { id: 'custom', name: 'User CLI', status: 'unknown', source: 'override', reason: 'access' },
+    { id: 'dsh', name: 'DeepSeek Harness', status: 'missing', source: 'default', reason: 'missing-dependency' },
+    { id: 'claude-agent-teams', name: 'Claude Agent Teams', status: 'unknown', source: 'default', reason: 'unsupported-runtime' },
+    { id: 'off', name: 'Disabled CLI', status: 'unknown', source: 'override', reason: 'disabled' },
+  )
+  await check.click()
+  await all.waitFor()
+  const list = dialog.locator('#agent-commands')
+  const rows = list.getByRole('listitem')
+  assert.deepEqual(await rows.locator('strong').allTextContents(), ['DeepSeek Harness', 'User CLI', 'Codex'])
+  await rows.getByText('缺少依赖').waitFor()
+  await rows.getByText(/配套命令 dsh/).waitFor()
+  await dialog.getByText('已找到 2 项').waitFor()
+  const beforeFilter = calls.length
+  await all.click()
+  assert.equal(await rows.count(), 47)
+  assert.ok(await list.evaluate(el => el.scrollHeight > el.clientHeight))
+  const search = dialog.getByRole('searchbox', { name: '搜索 Agent' })
+  await page.setViewportSize({ width: 320, height: 600 })
+  await search.fill('CLAUDE-AGENT-TEAMS')
+  assert.equal(await rows.count(), 1)
+  await rows.getByText('不支持', { exact: true }).click()
+  await rows.getByText(/不支持在 Windows 上启动/).waitFor()
+  assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await search.fill('disabled cli')
+  await rows.getByText('已停用').click()
+  await rows.getByText(/已在 Orca 中停用/).waitFor()
+  await search.fill('missing agent')
+  await dialog.getByText('没有匹配的 Agent').waitFor()
+  await button('收起列表').click()
+  assert.equal(await rows.count(), 3)
+  assert.equal(calls.length, beforeFilter)
+  await all.click()
+  assert.equal(await rows.count(), 47)
+  assert.equal(await search.inputValue(), '')
+  await page.setViewportSize({ width: 1024, height: 760 })
   failed = true
   await check.click()
   await dialog.getByText(/未收到检测结果/).waitFor()
+  assert.equal(await rows.count(), 0)
+  assert.equal(await search.isVisible(), false)
   assert.ok(await desktop.isDisabled())
   failed = false
   report.profile = 'unavailable'

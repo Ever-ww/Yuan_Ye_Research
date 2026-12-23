@@ -69,7 +69,29 @@
   stroke-linejoin: round;
 }
 .command-checks .command-scope { margin-top: 4px; }
+.command-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--secondary);
+}
+.command-filter input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--foreground);
+  background: var(--workspace);
+  font: inherit;
+}
+.command-filter button { color: var(--selected-ink); border-color: transparent; }
+.command-checks .command-empty { padding: 18px 0; text-align: center; }
 .command-checks ul { margin: 14px 0 0; list-style: none; padding: 0; }
+.command-filter:not([hidden]) + ul { margin-top: 6px; }
+.command-checks ul.expanded { max-height: clamp(185px, 42dvh, 325px); overflow-y: auto; scrollbar-width: thin; }
 .agent-settings[aria-busy="true"] .command-checks ul {
   min-height: 145px;
   opacity: .6;
@@ -79,7 +101,7 @@
   background: repeating-linear-gradient(var(--hover) 0 44px, transparent 44px 50px);
 }
 .command-checks ul:not(:empty) { border: 1px solid var(--line); border-radius: 9px; }
-.command-checks li + li { border-top: 1px solid var(--line); }
+.command-checks li:not([hidden]) ~ li { border-top: 1px solid var(--line); }
 .command-checks summary {
   cursor: pointer;
   list-style: none;
@@ -93,7 +115,7 @@
 }
 .command-checks summary::-webkit-details-marker { display: none; }
 .command-checks summary:hover { background: var(--hover); }
-.command-checks summary strong { font-weight: 550; }
+.command-checks summary strong { font-weight: 550; overflow-wrap: anywhere; }
 .command-checks summary svg, .command-source { color: var(--secondary); }
 .command-checks details[open] svg { transform: rotate(180deg); }
 .command-checks details p { padding: 0 14px 12px; }

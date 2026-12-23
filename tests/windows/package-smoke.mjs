@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
 import { samplePDF } from '../fixtures/sample-pdf.mjs'
+import { catalog } from '../../backend/src/orca/agent-registry.mjs'
 import { verifyPackageLicenses } from '../../scripts/license-audit.mjs'
 import { verifyPackageFonts } from '../../scripts/font-audit.mjs'
 
@@ -56,6 +57,8 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
       readFileSync(resolve(import.meta.dirname, '../..', helper, file)), file)
   }
   for (const item of ['download-orca.cmd', 'backend/src/orca/windows.ps1', 'backend/src/orca/agent-diagnostics.mjs',
+    'backend/src/orca/agent-cache.mjs', 'backend/src/orca/agent-launch.mjs',
+    'backend/src/orca/agent-probe.mjs', 'backend/src/orca/agent-registry.mjs',
     'runtime/LICENSE', 'dist/index.html', 'runtime/yy-read/yy-read.exe', 'backend/src/read/orca-bot.cjs',
     'runtime/yy-read/_internal/tzdata/zoneinfo/Asia/Shanghai',
     'backend/src/write/orca-writer.cjs', 'backend/src/write/orca-workspace.cjs', 'backend/src/write/orca-journal.cjs',
@@ -194,11 +197,16 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     const response = await diagnostics
     assert.equal(response.status(), 200)
     const report = await response.json()
-    assert.deepEqual(report.agents.map(a => a.id), ['codex', 'claude', 'gemini'])
+    assert.equal(report.agents.length, 47)
+    assert.deepEqual(report.agents.map(a => a.id), catalog.map(a => a.id))
     const dialog = page.getByRole('dialog', { name: 'YY 设置 Agent' })
     await dialog.getByRole('button', { name: '重新检测' }).waitFor()
-    await dialog.getByText('Codex', { exact: true }).waitFor()
+    const expand = dialog.getByRole('button', { name: '查看全部 47 项' })
+    await expand.waitFor()
     assert.equal(await dialog.getByRole('listitem').count(), 3)
+    await expand.click()
+    await dialog.getByText('Codex', { exact: true }).waitFor()
+    assert.equal(await dialog.getByRole('listitem').count(), 47)
     if (report.desktop.version) await dialog.getByText('v' + report.desktop.version, { exact: true }).waitFor()
     t.diagnostic('Desktop version=' + report.desktop.version + ', profile=' + report.profile)
     t.diagnostic('Orca Web available=' + state.available)

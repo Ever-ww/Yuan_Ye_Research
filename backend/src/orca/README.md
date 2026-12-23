@@ -23,9 +23,34 @@ Windows 启动器和 Orca 适配层在 `%LOCALAPPDATA%\YY-Research\installation-
 
 需要重新配对时，从左下角「插件 → Agent → 显示配对提示」找回按钮。一键配对适用于 YY 启动的本机后台。若正在使用普通 Orca 桌面端，可在「共享此电脑 → 此电脑」创建访问链接，用原生配对框手动连接。启动、刷新和状态检测均不会申请新的授权。
 
-换电脑或遇到「找不到程序」时，打开左下角 **设置 → Agent**。这里会检查本机 Orca 桌面版本和 Codex、Claude Code、Gemini CLI 的程序位置。展开异常项可查看原因和修复步骤。检查不会启动 Agent，也不会改写配置。
+换电脑或遇到「找不到程序」时，打开左下角 **设置 → Agent**。这里会检查本机 Orca 桌面版本和 Agent 程序位置。列表先展示三项，优先显示配置异常、自定义命令和已找到的程序。点「查看全部 47 项」可滚动浏览，按名称或 Orca ID 搜索。展开异常项可查看原因和修复步骤。检查不会启动 Agent，也不会改写配置。
 
 左侧栏、插件管理和连接引导由 YY 实现。Agent 直接加载 [Orca 自带网页](http://127.0.0.1:6768/web-index.html)。**本机 Orca 升级后，重启后台并刷新 YY 即可使用随新版提供的界面。** YY 无需重新打包。首次从旧版 YY 独立网页切换过来时，可能需要用 Orca 的「访问链接」重新配对一次。
+
+## Agent 启动与路径
+
+从 YY 启动或重启 Orca 后台时，[启动管理器](agent-launch.mjs)在 Windows 验证 Orca 数字签名的同时并行检查已注册的程序。验签失败时仍会停止启动。已运行的 Orca 不会被修改。检测、设置页检查和配对请求都不会触发版本命令。
+
+当前[注册表](agent-registry.mjs)与 [Orca v1.4.305 的终端 Agent 目录](https://github.com/stablyai/orca/blob/v1.4.305/src/shared/agent-launch/catalog/tui-agent-config.ts)核对过 47 个 ID、主命令、别名、依赖和平台限制。Windows 可检测其中 46 项，Claude Agent Teams 标为不支持。已在 Orca 中停用的项目跳过检测。目录数量与本机已安装数量、原生聊天支持的数量分别统计。
+
+自定义环境变量名按 `YY_AGENT_<ID>_PATH` 生成，ID 改成大写、连字符改成下划线。下表列出部分示例。
+
+| Agent | 验证命令 | 可选的启动环境变量 |
+| --- | --- | --- |
+| Codex | `codex --version` | `YY_AGENT_CODEX_PATH` |
+| Claude Code | `claude --version` | `YY_AGENT_CLAUDE_PATH` |
+| Gemini CLI | `gemini --version` | `YY_AGENT_GEMINI_PATH` |
+| Cursor | `cursor-agent --version` | `YY_AGENT_CURSOR_PATH` |
+| Qwen Code | `qwen --version` | `YY_AGENT_QWEN_CODE_PATH` |
+| Qoder CLI China | `qoderclicn --version` 或 `qodercn --version` | `YY_AGENT_QODER_CN_PATH` |
+| Hermes | `hermes acp --version` | `YY_AGENT_HERMES_PATH` |
+| DeepSeek Harness | 检查 `dsh-tui` 或 `dst`，并验证配套的 `dsh --version` | `YY_AGENT_DSH_PATH` 指向启动程序 |
+
+- **自定义路径**　优先使用 Orca 本机默认配置中的明确程序路径。使用默认命令时，也可在启动 YY 的环境中通过上表变量指定本机程序的完整路径，如 `D:\Tools\codex.exe`。仅探测与注册名称匹配的程序，忽略自定义命令中的额外参数。自定义解释器和脚本仍由 Orca 自行处理。若指定的绝对路径失效，需要修改或重置该配置，PATH 无法替换已写死的路径。
+- **自动发现**　查找本机 PATH、用户目录下的常用安装位置、npm、pnpm、Volta、Bun、Orca 已完整安装的托管版本以及 VS Code 中的 Codex。版本探测只传入注册表指定的固定参数，不发起聊天，不检查登录或额度。最多同时运行 3 个版本检查进程，单次探测限时 4 秒，整个发现阶段限时 6.5 秒。缺少程序、命令失败或超时时保留其他结果。
+- **缓存与隔离**　每次启动都将有效目录去重并加入 Orca 后台的 PATH。YY 进程和系统 PATH 保持不变。只在当前搜索范围内复用已验证的路径，文件被替换或更新后重新验证，文件消失后重新查找。缓存位于 `%LOCALAPPDATA%\YY-Research\AgentCache\paths.json`，可通过清理向导的日志与缓存选项移除。清理不会卸载 Agent。
+- **新增 Agent**　在[注册表](agent-registry.mjs)增加 `cli(id, name, options)`。程序名默认取 `id`，可用 `command` 指定。用 `args` 指定固定的版本命令参数，`aliases`、`required` 和 `unsupported` 分别记录别名、依赖命令和不支持的运行环境。按需填写用户目录下的 `locations`、托管版本中的 `managed` 或自定义发现函数 `discover`。诊断页和后台启动共用这些规则。更改后运行 `node --test tests/windows/agent-*.test.mjs tests/integration/agent-diagnostics.test.mjs`。
+- **同步 Orca**　升级时在 YY 根目录执行 `node scripts/check-orca-agents.mjs <Orca源码目录>`，默认使用 `.cache/orca-web/upstream`。脚本只解析版本和目录中的静态字段，差异会导致校验失败。人工核对新增命令与版本参数后再更新注册表。用户启动 YY 无需下载源码，也不会从远端加载任意命令。
 
 ## 启用工作区技能
 
@@ -56,7 +81,7 @@ YY 只提供技能说明位置和笔记库路径。Agent 按需用原生工具�
 
 诊断与打开桌面端两个设置接口使用下述同源 POST 校验，成功返回 200。诊断会合并进行中的请求，完成后不缓存结果。桌面端打开期间拒绝并发启停操作，并使旧的停止确认失效。
 
-[启动命令检查](agent-diagnostics.mjs)通过 Node.js 内置 SQLite 只读查询当前账户 `local-default` 配置中 Codex、Claude Code、Gemini CLI 的 `agentCmdOverrides`。有覆盖时优先检查该命令，无覆盖时核对 PATH、常用安装目录及支持的 Orca 托管文件。结果只有名称、标识、来源类别、状态与原因，不包含完整路径、启动参数、环境变量或配对信息。缺少配置、结构不兼容或无法使用 SQLite 时返回待确认。常规状态轮询不访问配置库。
+[启动命令检查](agent-diagnostics.mjs)通过 Node.js 内置 SQLite 只读查询当前账户 `local-default` 配置中的 `agentCmdOverrides` 和 `disabledTuiAgents`。有覆盖时优先检查该命令，无覆盖时核对 PATH、常用安装目录及支持的 Orca 托管文件。结果只有名称、标识、来源类别、状态与原因，不包含完整路径、启动参数、环境变量或配对信息。缺少配置、结构不兼容或无法使用 SQLite 时返回待确认。常规状态轮询不访问配置库。
 
 状态中的 `available` 表示本机 Orca 自带网页就绪。另有 `supported`、`installed`、`running`、`downloaded`、`operation` 和可选的 `error`。网页就绪时直接返回可用，跳过安装包检查。`operation` 取值为 `null`、`download`、`install`、`start`、`stop` 或 `restart`。
 

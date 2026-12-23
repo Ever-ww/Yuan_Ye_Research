@@ -78,7 +78,8 @@ try {
     ['', ['python-proxy.mjs', 'read-proxy.mjs', 'shared-skills.mjs', 'skill-paths.mjs',
       'skills-proxy.mjs', 'workspace.mjs', 'write-proxy.mjs']],
     ['yy', ['diagnostics.mjs', 'installation.mjs', 'uninstall.mjs']],
-    ['orca', ['agent-diagnostics.mjs', 'bot-creator.mjs', 'bot.cjs', 'orca-bot-options.cjs',
+    ['orca', ['agent-cache.mjs', 'agent-diagnostics.mjs', 'agent-launch.mjs', 'agent-probe.mjs',
+      'agent-registry.mjs', 'bot-creator.mjs', 'bot.cjs', 'orca-bot-options.cjs',
       'orca-commands.cjs', 'orca-images.cjs', 'orca-journal.cjs', 'orca-live-text.cjs', 'orca-live.cjs',
       'orca-prompts.cjs', 'orca-steer.cjs', 'orca-switch.cjs', 'orca-workspace.cjs', 'project-observer.cjs',
       'service.mjs', 'side-chat.mjs', 'skill-projects.mjs', 'skills-agent.mjs', 'status.mjs', 'windows.mjs']],
@@ -143,9 +144,9 @@ try {
     '关闭或刷新网页不会停止服务。退出 YY 启动窗口时会停止本次 YY 启动的无窗口 Orca 后台。',
     '请先保存工作并等待任务完成。独立启动、已打开桌面窗口或无法确认身份的实例会保留。',
     '从左下角「插件 → Agent」可查看前端来源和服务状态。YY 只管理本项目启动的后台。',
-    '从左下角「设置 → Agent」可查看桌面版本，检查 Codex、Claude Code 和 Gemini CLI 的程序位置。',
+    '从左下角「设置 → Agent」可查看 Orca 桌面版本和 Agent 程序位置。点「查看全部 47 项」可按名称或 ID 搜索，Windows 支持检测其中 46 项。',
     '若路径失效，点「打开 Orca 桌面端」，在「设置 → AI 能力 → 代理」展开对应 Agent，重置「命令」后返回复检。',
-    '检测只读取本机默认配置中的启动命令并检查文件。换电脑后请在新电脑上重新检测。',
+    '设置页只检查本机配置和文件，不启动 Agent。启动或重启 Orca 后台时，YY 会按需运行版本检查，复用已验证的路径，仅为 Orca 后台补充 PATH。',
     '停止和重启将直接结束后台进程，可能中断任务。请保存工作后再确认。',
   ].join('\r\n'))
   execFileSync(csc, [

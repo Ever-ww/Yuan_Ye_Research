@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('detect', 'info', 'desktop', 'start', 'verify', 'install', 'inspect', 'stop', 'release', 'pair-target')][string]$Action,
     [ValidatePattern('^[1-9][0-9]{0,9}-[0-9]{18,19}$')][string]$Instance,
-    [switch]$Receipt
+    [switch]$Receipt,
+    [switch]$AgentInput
 )
 $ErrorActionPreference = 'Stop'
 $script:accessDenied = $false
@@ -91,10 +92,23 @@ function Start-OrcaProgram([string]$Path, [switch]$Serve) {
     }
     # Editor terminals can otherwise make Electron run as Node instead of starting Orca.
     $inherited = $env:ELECTRON_RUN_AS_NODE
+    $originalPath = $env:Path
     try {
         $env:ELECTRON_RUN_AS_NODE = $null
+        # Only this private helper receives the path, after verification. Keep
+        # Start-Process so a long-lived server does not inherit Node's pipes.
+        if ($Serve -and $AgentInput) {
+            $line = [Console]::In.ReadLine()
+            if ($line) {
+                $childPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))
+                if ($childPath.Length -lt 32767 -and $childPath -notmatch '[\x00\r\n]') {
+                    $env:Path = $childPath
+                }
+            }
+        }
         return Start-Process @launch
     } finally {
+        if ($Serve -and $AgentInput) { $env:Path = $originalPath }
         $env:ELECTRON_RUN_AS_NODE = $inherited
     }
 }

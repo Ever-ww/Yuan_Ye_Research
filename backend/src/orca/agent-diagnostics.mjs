@@ -1,12 +1,8 @@
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import { isAbsolute, join, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { catalog, newestFirst } from './agent-registry.mjs'
 
-const catalog = [
-  { id: 'codex', name: 'Codex' },
-  { id: 'claude', name: 'Claude Code' },
-  { id: 'gemini', name: 'Gemini CLI' },
-]
 const executables = ['.exe', '.cmd', '.bat', '.com']
 const missing = error => error.code === 'ENOENT' || error.code === 'ENOTDIR'
 const denied = error => error.code === 'EACCES' || error.code === 'EPERM'
@@ -45,7 +41,7 @@ async function existingFile(file) {
   }
 }
 
-// Query just the three launch overrides. Never load the settings document into
+// Query only registered launch overrides. Never load the settings document into
 // JS, execute a program, return an OS/SQLite error, or modify Orca's profile.
 async function readCommands(root) {
   const file = join(root, 'profiles', 'local-default', 'profile-state.db')
@@ -69,11 +65,15 @@ async function readCommands(root) {
   try {
     db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF')
     const fields = catalog.map(({ id }) => {
-      const path = `'$.agentCmdOverrides.${id}'`
+      if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error('Invalid agent id')
+      const path = `'$.agentCmdOverrides."${id}"'`
       return `CASE coalesce(json_type(payload, ${path}), 'null')
-        WHEN 'null' THEN NULL WHEN 'text' THEN json_extract(payload, ${path}) ELSE 0 END AS ${id}`
+        WHEN 'null' THEN NULL WHEN 'text' THEN json_extract(payload, ${path}) ELSE 0 END AS "${id}"`
     })
-    const row = db.prepare(`SELECT ${fields.join(', ')} FROM profile_state_documents
+    const row = db.prepare(`SELECT ${fields.join(', ')},
+      CASE WHEN json_type(payload, '$.disabledTuiAgents')='array'
+        THEN json_extract(payload, '$.disabledTuiAgents') ELSE '[]' END AS _disabled
+      FROM profile_state_documents
       WHERE domain='settings' AND json_type(payload)='object'
       AND json_type(payload, '$.agentCmdOverrides')='object'`).get()
     if (!row) throw new Error('Unknown settings schema')
@@ -84,7 +84,8 @@ async function readCommands(root) {
         throw new Error('Profile changed')
       }
     }
-    return row
+    const { _disabled, ...overrides } = row
+    return { overrides, disabled: new Set(JSON.parse(_disabled)) }
   } finally {
     db.close()
   }
@@ -92,13 +93,12 @@ async function readCommands(root) {
 
 // Orca-managed releases have a completion receipt. Ignore partial downloads,
 // receipts for other platforms, and any member outside the version directory.
-async function hasManagedCopy(root, id, stat) {
-  if (id === 'gemini') return false
+async function* managedCopies(root, { id, managed: executable }, stat) {
+  if (!root || !executable) return
   const directory = join(root, 'agent-runtimes', id)
-  const executable = id === 'codex' ? 'bin/codex.exe' : 'claude.exe'
   try {
-    if (!(await stat(directory)).isDirectory()) return false
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (!(await stat(directory)).isDirectory()) return
+    for (const entry of (await readdir(directory, { withFileTypes: true })).sort(newestFirst)) {
       if (!entry.isDirectory() || !/^\d[\w.-]*$/.test(entry.name)) continue
       const folder = join(directory, entry.name)
       const file = join(folder, '.install-complete.json')
@@ -121,7 +121,7 @@ async function hasManagedCopy(root, id, stat) {
             break
           }
         }
-        if (complete) return true
+        if (complete) yield join(folder, executable)
       } catch (error) {
         if (denied(error)) throw error
       }
@@ -129,10 +129,10 @@ async function hasManagedCopy(root, id, stat) {
   } catch (error) {
     if (!missing(error)) throw error
   }
-  return false
 }
 
 function parseProgram(command, home) {
+  command = command.replace(/^&\s+/, '')
   const first = /^(?:"([^"]+)"|'([^']+)'|([^\s'"]+))(?=\s|$)/.exec(command)
   if (!first || /[\0\r\n$\x60|<>]/.test(command) || /[&;(){}[\]*?!]/.test(command.slice(first[0].length))) return
   const program = first[1] || first[2] || first[3]
@@ -140,87 +140,171 @@ function parseProgram(command, home) {
   return /^~[\\/]/.test(program) && home ? win32.join(home, program.slice(2)) : program
 }
 
-async function inspectOne(id, raw, options) {
-  const { root, home, paths, suffixes, stat } = options
+// Read-only diagnostics and actual launches must resolve the same files. Only
+// the detached launch helper supplies an accept function that runs a probe.
+export async function findAgent(agent, options, probe = {}) {
+  const unknown = { status: 'unknown', source: 'default' }
+  if (agent.unsupported?.includes('win32')) return { ...unknown, reason: 'unsupported-runtime' }
+  if (options.disabled?.has(agent.id)) return { ...unknown, reason: 'disabled' }
+  const { file, ...result } = await findCommand(agent, options, probe)
+  if (file && agent.required?.length) {
+    for (const name of agent.required) {
+      const dependency = { id: agent.id + '.' + name, command: name }
+      const check = await findCommand(dependency, options, probe, win32.dirname(file))
+      if (!check.file) return { status: 'missing', source: result.source, reason: 'missing-dependency' }
+    }
+  }
+  return result
+}
+
+async function findCommand(agent, options, { accept, preferred, signal }, companionDir) {
+  const { root, home, paths, suffixes, stat, overrides, env } = options
+  const raw = companionDir ? null : overrides?.[agent.id] ?? null
   const unknown = { status: 'unknown', source: 'override', reason: 'unverified' }
   if (raw !== null && typeof raw !== 'string') return unknown
+  const name = agent.command ?? agent.id
+  const names = [name, ...(agent.aliases ?? [])]
   const command = raw?.trim()
+  const program = command ? parseProgram(command, home) : name
   const source = command ? 'override' : 'default'
   const invalid = { status: 'invalid', source, reason: 'command-format' }
-  const program = command ? parseProgram(command, home) : id
   if (!program) return invalid
+  const extension = win32.extname(program).toLowerCase()
+  if (extension && !executables.includes(extension)) return invalid
+  // Diagnostics may inspect wrappers. Never start an arbitrary command from
+  // Orca settings (e.g. an interpreter with extra options) for a version check.
+  if (accept && !names.includes(win32.parse(program).name.toLowerCase())) return unknown
+  let inaccessible = false
+  async function check(file, location) {
+    signal?.throwIfAborted()
+    if (!localDrive(file) || (accept && file.includes(';'))) return
+    try {
+      const info = await stat(file)
+      if (!info.isFile()) return
+      if (!accept || await accept(file, info, location, agent.id)) return { status: 'found', source: location, file }
+    } catch (error) {
+      if (denied(error)) inaccessible = true
+      if (location === 'override' && !missing(error) && !accept) throw error
+    }
+  }
   try {
     if (/[\\/:]/.test(program)) {
       if (!localDrive(program)) return unknown
-      if (!executables.includes(win32.extname(program).toLowerCase())) return invalid
+      if (!extension) return invalid
       const path = win32.normalize(program)
-      try {
-        if ((await stat(path)).isFile()) return { status: 'found', source }
-      } catch (error) {
-        if (!missing(error)) throw error
-      }
+      const found = await check(path, source)
+      if (found) return found
       const stale = /\\\.vscode(?:-insiders)?\\extensions\\[^\\]+-\d[^\\]*\\/i.test(path)
       return { status: 'missing', source, reason: stale ? 'stale-extension' : 'missing-file' }
     }
-    const extension = win32.extname(program).toLowerCase()
-    if (extension && !executables.includes(extension)) return invalid
-    let inaccessible = false
-    for (const [directory, location] of paths) {
-      for (const suffix of extension ? [''] : suffixes) {
-        const path = win32.join(directory, program + suffix)
-        if (!localDrive(path)) continue
-        try {
-          if ((await stat(path)).isFile()) {
-            return { status: 'found', source: command ? 'override' : location }
-          }
-        } catch (error) {
-          if (denied(error)) inaccessible = true
+    const key = 'YY_AGENT_' + agent.id.toUpperCase().replaceAll('-', '_') + '_PATH'
+    const custom = !companionDir && env[key]?.trim().replace(/^"(.*)"$/, '$1')
+    if (custom) {
+      if (!localDrive(custom) || !names.includes(win32.parse(custom).name.toLowerCase()) ||
+          (command && win32.parse(custom).name.toLowerCase() !== win32.parse(program).name.toLowerCase()) ||
+          !executables.includes(win32.extname(custom).toLowerCase()) ||
+          (extension && extension !== win32.extname(custom).toLowerCase())) return unknown
+      return await check(win32.normalize(custom), 'override') ??
+        { status: 'missing', source: 'override', reason: 'missing-file' }
+    }
+
+    const candidates = new Map(paths)
+    if (companionDir) candidates.set(companionDir, 'default')
+    if (home && localDrive(home)) {
+      for (const dir of agent.locations ?? []) {
+        const path = win32.join(home, dir)
+        if (!candidates.has(path)) candidates.set(path, 'default')
+      }
+    }
+    for (const [variable, relative] of Object.entries(agent.installDirs ?? {})) {
+      if (env[variable] && localDrive(env[variable])) {
+        const path = win32.join(env[variable], relative)
+        if (!candidates.has(path)) candidates.set(path, 'default')
+      }
+    }
+    // Only prefer a cached path within the current trusted search locations.
+    // Never use the cache to introduce a directory or a new executable name.
+    const files = []
+    for (const executable of command ? [program] : names) {
+      for (const [directory, location] of candidates) {
+        for (const suffix of extension ? [''] : suffixes) {
+          files.push({ file: win32.join(directory, executable + suffix), location: command ? 'override' : location })
         }
       }
     }
-    if (!command && await hasManagedCopy(root, id, stat)) return { status: 'found', source: 'managed' }
-    // Orca can also consult its own launch environment and version-manager locations.
+    const cached = preferred?.[agent.id]?.file
+    const index = cached ? files.findIndex(item => item.file === cached) : -1
+    if (index > 0) files.unshift(...files.splice(index, 1))
+    for (const { file, location } of files) {
+      const found = await check(file, location)
+      if (found) return found
+    }
+    signal?.throwIfAborted()
+    if (program.toLowerCase() === name || program.toLowerCase() === name + '.exe') {
+      for await (const file of managedCopies(root, agent, stat)) {
+        const found = await check(file, 'managed')
+        if (found) return found
+      }
+      if (agent.discover && home && localDrive(home)) {
+        for await (const file of agent.discover(options)) {
+          const found = await check(file, 'default')
+          if (found) return found
+        }
+      }
+    }
     return { status: 'unknown', source, reason: inaccessible ? 'access' : 'not-on-path' }
   } catch (error) {
     return { status: 'unknown', source, reason: denied(error) ? 'access' : 'unverified' }
   }
 }
 
-export async function inspectAgentCommands({
-  platform = process.platform, appData = process.env.APPDATA, home = process.env.USERPROFILE,
-  pathEnv = process.env.PATH ?? '', pathExt = process.env.PATHEXT ?? '', stat = lstat,
+export async function agentContext({
+  env = process.env, appData = env.APPDATA, home = env.USERPROFILE,
+  pathEnv = env.PATH ?? env.Path ?? '', pathExt = env.PATHEXT ?? '', stat = lstat,
 } = {}) {
-  const unavailable = (profile, reason = 'unverified') => ({
-    profile, agents: catalog.map(agent => ({ ...agent, status: 'unknown', source: 'default', reason })),
-  })
-  if (platform !== 'win32') return unavailable('unsupported')
-  if (!appData || !isAbsolute(appData) || (process.platform === 'win32' && !localDrive(appData))) {
-    return unavailable('unavailable')
-  }
-  const root = join(appData, 'orca')
-  let overrides
-  try {
-    overrides = await readCommands(root)
-  } catch (error) {
-    return unavailable('unavailable', denied(error) ? 'access' : 'unverified')
-  }
-  if (!overrides) return unavailable('missing')
-  const paths = new Map()
-  for (const entry of pathEnv.split(';')) {
-    const path = entry.trim().replace(/^"(.*)"$/, '$1')
-    if (localDrive(path)) paths.set(win32.normalize(path), 'path')
-  }
-  // Common Windows directories also checked by Orca before trying its managed copy.
-  if (home && localDrive(home)) {
-    for (const dir of ['.local/bin', 'AppData/Local/Programs/OpenAI/Codex/bin', 'AppData/Roaming/npm', 'AppData/Local/pnpm']) {
-      const path = win32.join(home, dir)
-      if (!paths.has(path)) paths.set(path, 'default')
+  const root = appData && isAbsolute(appData) && (process.platform !== 'win32' || localDrive(appData))
+    ? join(appData, 'orca') : undefined
+  let profile = 'unavailable', reason = 'unverified', settings
+  if (root) {
+    try {
+      settings = await readCommands(root)
+      profile = settings ? 'local-default' : 'missing'
+    } catch (error) {
+      if (denied(error)) reason = 'access'
     }
   }
+  const paths = new Map()
+  function add(path, source = 'default') {
+    if (!path || !localDrive(path)) return
+    const key = win32.normalize(path)
+    if (!paths.has(key)) paths.set(key, source)
+  }
+  for (const entry of pathEnv.split(';')) add(entry.trim().replace(/^"(.*)"$/, '$1'), 'path')
+  if (home && localDrive(home)) {
+    for (const dir of ['.local/bin', 'AppData/Roaming/npm', 'AppData/Local/pnpm', '.volta/bin', '.bun/bin',
+      '.asdf/shims', '.local/share/mise/shims', 'AppData/Local/Yarn/bin', '.fnm/aliases/default']) {
+      add(win32.join(home, dir))
+    }
+  }
+  if (appData && localDrive(appData)) {
+    add(win32.join(appData, 'npm'))
+    add(win32.join(appData, 'fnm/aliases/default'))
+  }
+  if (env.FNM_DIR && localDrive(env.FNM_DIR)) add(win32.join(env.FNM_DIR, 'aliases/default'))
+  if (env.LOCALAPPDATA && localDrive(env.LOCALAPPDATA)) add(win32.join(env.LOCALAPPDATA, 'pnpm'))
+  add(env.NPM_CONFIG_PREFIX)
   const suffixes = new Set([...pathExt.toLowerCase().split(';').filter(ext => executables.includes(ext)), ...executables])
-  const options = { root, home, paths, suffixes, stat: localMetadata(stat) }
+  return { root, home, env, paths, suffixes, stat: localMetadata(stat), profile, reason, ...settings }
+}
+
+export async function inspectAgentCommands(options = {}) {
+  const context = (options.platform ?? process.platform) === 'win32' ? await agentContext(options)
+    : { profile: 'unsupported', reason: 'unverified' }
   const agents = await Promise.all(catalog.map(async agent => ({
-    ...agent, ...await inspectOne(agent.id, overrides[agent.id], options),
+    id: agent.id, name: agent.name,
+    ...(context.overrides || (context.profile !== 'unsupported' && agent.unsupported?.includes('win32'))
+      ? await findAgent(agent, context) :
+      { status: 'unknown', source: 'default', reason: context.reason }),
   })))
-  return { profile: 'local-default', agents }
+  return { profile: context.profile, agents }
 }

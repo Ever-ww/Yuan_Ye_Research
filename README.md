@@ -26,7 +26,7 @@ YY 是在 Windows 本机运行的科研工作台。在浏览器中读论文、�
 
 **论文编译**　Write 优先使用已安装的 LaTeX。Windows 上若没有编译器，可在初稿或微调模式的 PDF 预览区点击「一键安装 TinyTeX」，或点「编译」按提示安装并继续。便携包不内置 TeX，首次下载需要联网，请预留 2 GB 空间。详见[编译与选区](backend/src/write/README.md#编译与选区)。
 
-使用智能体时，在 Agent 页面按提示安装并连接 Orca。
+使用智能体时，在 Agent 页面按提示安装并连接 Orca。YY 对照 Orca v1.4.305 注册了 47 项 Agent，每次启动后台时自动查找其中适用于 Windows 的程序并复用已验证的路径。可在「设置 → Agent」展开完整清单。详见[Agent 启动与路径](backend/src/orca/README.md#agent-启动与路径)。
 
 ## 免责声明与使用提示
 

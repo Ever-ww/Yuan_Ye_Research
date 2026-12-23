@@ -48,7 +48,7 @@ async function fixture(t, overrides) {
     return { isSymbolicLink: () => false, isFile: () => files.has(path) }
   }
   const inspect = (extra = {}) => inspectAgentCommands({
-    appData, platform: 'win32', home: 'C:\\Users\\tester', pathEnv: 'C:\\bin',
+    env: {}, appData, platform: 'win32', home: 'C:\\Users\\tester', pathEnv: 'C:\\bin',
     pathExt: '.PS1;.EXE;.CMD', stat, ...extra,
   })
   return { appData, writer, close, file, directory, save, checked, files, inspect }
@@ -73,7 +73,8 @@ sqliteTest('优先核对后台实际覆盖值，保留已提交 WAL，重置后�
   f.files.add('C:\\bin\\codex.exe').add('C:\\Apps & Tools\\claude.exe')
   const before = await f.inspect()
   assert.equal(before.profile, 'local-default')
-  assert.deepEqual(before.agents, [
+  assert.equal(before.agents.length, 47)
+  assert.deepEqual(before.agents.slice(0, 3), [
     { id: 'codex', name: 'Codex', status: 'missing', source: 'override', reason: 'stale-extension' },
     { id: 'claude', name: 'Claude Code', status: 'found', source: 'override' },
     { id: 'gemini', name: 'Gemini CLI', status: 'unknown', source: 'override', reason: 'not-on-path' },
@@ -108,16 +109,16 @@ sqliteTest('关闭的 WAL 库只读检查不生成副文件，不修改主库，
 
 sqliteTest('拒绝不合法的启动命令，不附带用户参数、不执行命令、不访问网络路径', async t => {
   const f = await fixture(t, { codex: '"C:\\My Tools\\codex.exe', claude: 'C:\\Tools\\claude.ps1', gemini: 'TOKEN=x gemini' })
-  assert.ok((await f.inspect()).agents.every(a => a.status === 'invalid' && a.reason === 'command-format'))
+  assert.ok((await f.inspect()).agents.slice(0, 3).every(a => a.status === 'invalid' && a.reason === 'command-format'))
   f.save({ codex: 'C:\\Program Files\\codex.exe', claude: 'claude | tool', gemini: '$env:HOME\\gemini.exe' })
-  assert.ok((await f.inspect()).agents.every(a => a.status === 'invalid'))
+  assert.ok((await f.inspect()).agents.slice(0, 3).every(a => a.status === 'invalid'))
   f.save({ codex: '\\\\server\\share\\private.exe', claude: '//server/share/private.cmd', gemini: 'C:\\junction\\gemini.exe' })
   assert.ok((await f.inspect()).agents.every(a => a.status === 'unknown'))
-  assert.deepEqual(f.checked.filter(path => !['C:\\', 'C:\\junction'].includes(path)), [])
+  assert.deepEqual(f.checked.filter(path => !/^[A-Z]:\\/.test(path) || /private|junction\\/i.test(path)), [])
   f.save({ codex: '"C:\\blocked\\codex.exe"', claude: '~\\bin\\claude.exe', gemini: 'gemini.cmd --key fake-value' })
   f.files.add('C:\\Users\\tester\\bin\\claude.exe').add('D:\\tool path\\gemini.cmd')
   const results = await f.inspect({ pathEnv: '\\\\server\\share;D:relative;"D:\\tool path"' })
-  assert.deepEqual(results.agents.map(a => a.reason || a.status), ['access', 'found', 'found'])
+  assert.deepEqual(results.agents.slice(0, 3).map(a => a.reason || a.status), ['access', 'found', 'found'])
   assert.ok(f.checked.every(path => /^[CD]:\\/.test(path)))
   assert.doesNotMatch(JSON.stringify(results), /fake-value|private|blocked/)
 })

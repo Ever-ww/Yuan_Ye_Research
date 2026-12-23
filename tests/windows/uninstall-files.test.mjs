@@ -32,6 +32,9 @@ test('卸载文件边界、实际嵌入清单和用户保留项', {skip:process.
   const data='local/YY-Research/'
   const logs=put(data+'Logs/host-20.jsonl')
   const untouched=put(data+'Logs/notes.txt')
+  const agent=put('outside/programs/codex.exe')
+  const record=put(data+'AgentCache/paths.json', JSON.stringify({codex:{file:agent,stamp:'test'}}))
+  const neighbor=put(data+'AgentCache/other.json')
   const secret=put(data+'Read/translation-settings/baidu.dat')
   const token=put(data+'Skills/github.dat')
   const files=['Read/files/123.pdf','Read/library.sqlite3','Note/笔记.md','Write/projects/a.tex','Write/private/1/writer.sqlite3',
@@ -53,7 +56,8 @@ test('卸载文件边界、实际嵌入清单和用户保留项', {skip:process.
     copyFileSync(join(stage.path,'preview.png'),join(root,'.cache/uninstall-wizard.png'))
   }
   run('Defaults')
-  for(const path of [signed,logs]) assert.ok(!existsSync(path),path)
+  for(const path of [signed,logs,record]) assert.ok(!existsSync(path),path)
+  for(const path of [agent,neighbor]) assert.ok(existsSync(path),path)
   assert.equal(JSON.parse(readFileSync(receipt)).installers.length,2)
   for(const path of [untouched,changed,unknown,secret,token,outside,...files]) assert.ok(existsSync(path),path)
   run('Selected')

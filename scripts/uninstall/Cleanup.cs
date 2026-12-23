@@ -170,8 +170,10 @@ namespace YYRemoval
         internal void Local(HashSet<string> chosen)
         {
             if (chosen.Contains("installer")) ClearInstallers();
-            if (chosen.Contains("cache"))
+            if (chosen.Contains("cache")) {
                 Contents(Path.Combine(Data,"Logs"),@"\A(?:host|(?:orca|read|write|skills|note)(?:-host)?)-[0-9]+\.jsonl(?:\.[1-3])?\z");
+                Contents(Path.Combine(Data,"AgentCache"),@"\Apaths\.json\z");
+            }
             if (chosen.Contains("settings")) {
                 Contents(Path.Combine(Data,@"Read\translation-settings"),@"\A[a-z0-9_-]+\.dat\z");
                 Erase(Path.Combine(Data,@"Read\translation.env"),null);

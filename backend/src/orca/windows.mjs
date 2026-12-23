@@ -46,6 +46,23 @@ function failure(code) {
   return Object.assign(new Error(messages[code]), { code })
 }
 
+// Only the detached serve owner probes CLIs. Pass the result over a private
+// pipe, never as PowerShell syntax, CLI arguments or a persistent setting.
+async function sendAgentPath(child) {
+  if (!child.stdin) return
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  child.once('exit', abort)
+  child.stdin.on('error', abort) // Signature failure / desktop already open.
+  let line = ''
+  try {
+    const { agentLaunchPath } = await import('./agent-launch.mjs')
+    const path = await agentLaunchPath({ signal: controller.signal })
+    if (path && path !== process.env.PATH) line = Buffer.from(path).toString('base64')
+  } catch { /* Optional discovery must not disable the original launch. */ }
+  if (!child.stdin.destroyed) child.stdin.end(line + '\n')
+}
+
 async function invoke(action, instance, timeoutCode = 'pair-check-timeout') {
   if (process.platform !== 'win32') throw failure('unsupported')
   const powershell = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -53,11 +70,14 @@ async function invoke(action, instance, timeoutCode = 'pair-check-timeout') {
   // modules, breaking Get-AuthenticodeSignature. Let 5.1 build its own path.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'))
   try {
-    const { stdout } = await run(powershell, [
+    const pending = run(powershell, [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper, '-Action', action,
       ...(instance ? ['-Instance', instance] : []),
+      ...(action === 'start' ? ['-AgentInput'] : []),
       ...(['verify','install'].includes(action) ? ['-Receipt'] : []),
     ], { ...options, env, timeout: ({ install: 0, release: 50000, 'pair-target': pairCheckMs })[action] ?? 30000 })
+    if (action === 'start') void sendAgentPath(pending.child)
+    const { stdout } = await pending
     if (action === 'detect' || action === 'info' || action === 'pair-target') return JSON.parse(stdout)
     if (['start','verify','install'].includes(action)) return stdout.trim()
   } catch (error) {

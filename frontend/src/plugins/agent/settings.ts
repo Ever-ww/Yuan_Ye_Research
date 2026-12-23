@@ -1,4 +1,4 @@
-import { agentRow, inspectEnvironment, type Report } from './diagnostics'
+import { agentRow, commandPriority, inspectEnvironment, type Report } from './diagnostics'
 import { mountService } from './manager'
 import { mountOrcaSkills } from '../../shared/orca-skills'
 import { serviceChanged, submitAction } from './service'
@@ -10,6 +10,7 @@ const scope = {
   unavailable: '无法读取本机默认配置。请在 Orca 桌面端核对启动命令。',
   unsupported: '当前环境不支持本机命令检查，请在 Orca 中查看代理状态。',
 }
+const previewSize = 3
 
 export function mount(container: HTMLElement) {
   const root = document.createElement('div')
@@ -30,7 +31,13 @@ export function mount(container: HTMLElement) {
         </button>
       </header>
       <p class="command-scope"></p>
-      <ul></ul>
+      <div class="command-filter" hidden>
+        <span></span>
+        <input type="search" aria-label="搜索 Agent" placeholder="搜索 Agent" aria-controls="agent-commands" hidden>
+        <button type="button" name="expand" aria-expanded="false" aria-controls="agent-commands"></button>
+      </div>
+      <ul id="agent-commands"></ul>
+      <p class="command-empty" role="status" hidden>没有匹配的 Agent</p>
       <p class="check-result" role="status"></p>
     </section>
     <section class="command-guide" aria-labelledby="guide-title">
@@ -47,7 +54,12 @@ export function mount(container: HTMLElement) {
   const find = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!
   const desktop = find<HTMLButtonElement>('[name="desktop"]')
   const check = find<HTMLButtonElement>('[name="check"]')
-  const list = find('ul')
+  const list = find('#agent-commands')
+  const filter = find('.command-filter')
+  const count = find('.command-filter span')
+  const expand = find<HTMLButtonElement>('[name="expand"]')
+  const search = find<HTMLInputElement>('.command-filter input')
+  const empty = find('.command-empty')
   const caption = find('.command-scope')
   const result = find('.check-result')
   const note = find('.desktop-note')
@@ -62,6 +74,45 @@ export function mount(container: HTMLElement) {
   let recheckOnFocus = false
   let busy = false
   let report: Report | undefined
+  let expanded = false
+  let agents: Report['agents'] = []
+
+  function filterCommands() {
+    const query = search.value.trim().toLowerCase()
+    let visible = 0
+    agents.forEach(({ id, name }, index) => {
+      const row = list.children[index] as HTMLElement
+      row.hidden = expanded ? !`${name} ${id}`.toLowerCase().includes(query) : index >= previewSize
+      if (!row.hidden) visible++
+    })
+    list.scrollTop = 0
+    empty.hidden = !query || visible > 0
+    list.hidden = !empty.hidden
+  }
+
+  function setExpanded(value: boolean) {
+    expanded = value
+    expand.textContent = expanded ? '收起列表' : `查看全部 ${agents.length} 项`
+    expand.setAttribute('aria-expanded', String(expanded))
+    list.classList.toggle('expanded', expanded)
+    count.hidden = expanded
+    search.hidden = !expanded
+    if (!expanded) search.value = ''
+    filterCommands()
+  }
+
+  function showCommands() {
+    const profile = report?.profile ?? 'unavailable'
+    agents = report?.agents.slice() ?? []
+    filter.hidden = agents.length <= previewSize
+    if (!filter.hidden) agents.sort((a, b) => commandPriority(a) - commandPriority(b))
+    count.textContent = profile === 'local-default'
+      ? `已找到 ${agents.filter(a => a.status === 'found').length} 项` : '配置未知'
+    list.replaceChildren(...agents.map(agent => agentRow(agent, profile)))
+    setExpanded(expanded && !filter.hidden)
+  }
+  expand.onclick = () => setExpanded(!expanded)
+  search.oninput = filterCommands
 
   function updateButtons() {
     check.disabled = opening || root.getAttribute('aria-busy') === 'true'
@@ -88,7 +139,7 @@ export function mount(container: HTMLElement) {
       const app = next.desktop
       service.showVersion(app.version ? 'v' + app.version : app.installed === false ? '未安装' : '未知')
       caption.textContent = scope[next.profile]
-      list.replaceChildren(...next.agents.map(agent => agentRow(agent, next.profile)))
+      showCommands()
       const problems = next.agents.filter(a => a.status === 'invalid' || a.status === 'missing').length
       const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
       const summary = next.profile !== 'local-default' ? '未能检查启动命令'
@@ -102,7 +153,7 @@ export function mount(container: HTMLElement) {
     } catch {
       if (signal.aborted) return
       report = undefined
-      list.replaceChildren()
+      showCommands()
       service.showVersion('未知')
       caption.textContent = ''
       result.setAttribute('data-warning', '')
