@@ -18,16 +18,18 @@ from .store import Store
 def create_app(data: Path, token: str):
     store = Store(data)
     writer = assistant.Writer(store)
+    installer = compiler.Installer()
 
     @asynccontextmanager
     async def lifespan(_app):
         try:
             yield
         finally:
+            await installer.close()
             await writer.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    app.add_middleware(ServiceLifecycle, owners=(writer,))
+    app.add_middleware(ServiceLifecycle, owners=(writer, installer))
 
     @app.middleware('http')
     async def check_token(request: Request, call_next):
@@ -48,6 +50,7 @@ def create_app(data: Path, token: str):
 
     app.include_router(assistant.router(store, writer), prefix='/api/write')
     app.include_router(projects.router(store, writer), prefix='/api/write')
-    for module in (compiler, skills, search):
+    app.include_router(compiler.router(store, installer), prefix='/api/write')
+    for module in (skills, search):
         app.include_router(module.router(store), prefix='/api/write')
     return app

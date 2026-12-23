@@ -45,6 +45,17 @@ test('只检测 TinyTeX、已有 Orca 与缓存的安装包时不将其标记为
   assert.doesNotMatch(readFileSync(manifest, 'utf8'), /Programs|fixture|Downloads/)
 })
 
+test('Write 安装的工具链仅标记为已检测，不纳入清理清单', windows, async t => {
+  const { read, record, path } = await fixture(t)
+  const tex = path('YY-Research/Tools/TinyTeX/bin/windows/pdflatex.exe')
+  mkdirSync(dirname(tex), { recursive: true })
+  writeFileSync(tex, 'fixture')
+  assert.ok(await record())
+  const data = await read()
+  assert.equal(data.tinytex.source, 'existing')
+  assert.deepEqual(data.installers, [])
+})
+
 test('下载收据只接受本次校验的普通文件，拒绝路径、替换和硬链接', windows, async t => {
   const { read, record, path } = await fixture(t)
   mkdirSync(path('Downloads'))

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { diagnose } from './diagnostics.mjs'
 
 export const uninstallRoute = '/api/yy/uninstall'
 
@@ -20,24 +21,26 @@ export function createUninstall({ root, check, stop, exit, launch = spawn, platf
       delete env.PSModulePath
       const child = launch(executable, ['-NoLogo','-NoProfile','-STA','-NonInteractive','-ExecutionPolicy','Bypass',
         '-File',loader], {
-        windowsHide:true, detached:true, cwd:process.env.SystemRoot, stdio:['pipe','pipe','ignore'],
+        // Detached Windows PowerShell can exit successfully before it even
+        // reads -File. The script starts the independent window instead.
+        windowsHide:true, cwd:process.env.SystemRoot, stdio:['pipe','pipe','ignore'],
         env,
       })
       active = child
       const lines = createInterface({input:child.stdout})
-      const timer = setTimeout(reject, 20000)
+      const timer = setTimeout(() => reject(new Error('timeout')), 20000)
       let ready = false
       let pending = false
-      function closed() {
+      function closed(code) {
         clearTimeout(timer)
         if (active === child) active = undefined
-        if (!ready) reject()
+        if (!ready) reject(code instanceof Error ? code : Object.assign(new Error('start-failed'), {exitCode:code}))
         lines.close()
       }
       child.once('close',closed)
       child.once('error',closed)
       child.stdin.on('error',()=>{})
-      // Only this child has the inherited pipes. Never parse browser input here.
+      // The native window inherits these private pipes. Never parse browser input here.
       lines.on('line', async line => {
         if (active !== child || pending) return
         if (line === 'OPEN') {
@@ -88,6 +91,12 @@ export function createUninstall({ root, check, stop, exit, launch = spawn, platf
     try {
       await open()
       reply(202,{opened:true})
-    } catch { reject(503,'未能打开向导，请检查本机窗口或从程序目录启动。') }
+    } catch (error) {
+      diagnose('host','uninstall.open.error',{error,exitCode:error?.exitCode},'warn')
+      const entry = portable ? 'Uninstall.exe' : 'Uninstall-YY.cmd'
+      reject(503,error?.message === 'timeout'
+        ? '尚未收到向导的启动确认。请先检查 Windows 任务栏，避免重复打开。'
+        : '未能打开向导。请保存工作并退出 YY 后，双击程序目录中的 ' + entry + '。')
+    }
   }
 }

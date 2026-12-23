@@ -150,7 +150,9 @@ test('等待向导 OPEN 才确认，启动和运行期间拒绝重复打开，�
   assert.equal((await send()).status, 409)
   assert.deepEqual(calls[0].replies, [])
   first.child.emit('close')
-  assert.equal((await first.pending).status, 503)
+  const failed = await first.pending
+  assert.equal(failed.status, 503)
+  assert.match(JSON.parse(failed.text).error, /Uninstall\.exe/)
   const { child, pending } = await start()
   child.stdout.write('OPEN\r\n')
   const response = await pending

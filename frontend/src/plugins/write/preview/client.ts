@@ -46,8 +46,23 @@ export interface Mapping {
   height?: number
 }
 
+export interface CompilerInfo {
+  engines: string[]
+  install: string
+  synctex: boolean
+  tinytex?: {
+    supported: boolean
+    state: 'idle' | 'downloading' | 'verifying' | 'extracting' | 'checking' | 'ready' | 'cancelled' | 'error'
+    id: string
+    downloaded: number
+    total: number
+    speed: number
+    error: string
+  }
+}
+
 export const getCompilers = (signal?: AbortSignal) =>
-  api<{ engines: string[]; install: string; synctex: boolean }>('/compilers', undefined, 'GET', signal)
+  api<CompilerInfo>('/compilers', undefined, 'GET', signal)
 export const compile = (id: string, revision: string, engine: string, stopOnError: boolean, manual: boolean, signal?: AbortSignal) =>
   api<BuildResult>(pathOf(id) + '/compile', { revision, engine, stopOnError, manual }, 'POST', signal)
 export const lastGoodPdf = (id: string) => base + pathOf(id) + '/pdf?lastGood=true'

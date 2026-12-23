@@ -1,33 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright-core'
-import { build } from 'vite'
 import { samplePDF } from '../fixtures/sample-pdf.mjs'
-import { pdfStandardFonts } from '../../vite.config.mjs'
+import { writeBrowser } from './write-browser.mjs'
 
 test('Write 引导只在手动确认后编译示例，关闭后恢复项目库，未安装时可查阅 TinyTeX', {
   timeout: 90000,
 }, async t => {
-  const { output } = await build({
-    root: fileURLToPath(new URL('../../frontend/', import.meta.url)),
-    configFile: false, publicDir: false, logLevel: 'error', build: { write: false, minify: false },
-  })
-  const files = new Map(output.map(file => ['/' + file.fileName, file]))
-  const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css',
-    png: 'image/png', svg: 'image/svg+xml' }
-  const origin = 'http://127.0.0.1:5173'
-  const browser = await chromium.launch({ executablePath: process.env.YY_TEST_CHROMIUM || undefined })
-  t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1370, height: 850 }, serviceWorkers: 'block' })
-  page.setDefaultTimeout(8000)
-  const unexpected = [], posts = []
+  const { page, origin, mockApi, unexpected } = await writeBrowser(t, { width: 1370, height: 850 })
+  const posts = []
   let engines = []
   const project = { id: 'normal', name:'已打开的论文', kind:'project', main:'main.tex', revision:'f'.repeat(32),
     parentId:null, modified:new Date().toISOString(), deleted:false, favorite:false }
   let restore = false
-  page.on('pageerror', error => unexpected.push(error.message))
   await page.addInitScript(() => {
     if (window !== top || localStorage.getItem('yy.tours.v1')) return
     localStorage.setItem('yy.tours.v1', JSON.stringify({ global: { state: 'done' } }))
@@ -36,17 +21,8 @@ test('Write 引导只在手动确认后编译示例，关闭后恢复项目库�
   // The actual ZIP, compiler and import preview are tested by test_walkthrough.py.
   // Intercept every browser request. A request for a project, a Bot or an
   // external installation URL without a user click is a test failure.
-  await page.route('**/*', async route => {
-    const req = route.request(), url = new URL(req.url()), path = url.pathname
-    const json = body => route.fulfill({ json: body })
-    if (url.origin === origin && req.method() === 'GET') {
-      const item = files.get(path)
-      if (item) return route.fulfill({ contentType: mime[path.split('.').at(-1)] || 'application/octet-stream',
-        body: item.type === 'chunk' ? item.code : Buffer.from(item.source) })
-      if (path.startsWith('/pdfjs/standard_fonts/')) {
-        const source = pdfStandardFonts.get(path.slice('/pdfjs/standard_fonts/'.length))
-        if (source) return route.fulfill({ body: await readFile(source) })
-      }
+  await mockApi(async ({ req, route, path, json }) => {
+    if (req.method() === 'GET') {
       if (path === '/api/write/projects') return json(restore ? [project] : [])
       if (restore) {
         if (path === '/api/write/assistant') return json({bots:[],connected:false,hint:'',purpose:'论文助手'})
@@ -64,7 +40,7 @@ test('Write 引导只在手动确认后编译示例，关闭后恢复项目库�
         contentType: 'application/zip', body: Buffer.from('sample-archive'),
       })
     }
-    if (url.origin === origin && path === '/api/write/sample/compile' && req.method() === 'POST') {
+    if (path === '/api/write/sample/compile' && req.method() === 'POST') {
       posts.push({ action: req.headers()['x-yy-action'], body: req.postDataJSON() })
       return route.fulfill({ contentType: 'application/pdf', body: samplePDF() })
     }

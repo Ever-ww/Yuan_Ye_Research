@@ -1,4 +1,4 @@
-import { ChevronDown, CircleAlert, Play, ScrollText } from 'lucide'
+import { ChevronDown, CircleAlert, Download, Play, ScrollText } from 'lucide'
 import {
   ask,
   button,
@@ -7,7 +7,6 @@ import {
   el,
   get,
   label,
-  link,
   notify,
   popover,
   run,
@@ -15,8 +14,9 @@ import {
   set,
   type Project,
 } from './ui'
-import { compile, getCompilers, buildInfo, lastGoodPdf, type BuildResult } from './preview/client'
-import { engines, tinyTeX } from './settings'
+import { compile, buildInfo, lastGoodPdf, type BuildResult } from './preview/client'
+import { engines } from './settings'
+import { detect, installTinyTeX } from './tinytex'
 
 interface Hooks {
   project: () => Project
@@ -45,28 +45,7 @@ export function createBuild(root: HTMLElement, hooks: Hooks) {
   start.dataset.guide = 'write-compile'
   more.dataset.guide = 'write-compile-settings'
   function install() {
-    const { body, foot, close } = dialog('配置 LaTeX 编译器', 'ww-small')
-    body.append(
-      el('p', '', '没有可用的本地编译器。安装 TinyTeX、MiKTeX 或 TeX Live 后重启 YY 并重新检测。项目和源码会保留。'),
-      tinyTeX(),
-      link('下载 MiKTeX ↗', 'https://miktex.org/download'),
-      link('安装 TeX Live ↗', 'https://tug.org/texlive/'),
-    )
-    foot.append(
-      button('关闭', undefined, close),
-      button(
-        '重新检测',
-        undefined,
-        async () => {
-          if ((await getCompilers()).engines.length) {
-            close()
-            notify('已检测到编译器。')
-          } else notify('未检测到编译器。若刚更新 PATH，请重启 YY。')
-        },
-        false,
-        'primary',
-      ),
-    )
+    installTinyTeX({ root, signal: ac.signal, build: () => build(false, true) })
   }
   let logView: ReturnType<typeof dialog> | undefined
   async function showLog(expected?: string) {
@@ -162,7 +141,8 @@ export function createBuild(root: HTMLElement, hooks: Hooks) {
     if (logView?.d.open) displayLog(logView, data)
     await hooks.render(data)
   }
-  async function build(quiet = false) {
+  async function build(quiet = false, resumed = false) {
+    const inactive = () => ac.signal.aborted || (resumed && !root.getClientRects().length)
     clearTimeout(timer)
     if (blocked) {
       if (!quiet) notify('请等待小编完成任务后再编译。')
@@ -177,7 +157,8 @@ export function createBuild(root: HTMLElement, hooks: Hooks) {
     start.lastChild!.textContent = '编译中'
     try {
       await hooks.flush()
-      const { engines: list } = await getCompilers(ac.signal)
+      const { engines: list } = await detect()
+      if (inactive()) return
       if (!list.length) {
         if (!quiet) install()
         return
@@ -188,7 +169,7 @@ export function createBuild(root: HTMLElement, hooks: Hooks) {
       if (!list.includes(engine)) throw Error('所选编译器不可用，请从编译设置中切换。')
       if (!(await permission())) return
       await hooks.flush()
-      if (blocked) return
+      if (blocked || inactive()) return
       clearTimeout(timer)
       const data = await compile(id, hooks.project().revision, engine, stopOnError, !quiet, ac.signal)
       await present(data)
@@ -211,7 +192,8 @@ export function createBuild(root: HTMLElement, hooks: Hooks) {
   async function options() {
     const pop = popover(root, more, 'ww-build-options')
     pop.style.width = '280px'
-    const { engines: list, install: url } = await getCompilers(ac.signal)
+    const { engines: list, tinytex } = await detect()
+    if (ac.signal.aborted || !pop.isConnected) return
     const engine = select(
       '编译器',
       [
@@ -263,9 +245,13 @@ export function createBuild(root: HTMLElement, hooks: Hooks) {
         },
         true,
       ),
-      tinyTeX(),
-      link('下载 MiKTeX ↗', url),
     )
+    if (!list.length) {
+      pop.append(button(tinytex?.supported ? '一键安装 TinyTeX' : '配置 LaTeX 编译器', Download, () => {
+        pop.remove()
+        installTinyTeX()
+      }, true, 'primary'))
+    }
   }
   return {
     toolbar,

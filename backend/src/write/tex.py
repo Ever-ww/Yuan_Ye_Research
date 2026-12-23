@@ -30,6 +30,14 @@ class ToolError(BuildError):
         self.code = code
 
 
+def tinytex_root() -> Path | None:
+    """The Write-only toolchain lives outside projects, data deletion and the portable package."""
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    if os.name == "nt" and local.is_absolute() and local.drive and len(local.drive) == 2:
+        return local / "YY-Research" / "Tools" / "TinyTeX"
+    return None
+
+
 def executable(name: str) -> Path | None:
     """Do not resolve executables relative to the project or through PATHEXT."""
     if name not in (*ENGINES, "synctex", "bibtex", "biber"):
@@ -41,6 +49,12 @@ def executable(name: str) -> Path | None:
                 root = Path(os.environ[key]) / ("Programs" if key == "LOCALAPPDATA" else "")
                 paths.append(root / "MiKTeX" / "miktex" / "bin" / "x64")
         paths.extend(sorted(Path("C:/texlive").glob("*/bin/windows"), reverse=True))
+        for key in ("APPDATA", "LOCALAPPDATA", "PROGRAMDATA"):
+            if os.getenv(key):
+                paths.append(Path(os.environ[key]) / "TinyTeX" / "bin" / "windows")
+        managed = tinytex_root()
+        if managed:
+            paths.append(managed / "bin" / "windows")
     for base in paths:
         if base.is_absolute():
             candidate = base / (name + (".exe" if os.name == "nt" else ""))
@@ -62,6 +76,10 @@ def _environment(tool: Path) -> dict[str, str]:
                MIKTEX_CORE_SHELLCOMMANDMODE="Forbidden", MIKTEX_MPM_AUTOINSTALL="0",
                TECTONIC_UNTRUSTED_MODE="1", NoDefaultCurrentDirectoryInExePath="1",
                max_print_line="1024")  # Preserve file:line diagnostics on long Windows paths.
+    # Leave the native command-line encoding alone for ordinary installations.
+    # For TeX Live under a Chinese profile, kpathsea needs UTF-8 to find formats.
+    if os.name == "nt" and not str(tool).isascii() and "miktex" not in str(tool).lower():
+        env["command_line_encoding"] = "UTF-8"
     return env
 
 
@@ -178,6 +196,12 @@ def build(work: Path, files: dict[str, bytes], main: str, engine: str,
             args.append("-no-parse-first-line")
     if engine == "lualatex":
         args += ["--safer", "--nosocket"]
+    # On Windows XeTeX can fail to spawn its PDF driver when the TeX Live
+    # installation path has non-ASCII characters. Launch the sibling directly.
+    driver = None
+    if engine == "xelatex" and os.name == "nt" and not str(tool).isascii() and "miktex" not in str(tool).lower():
+        driver = tool.with_name("xdvipdfmx.exe")
+        args.append("-no-pdf")
     args.append(src)
     log = ""
     preview_with_errors = False
@@ -188,6 +212,9 @@ def build(work: Path, files: dict[str, bytes], main: str, engine: str,
         # pass's PDF or source map to a later, failed invocation.
         pdf.unlink(missing_ok=True)
         pdf.with_suffix(".synctex.gz").unlink(missing_ok=True)
+        xdv = pdf.with_suffix(".xdv")
+        if driver:
+            xdv.unlink(missing_ok=True)
         try:
             log += _run(tool, args, cwd, deadline)
         except ToolError as exc:
@@ -195,6 +222,10 @@ def build(work: Path, files: dict[str, bytes], main: str, engine: str,
                 raise
             preview_with_errors = True
             log += str(exc) + "\n"
+        if driver:
+            if xdv.is_symlink() or not xdv.is_file() or xdv.stat().st_nlink != 1:
+                raise BuildError("XeLaTeX 未生成有效的 XDV 文件。")
+            log += _run(driver, ["-q", "-E", "-o", "./" + pdf.name, "./" + xdv.name], cwd, deadline)
         _check_pdf(pdf)
 
     try:

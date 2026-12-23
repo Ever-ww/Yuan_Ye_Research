@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Download, FileText, Maximize, Minimize, Minu
 import { buildInfo, pdfUrl, sync, type BuildResult, type PreviewHooks } from './client'
 import { draw, findText, highlight, paper, release, size } from './paper'
 import { selectionMenu } from './selection'
+import { compilerCard } from '../tinytex'
 import './preview.css'
 
 export { getCompilers, compile, buildInfo } from './client'
@@ -97,7 +98,7 @@ export function createPreview(host: HTMLElement, id: string | null, hooks: Previ
   button(less, '缩小 PDF', Minus, () => changeZoom((Math.round(scale * 75) - 10) + '%'))
   button(more, '放大 PDF', Plus, () => changeZoom((Math.round(scale * 75) + 10) + '%'))
   document.addEventListener('keydown', event => {
-    if (!root.clientWidth || event.key !== 'Escape') return
+    if (!root.clientWidth || event.key !== 'Escape' || document.querySelector('dialog[open]')) return
     clear()
     if (root.classList.contains('wp-big')) {
       event.preventDefault()
@@ -216,7 +217,10 @@ export function createPreview(host: HTMLElement, id: string | null, hooks: Previ
     warning.hidden = true
     update()
   }
+  let stopSetup: (() => void) | undefined
   function message(label: string) {
+    stopSetup?.()
+    stopSetup = undefined
     empty.hidden = !label
     empty.textContent = label
     if (label) empty.prepend(pdfIcon.cloneNode(true))
@@ -236,6 +240,7 @@ export function createPreview(host: HTMLElement, id: string | null, hooks: Previ
       reset()
       if (!result.hasPdf) {
         message('编译后在这里预览 PDF')
+        if (id) stopSetup = compilerCard(empty)
         return
       }
       message('正在打开 PDF…')
@@ -319,6 +324,7 @@ export function createPreview(host: HTMLElement, id: string | null, hooks: Previ
   }
   return { refresh, locate, restore, reveal, sample, destroy() {
     lifetime.abort()
+    stopSetup?.()
     resizer.disconnect()
     reset()
     root.remove()

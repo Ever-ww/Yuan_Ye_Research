@@ -24,7 +24,9 @@ YY 是在 Windows 本机运行的科研工作台。在浏览器中读论文、�
 
 **科研技能广场**　打开 Skills 即可搜索[公共科研技能索引](https://github.com/Ever-ww/Yuan_Ye_Research_Skills)，无需部署采集器或填写个人 Token。想了解目录如何更新，可查看[收录规则](https://github.com/Ever-ww/Yuan_Ye_Research_Skills#收录规则)和[最近采集记录](https://github.com/Ever-ww/Yuan_Ye_Research_Skills/actions/workflows/sync.yml)。
 
-编译论文需要本机 LaTeX。使用智能体时，在 Agent 页面按提示安装并连接 Orca。
+**论文编译**　Write 优先使用已安装的 LaTeX。Windows 上若没有编译器，可在初稿或微调模式的 PDF 预览区点击「一键安装 TinyTeX」，或点「编译」按提示安装并继续。便携包不内置 TeX，首次下载需要联网，请预留 2 GB 空间。详见[编译与选区](backend/src/write/README.md#编译与选区)。
+
+使用智能体时，在 Agent 页面按提示安装并连接 Orca。
 
 ## 免责声明与使用提示
 

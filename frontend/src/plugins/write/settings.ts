@@ -1,5 +1,5 @@
-import { getCompilers } from './preview/client'
-import { button, div, el, get, label, link, select, set, run } from './ui'
+import { compilerCard } from './tinytex'
+import { div, el, get, label, link, select, set } from './ui'
 import './write.css'
 import { skillManagerButton } from './skills'
 import { writerSettings } from './writer-settings'
@@ -34,15 +34,9 @@ export function mount(host: HTMLElement) {
     set('size', Number(size.value))
     events.dispatchEvent(new Event('change'))
   }
-  const detail = el('p')
+  const setup = div('ww-tex-settings')
   const ac = new AbortController()
-  const check = async () => {
-    detail.textContent = '正在检测本机编译环境…'
-    const info = await getCompilers(ac.signal)
-    detail.textContent = info.engines.length
-      ? '已检测到 ' + info.engines.join('、') + '。'
-      : '尚未检测到编译器。安装后请重新检测。'
-  }
+  const stop = compilerCard(setup, true)
   root.append(
     div('ww-row wrap', el('strong', 'ww-grow', '本机技能库'), skillManagerButton('outline')),
     el('p', '', '从 GitHub 导入或上传本地技能。安装后，在每篇论文顶部的 Skills 中选择小编可以使用的技能。'),
@@ -51,19 +45,12 @@ export function mount(host: HTMLElement) {
     label('新项目默认布局', mode),
     label('源码字号', size),
     label('默认编译器', engine),
-    detail,
-    div(
-      'ww-row wrap',
-      button('重新检测', undefined, check, false, 'outline'),
-      tinyTeX(),
-      link('下载 MiKTeX ↗', 'https://miktex.org/download'),
-      link('TeX Live ↗', 'https://tug.org/texlive/'),
-    ),
+    setup,
     el('p', '', '在项目的编译菜单中可单独选择引擎、查看日志及启用自动编译。仅编译你信任的模板。'),
   )
   host.append(root)
-  run(check)
   return () => {
+    stop()
     ac.abort()
     root.remove()
   }

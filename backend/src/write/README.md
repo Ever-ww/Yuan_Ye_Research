@@ -8,8 +8,12 @@
 
 ## 编译与选区
 
-- **编译**　在「设置 → Write」检测本机 TeX。新机器可安装 [MiKTeX](https://miktex.org/download) 或 [TeX Live](https://tug.org/texlive/) 后重启 YY。只编译可信模板。Ctrl+S 保存，Ctrl+Enter 编译。表格与公式工具可生成 LaTeX。
+- **编译**　Ctrl+S 保存，Ctrl+Enter 编译。只编译可信模板。表格与公式工具可生成 LaTeX。Write 优先使用本机 TeX，安装 [MiKTeX](https://miktex.org/download) 或 [TeX Live](https://tug.org/texlive/) 后可在「设置 → Write」重新检测。
+- **一键安装**　Windows 上若没有可用引擎，可在初稿或微调模式的空白 PDF 预览区、编译菜单或「设置 → Write」直接安装。点「编译」会先询问是否安装，默认勾选「安装完成后继续编译当前项目」。切走项目、关闭项目或进入示例后不会代为编译其他项目。仍需确认信任模板。
+- **进度与恢复**　安装使用 [TinyTeX 官方 Windows 包](https://github.com/rstudio/tinytex-releases/releases/tag/v2026.12.04)，约 165 MiB，预留 2 GB 空间。可后台运行、查看进度和取消下载。同一个 Write 后台只启动一次安装，中途网络异常会尝试续传。解压和检查期间请勿退出 YY。失败可重试，已有目录不会被覆盖。
+- **安装位置**　Write 在 `%LOCALAPPDATA%\YY-Research\Tools\TinyTeX` 使用独立副本，无需管理员权限，不修改系统 PATH。安装包经长度和 SHA-256 校验后，由 Windows 系统 tar 解出内容，在临时目录验证引擎并试编译。验证成功后自动识别 pdfLaTeX、XeLaTeX、LuaLaTeX。部分模板仍需额外宏包。升级或清理 YY 默认保留这份工具链。
 - **编译日志**　pdfLaTeX、XeLaTeX 和 LuaLaTeX 默认遇到可恢复错误时继续生成预览。看到「PDF 预览含排版错误」时，点「查看日志」核对问题。编译设置中的「遇到首个错误时停止编译」可按项目开启。源码版若使用 `.cache/TinyTeX`，在根目录运行 `npm.cmd run setup:write:ieee` 可补齐 IEEE 期刊模板常用宏包。
+- **文件名**　若 Windows 的 TeX 安装路径含中文且 XeLaTeX 在中文主文件名处退出或超时，可用 `main.tex` 作为入口。论文正文可保留中文。
 - **选区**　选中源码或 PDF 后，点「引用」把原文放到输入框上方，点「翻译」使用 Read 引擎弹出英译中结果。关闭气泡后 Write 不保存译文。外部服务与 Orca 可能保留记录。
 
 ## 小编写作助手
@@ -69,7 +73,8 @@
 | 入口 | 职责 |
 | --- | --- |
 | [项目和文件](projects.py) | `/api/write/projects` 下管理论文、模板、主文件、版本、差异、恢复与导出。写入校验当前 revision。 |
-| [编译](compiler.py) | `/api/write/compilers` 检测本机引擎。各项目的编译结果、日志、PDF 与定位单独维护。 |
+| [编译](compiler.py) | `GET /api/write/compilers` 检测本机引擎、SyncTeX 及 TinyTeX 任务状态。各项目的编译结果、日志、PDF 与定位单独维护。 |
+| [安装](tinytex.py) | `POST /api/write/tinytex/install` 只接收空对象。下载阶段可向 `POST /api/write/tinytex/cancel` 提交当前任务的 `{"id":"…"}`。两者返回与检测接口相同的数据。来源、摘要和位置均由后台限定。 |
 | [写作助手](assistant.py) | 检测唯一的本机小编，按项目、Bot 和对话分别绑定 Orca 原生项目聊天。支持确认创建、实时连接、原生工具、交互审批与提问。未连接时仍能手工编辑和编译。 |
 | [Write 技能](skills.py) | 公开 GitHub 和本地文件共用[本机技能库](../yy/skill_library.py)。每篇论文独立选择版本及启停，已启用技能位于项目内的 `.agents/skills`。 |
 

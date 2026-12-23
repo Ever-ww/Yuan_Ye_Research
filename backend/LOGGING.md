@@ -39,11 +39,11 @@ Get-ChildItem -LiteralPath $folder -File -Filter '*.jsonl*' |
 
 | 文件 | 优先查看的事件 |
 | --- | --- |
-| `host-*.jsonl` | `workspace.ready`、`workspace.listening`、`workspace.listen.error`、`workspace.reused` 和退出结果 |
+| `host-*.jsonl` | `workspace.ready`、`workspace.listening`、`workspace.listen.error`、`workspace.reused`、`uninstall.open.error` 和退出结果 |
 | `orca-host-*.jsonl` | Agent 的 `operation.*`、`desktop.*`、`status.error`、`pair.*`。只覆盖 YY 的接入和管理操作，Orca 客户端内部事件由 Orca 管理 |
 | `<模块>-host-*.jsonl` | `service.change.*`、`worker.bind.error`、`worker.exit`、`proxy.timeout`、`proxy.connection.error`、`http.aborted`。小记、小技还会记录任务、MCP 或审查事件及相应的 Orca 调用 |
 | `read-<PID>.jsonl` | `paper.parse.*`、`provider.request.*`、`provider.rejected`、`provider.auth`、`provider.quota`、`orca.ask.*` 和 `orca.translate.*` |
-| `write-<PID>.jsonl` | `compile.result`、`tex.exit`、`tex.timeout`、`assistant.turn.*`、`assistant.interrupted`、`assistant.recovery.*` 和 `assistant.outcome` |
+| `write-<PID>.jsonl` | `tinytex.install.*`、`tinytex.download.retry`、`tinytex.cleanup.error`、`compile.result`、`tex.exit`、`tex.timeout`、`assistant.turn.*`、`assistant.interrupted`、`assistant.recovery.*` 和 `assistant.outcome` |
 | `note-<PID>.jsonl` | `vault.startup.*`、`vault.register.*`、`selection.save.*` 和 `selection.load.*`。Read 论文摘要联动还可查 `note-host-*.jsonl` 的 `paper.sync.*` 和 `paper.queue.error` |
 | `skills-<PID>.jsonl` | `catalog.sync.*`、`catalog.throttled`、`github.timeout`、`library.preview` 和 `library.install.*` |
 

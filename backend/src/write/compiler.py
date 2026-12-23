@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from yy.diagnostics import span
 
 from . import build_feedback, tex, tex_sync, walkthrough
+from .tinytex import Installer
 
 
 class SampleRequest(BaseModel):
@@ -279,14 +280,11 @@ def save_failure(base: Path, status: dict) -> str:
     return key
 
 
-def router(store) -> APIRouter:
+def router(store, installer: Installer | None = None) -> APIRouter:
     routes = APIRouter()
     running: set[str] = set()
 
-    @routes.get("/compilers")
-    def compilers():
-        return {"engines": [name for name in tex.ENGINES if tex.executable(name)],
-                "install": "https://miktex.org/download", "synctex": bool(tex.executable("synctex"))}
+    (installer or Installer()).routes(routes)
 
     @routes.get("/sample")
     def sample_sources():

@@ -109,10 +109,10 @@ async function update({ orcaInstalled, orcaSource, download }) {
       data.orca.source = 'existing'
     }
   }
-  // Write links to TinyTeX's installer. Neither that link nor installing
-  // LaTeX packages in a pre-existing distribution establishes ownership.
+  // Detecting TeX never grants permission to remove it, including Write's per-user copy.
   if (data.tinytex.source === 'unknown' &&
-      await found([APPDATA, LOCALAPPDATA, ProgramData, join(project, '.cache')], 'TinyTeX/bin/windows/pdflatex.exe')) {
+      await found([APPDATA, LOCALAPPDATA, ProgramData, join(project, '.cache'), join(LOCALAPPDATA, 'YY-Research', 'Tools')],
+        'TinyTeX/bin/windows/pdflatex.exe')) {
     data.tinytex.source = 'existing'
   }
   if (download) {

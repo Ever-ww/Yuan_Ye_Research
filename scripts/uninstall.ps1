@@ -1,5 +1,25 @@
+param([switch]$WizardWindow)
 $ErrorActionPreference = 'Stop'
 try {
+    if ($env:YY_WIZARD_HOST -and !$WizardWindow) {
+        # Node's direct child ends with the host on Windows. Let the window
+        # outlive it so it can wait for YY to exit before touching any files.
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = Join-Path $PSHOME 'powershell.exe'
+        $start.Arguments = '-NoLogo -NoProfile -STA -NonInteractive -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -WizardWindow'
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.WorkingDirectory = $env:SystemRoot
+        # Redirecting stderr makes .NET Framework explicitly pass the other
+        # two standard handles through. OPEN/CHECK/STOP go straight to YY.
+        $start.RedirectStandardError = $true
+        $window = [Diagnostics.Process]::Start($start)
+        try {
+            $window.BeginErrorReadLine()
+            $window.WaitForExit()
+            exit $window.ExitCode
+        } finally { $window.Dispose() }
+    }
     $app = Split-Path -Parent $PSScriptRoot
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
