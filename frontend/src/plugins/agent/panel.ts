@@ -1,12 +1,19 @@
 import icon from './icon.svg?url'
 import './style.css'
+import type { PluginLifecycle } from '../contract'
 import { mountPairing } from './pairing'
 import { downloadMeter } from './progress'
-import { orcaWeb, serviceChanged, submitAction, type Operation, type OrcaStatus } from './service'
+import { connection, desktopTimeout, orcaWeb, returnToLocal, serviceChanged, submitAction, type Operation, type OrcaStatus } from './service'
 
-const labels = { start: '启动 Orca 后台', download: '下载 Orca', install: '安装 Orca' }
+const labels = {
+  start: '启动 Orca 后台', download: '下载 Orca', install: '安装 Orca',
+}
+const startDetail = (desktop: boolean) => desktop
+  ? '先启动本机后台，再打开桌面窗口。两个界面共用同一个 Orca，退出 YY 时会保留已打开的窗口。'
+  : '默认不打开 Orca 窗口。关闭网页后服务继续运行，关闭 YY 启动窗口时服务会停止。'
 type Action = keyof typeof labels
 const progress = {
+  desktop: ['正在启动 Orca 后台并打开桌面端', '等待本机服务就绪，两个界面将共用同一个 Orca。'],
   start: ['正在启动 Orca 后台', '服务就绪后将自动打开 Orca，复用已保存的配对。'],
   stop: ['正在停止 Orca 后台', '停止后，你可以随时重新启动。'],
   restart: ['正在重启 Orca 后台', '本机服务就绪后，YY 将自动连接。'],
@@ -32,6 +39,7 @@ export function statusView() {
           <a href="https://orca.dev/download" target="_blank" rel="noreferrer" hidden>前往官网下载</a>
         </div>
         <span class="orca-official-status" role="status" hidden>已请求打开 Orca 官网，请在新标签页中继续。若未打开，请检查浏览器的弹窗设置。</span>
+        <label class="orca-start-desktop" hidden><input type="checkbox">同时打开 Orca 桌面端</label>
         <div class="orca-actions" hidden>
           <button type="button" class="orca-retry">重新检测</button>
           <button type="button" class="orca-primary" data-guide="agent-start" hidden></button>
@@ -42,7 +50,7 @@ export function statusView() {
   return panel
 }
 
-export function mount(container: HTMLElement): () => void {
+export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () => void {
   const panel = statusView()
   const status = panel.querySelector<HTMLElement>('.orca-status')!
   const title = panel.querySelector<HTMLElement>('.orca-status-title')!
@@ -57,6 +65,9 @@ export function mount(container: HTMLElement): () => void {
   const actions = panel.querySelector<HTMLElement>('.orca-actions')!
   const retry = panel.querySelector<HTMLButtonElement>('.orca-retry')!
   const primary = panel.querySelector<HTMLButtonElement>('.orca-primary')!
+  const desktopOption = panel.querySelector<HTMLElement>('.orca-start-desktop')!
+  const withDesktop = desktopOption.querySelector('input')!
+  withDesktop.onchange = () => { detail.textContent = startDetail(withDesktop.checked) }
   let frame: HTMLIFrameElement | undefined
   const workspace = document.createElement('div')
   workspace.className = 'orca-workspace'
@@ -84,11 +95,19 @@ export function mount(container: HTMLElement): () => void {
   let checkAgain = false
   let timer: number
   let failed: { action: Action; message: string } | undefined
+  let desktopWarning = ''
+
+  if (lifecycle) lifecycle.reselect = () => {
+    // The embedded cross-origin client can fall back to its own pairing page.
+    // Keep that document alive, including any unsent workspace draft.
+    if (!workspace.hidden && connection.view !== 'local') returnToLocal()
+  }
 
   function show(heading: string, description: string, next?: Action, error?: string) {
     workspace.hidden = true
     meter.root.hidden = true
     status.removeAttribute('data-operation')
+    desktopOption.hidden = next !== 'start'
     if (frame) frame.hidden = true
     status.hidden = false
     if (title.textContent !== heading) title.textContent = heading
@@ -101,6 +120,7 @@ export function mount(container: HTMLElement): () => void {
     official.hidden = next !== 'download'
     if (errorBox.hidden || official.hidden) officialStatus.hidden = true
     actions.hidden = false
+    retry.textContent = '重新检测'
     primary.hidden = !next
     primary.textContent = next ? labels[next] : ''
   }
@@ -111,6 +131,11 @@ export function mount(container: HTMLElement): () => void {
     status.dataset.operation = operation
     if (operation === 'download') meter.update(transfer)
     actions.hidden = true
+  }
+
+  function detectionError(heading: string, message: string) {
+    // Losing the YY status endpoint should never tear down an active Orca session.
+    if (!frame || frame.hidden) show(heading, message)
   }
 
   function createFrame() {
@@ -140,18 +165,22 @@ export function mount(container: HTMLElement): () => void {
   }
 
   function render(state: OrcaStatus) {
+    if (!state.available && !state.operation) desktopWarning = ''
     if (state.operation === 'stop' || state.operation === 'restart') {
       showProgress(state.operation)
+    } else if (state.available && desktopWarning && !state.operation) {
+      show('Orca 网页服务已就绪', '未能确认桌面窗口已打开。你可以继续使用网页版，稍后从设置中打开桌面端。', undefined, desktopWarning)
+      retry.textContent = '继续使用网页版'
     } else if (state.available) {
       connect()
     } else if (state.operation) {
       showProgress(state.operation, state.downloadProgress)
     } else if (state.running) {
-      show('等待 Orca 网页服务', '检测到已打开的 Orca 窗口。服务就绪后将自动连接。如需仅在后台运行，请先退出桌面端。', undefined, state.error)
+      show('等待 Orca 网页服务', '已保留 Orca 桌面窗口。网页服务就绪后，YY 会自动接入，无需退出桌面端。', undefined, state.error)
     } else if (!state.supported) {
       show('未连接到 Orca', '请在本机启动 Orca。自动下载和启动支持 Windows x64 和 ARM64。', undefined, state.error)
     } else if (state.installed) {
-      show('Orca 已安装', '仅启动后台服务，不打开 Orca 窗口。关闭网页后服务继续运行，关闭 YY 启动窗口时服务会停止。', 'start', state.error)
+      show('Orca 已安装', startDetail(withDesktop.checked), 'start', state.error)
     } else if (state.downloaded) {
       show('Orca 已下载', '安装包已保存到“下载”文件夹。请打开安装向导完成安装。', 'install', state.error)
     } else {
@@ -165,21 +194,25 @@ export function mount(container: HTMLElement): () => void {
     request?.abort()
     const current = new AbortController()
     request = current
-    const signal = () => AbortSignal.any([current.signal, AbortSignal.timeout(35000)])
+    const signal = (timeout = 35000) => AbortSignal.any([current.signal, AbortSignal.timeout(timeout)])
     let delay = 5000
     try {
       if (submit) {
-        showProgress(submit)
-        const error = await submitAction(submit, signal())
-        if (error) failed = { action: submit, message: error }
+        const launchBoth = submit === 'start' && withDesktop.checked
+        const operation = launchBoth ? 'desktop' : submit
+        desktopWarning = ''
+        showProgress(operation)
+        const error = await submitAction(operation, signal(launchBoth ? desktopTimeout : undefined))
         if (current.signal.aborted) return
+        if (error) failed = { action: submit, message: error }
+        if (error && launchBoth) desktopWarning = error
       }
       const response = await fetch('/api/orca/status', { cache: 'no-store', signal: signal() })
       if (!response.ok) {
         const result = await response.json()
         if (current.signal.aborted) return
         if (result.code === 'access-denied') {
-          show('无法检查 Orca 安装目录', result.error)
+          detectionError('无法检查 Orca 安装目录', result.error)
           return
         }
         throw new Error('YY status unavailable')
@@ -193,10 +226,7 @@ export function mount(container: HTMLElement): () => void {
       else if (state.available) delay = 20000
       else if (state.running) delay = 1500
     } catch {
-      // Losing the YY status endpoint should never tear down an active Orca session.
-      if (!current.signal.aborted && (!frame || frame.hidden)) {
-        show('无法检测本机 Orca', '请确认 YY 本机服务正在运行，然后重新检测。')
-      }
+      if (!current.signal.aborted) detectionError('无法检测本机 Orca', '请确认 YY 本机服务正在运行，然后重新检测。')
     } finally {
       if (!current.signal.aborted) {
         request = undefined
@@ -215,9 +245,14 @@ export function mount(container: HTMLElement): () => void {
     else checkVisible()
   }
 
-  primary.addEventListener('click', () => { if (action) void refresh(action) })
+  primary.addEventListener('click', event => {
+    if (!action || actions.hidden || event.detail > 1) return
+    if (action === 'start' && withDesktop.checked && (!event.isTrusted || window.top !== window.self)) return
+    void refresh(action)
+  })
   retry.addEventListener('click', () => {
     failed = undefined
+    desktopWarning = ''
     void refresh()
   })
   document.addEventListener('visibilitychange', checkVisible)
@@ -227,6 +262,7 @@ export function mount(container: HTMLElement): () => void {
   observer.observe(panel)
   void refresh()
   return () => {
+    if (lifecycle) delete lifecycle.reselect
     disposePairing()
     request?.abort()
     window.clearTimeout(timer)

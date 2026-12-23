@@ -1,4 +1,7 @@
-export type Operation = 'start' | 'stop' | 'restart' | 'download' | 'install'
+export type Operation = 'start' | 'stop' | 'restart' | 'download' | 'install' | 'desktop'
+
+// Starting a shared instance may require discovery, two signature checks and a web readiness wait.
+export const desktopTimeout = 180000
 
 export const orcaWeb = new URL('http://127.0.0.1:6768/web-index.html')
 
@@ -23,44 +26,49 @@ export interface OrcaStatus {
 // The manager is independent of the workspace panel and can outlive plugin deactivation.
 export const serviceChanged = new EventTarget()
 
-// This preference controls only the tip. The Orca page owns the actual grant.
-const hintKey = 'yy.agent.hidePairHint.v1'
-export const pairHint = { visible: true, requested: false, events: new EventTarget() }
-try {
-  pairHint.visible = localStorage.getItem(hintKey) !== '1' && sessionStorage.getItem(hintKey) !== '1'
-} catch { /* private mode */ }
-
-function updatePairHint(visible: boolean) {
-  pairHint.visible = visible
-  // Only the explicit "显示配对提示" action reopens a hidden hint.
-  pairHint.requested = visible
-  pairHint.events.dispatchEvent(new Event('change'))
-}
-
-// Only an explicit dismissal or handoff applies to other tabs. An idle tip
-// disappearing in this tab says nothing about a different browser's grant.
-window.addEventListener('storage', event => {
-  if (event.key === hintKey && event.newValue === '1' && event.storageArea === localStorage) {
-    updatePairHint(false)
+// Only Orca knows the grant. The two v1 flags also meant "dismissed the
+// banner" or "tried the native page", so neither can safely skip this screen.
+type ConnectionView = 'local' | 'manual' | 'workspace'
+const workspaceKey = 'yy.agent.openWorkspace.v2'
+function initialView(): ConnectionView {
+  // A link may open the empty YY card, never initiate an authorization or
+  // send a value from the address bar to Orca.
+  const url = new URL(location.href)
+  if (url.searchParams.get('plugin') === 'agent' && url.searchParams.get('connection') === 'manual') {
+    url.searchParams.delete('connection')
+    try { history.replaceState(history.state, '', url) } catch { /* Optional URL cleanup. */ }
+    return 'manual'
   }
-})
-
-export function setPairHint(visible: boolean, scope: 'browser' | 'tab' = 'browser') {
   try {
-    if (visible) {
-      sessionStorage.removeItem(hintKey)
-      localStorage.removeItem(hintKey)
-    } else if (scope === 'tab') sessionStorage.setItem(hintKey, '1')
-    else localStorage.setItem(hintKey, '1')
-  } catch { /* The in-memory choice still works in this tab. */ }
-  updatePairHint(visible)
+    if (localStorage.getItem(workspaceKey) === '1') return 'workspace'
+  } catch { /* Storage is optional. */ }
+  return 'local'
 }
 
-export async function submitAction(action: Operation | 'desktop', signal: AbortSignal, instanceId?: string) {
+export const connection = { view: initialView(), events: new EventTarget() }
+export function showConnection(view: ConnectionView) {
+  connection.view = view
+  connection.events.dispatchEvent(new Event('change'))
+}
+
+export function openWorkspace(remember: boolean) {
+  try {
+    if (remember) localStorage.setItem(workspaceKey, '1')
+    else localStorage.removeItem(workspaceKey)
+  } catch { /* Storage is optional. */ }
+  showConnection('workspace')
+}
+
+export function returnToLocal() {
+  try { localStorage.removeItem(workspaceKey) } catch { /* Storage is optional. */ }
+  showConnection('local')
+}
+
+export async function submitAction(action: Operation, signal: AbortSignal, instanceId?: string) {
   const headers: Record<string, string> = { 'X-YY-Action': '1' }
   if (instanceId) headers['X-YY-Instance'] = instanceId
   try {
-    const response = await fetch('/api/orca/' + action, { method: 'POST', headers, signal })
+    const response = await fetch('/api/orca/' + action, { method: 'POST', headers, signal, redirect: 'error' })
     const result = await response.json()
     if (!response.ok || !result.ok) return result.error || '操作失败，请重试。'
   } catch {

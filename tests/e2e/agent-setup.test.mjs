@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 
-test('首次打开 Agent 时按本机状态下载、安装、启动并自动连接', { timeout: 60000 }, async t => {
+test('首次打开 Agent 时按本机状态下载、安装、启动并选择已有连接', { timeout: 60000 }, async t => {
   const server = await createServer({
     configFile: false,
     root: fileURLToPath(new URL('../../frontend/', import.meta.url)),
@@ -132,6 +132,9 @@ test('首次打开 Agent 时按本机状态下载、安装、启动并自动连�
   Object.assign(state, { operation: null, running: true })
   await heading('等待 Orca 网页服务').waitFor()
   state.available = true
+  await button('连接本机 Orca').waitFor()
+  await button('已有配对？').click()
+  await button('使用已有连接').click()
   await draft.fill('测试内容')
   assert.deepEqual(commands, ['download', 'download', 'download', 'install', 'start'])
   statusUnavailable = true

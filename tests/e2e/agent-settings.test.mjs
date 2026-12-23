@@ -77,6 +77,8 @@ test('运行环境按需检测和引导修复，独立于 Agent 启停并保留�
     return route.fulfill({ json: report })
   })
   await page.goto(base)
+  await page.getByRole('button', { name: '已有配对？', exact: true }).click()
+  await page.getByRole('button', { name: '使用已有连接', exact: true }).click()
   const draft = page.frameLocator('iframe').getByRole('textbox')
   await draft.fill('研究计划草稿')
   const open = page.getByRole('button', { name: '设置', exact: true })

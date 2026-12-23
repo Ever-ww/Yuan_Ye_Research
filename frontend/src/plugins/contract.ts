@@ -1,6 +1,8 @@
 import type { TourGuide } from '../shared/tour'
 
 export interface PluginLifecycle {
+  // Explicit second click on the current navigation item, never a programmatic activation.
+  reselect?(): void
   prepare?(action: 'stop' | 'restart' | 'disable'): Promise<void>
   // Another tab can disable this plugin while this panel still has edits.
   canUnload?(): boolean
@@ -38,6 +40,7 @@ export function openPlugin(from: HTMLElement, id: string) {
 interface PluginDetails {
   id: string
   name: string
+  reselectHint?: string
   icon: string
   order: number
   defaultOnStart?: boolean

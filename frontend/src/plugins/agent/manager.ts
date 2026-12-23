@@ -1,10 +1,10 @@
-import { orcaWeb, pairHint, setPairHint, serviceChanged, submitAction, type OrcaStatus } from './service'
+import { connection, orcaWeb, returnToLocal, serviceChanged, submitAction, type OrcaStatus } from './service'
 import { serviceButtons } from '../../shell/service-card'
-import type { PluginLifecycle } from '../contract'
+import { openPlugin, type PluginLifecycle } from '../contract'
 import './manager.css'
 
 const progress = {
-  start: '启动中', stop: '停止中', restart: '重启中', download: '下载中', install: '安装中',
+  start: '启动中', stop: '停止中', restart: '重启中', download: '下载中', install: '安装中', desktop: '正在打开桌面端',
 }
 type Command = 'start' | 'stop' | 'restart'
 
@@ -29,7 +29,7 @@ export function mountService(container: HTMLElement, onChange?: (state?: OrcaSta
     <p class="orca-service-note yy-service-note" hidden></p>
     <div class="orca-service-pair" hidden>
       <span>需要重新连接？</span>
-      <button type="button" name="showPair">显示配对提示</button>
+      <button type="button" name="showPair">打开连接页</button>
     </div>
     <p role="alert" hidden></p>
     <div class="orca-service-actions yy-service-actions">${serviceButtons}</div>
@@ -54,14 +54,14 @@ export function mountService(container: HTMLElement, onChange?: (state?: OrcaSta
   const restart = button('restart')
   const pairRow = section.querySelector<HTMLElement>('.orca-service-pair')!
   const showPair = button('showPair')
-  function refreshPairHint() {
-    pairRow.hidden = !state?.available || !!state.operation || pairHint.visible
+  function refreshConnection() {
+    pairRow.hidden = !state?.available || !!state.operation || connection.view === 'local'
   }
   showPair.onclick = () => {
-    setPairHint(true)
-    section.closest('dialog')?.close()
+    openPlugin(section, 'agent')
+    returnToLocal()
   }
-  pairHint.events.addEventListener('change', refreshPairHint)
+  connection.events.addEventListener('change', refreshConnection)
   const confirm = button('confirm')
   const cancel = button('cancel')
   let state: OrcaStatus | undefined
@@ -97,7 +97,7 @@ export function mountService(container: HTMLElement, onChange?: (state?: OrcaSta
 
   function render(next?: OrcaStatus, problem?: string) {
     state = next
-    refreshPairHint()
+    refreshConnection()
     onChange?.(next)
     const busy = next?.operation
     const online = next?.available
@@ -202,7 +202,7 @@ export function mountService(container: HTMLElement, onChange?: (state?: OrcaSta
     dispose() {
       disposed = true
       if (lifecycle) delete lifecycle.toggle
-      pairHint.events.removeEventListener('change', refreshPairHint)
+      connection.events.removeEventListener('change', refreshConnection)
       request?.abort()
       window.clearTimeout(timer)
       section.remove()

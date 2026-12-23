@@ -49,7 +49,10 @@ const views = plugins.map(manifest => {
     })
     shell.onManage(() => service.mount(controls.item))
   }
-  controls.button.addEventListener('click', () => activate(view))
+  controls.button.addEventListener('click', () => {
+    if (active !== view) return activate(view)
+    if (!view.paused) view.lifecycle?.reselect?.()
+  })
   controls.toggle.addEventListener('click', () => {
     if (view.service) return view.service.toggle()
     const enable = !isEnabled(view)
@@ -74,6 +77,7 @@ function activate(next?: PluginState) {
   if (active) {
     tours?.suspend(active.manifest.id)
     active.controls.button.removeAttribute('aria-current')
+    active.controls.button.title = active.manifest.name
     if (active.panel) active.panel.hidden = true
     active.service?.placeholder.remove()
   }
@@ -81,6 +85,7 @@ function activate(next?: PluginState) {
   shell.showEmptyState(!next)
   if (!next) return
   next.controls.button.setAttribute('aria-current', 'page')
+  if (next.manifest.reselectHint) next.controls.button.title = next.manifest.reselectHint
   next.controls.button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   showPanel(next)
   tours?.visit()

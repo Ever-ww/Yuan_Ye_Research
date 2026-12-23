@@ -73,6 +73,8 @@ test('插件管理可独立启停 Orca，重启保留草稿，确认只对原实
   const close = () => dialog.getByRole('button', { name: '关闭插件管理' }).click()
   const draft = page.frameLocator('iframe').getByRole('textbox')
   await page.goto('http://127.0.0.1:' + port)
+  await page.getByRole('button', { name: '已有配对？', exact: true }).click()
+  await page.getByRole('button', { name: '使用已有连接', exact: true }).click()
   await draft.fill('待保留的草稿')
   assert.equal(managementChecks, 0)
   await open()

@@ -1,0 +1,138 @@
+$ErrorActionPreference = 'Stop'
+$helper = Join-Path $PSScriptRoot '..\..\backend\src\orca\windows.ps1'
+$env:LOCALAPPDATA = 'C:\YY Desktop Fixture'
+$env:PROCESSOR_ARCHITECTURE = 'AMD64'
+$env:PROCESSOR_ARCHITEW6432 = ''
+$desktopPath = 'C:\YY Desktop Fixture\Programs\Orca\Orca.exe'
+$instanceId = '7213-638921997000000000'
+$launchTime = [DateTime]::new(638921997000000000, [DateTimeKind]::Utc)
+$fixedCommand = '"' + $desktopPath + '" --serve --serve-bind 127.0.0.1 --serve-port 6768 --serve-no-pairing --serve-refuse-public'
+
+# No real listener, application, executable signature, window or CLI is used.
+function Test-Path {
+    param($LiteralPath)
+    $LiteralPath -in $desktopPath, 'C:\YY Desktop Fixture\Programs\Orca\resources\app.asar',
+        'C:\YY Desktop Fixture\Programs\Orca\resources\bin\orca.exe'
+}
+function Get-ItemProperty {}
+function Get-Item { [pscustomobject]@{ VersionInfo = @{ ProductName = 'Orca' } } }
+function Get-AuthenticodeSignature {
+    $mock.signatures++
+    if ($scenario -eq 'replaced') { $mock.window.StartTime = $launchTime.AddTicks(1) }
+    if ($scenario -eq 'reopened') { $mock.window.HasExited = $false }
+    if ($scenario -eq 'windowOpens') { $mock.window.MainWindowHandle = [IntPtr]123 }
+    if ($scenario -eq 'untrusted') { return [pscustomobject]@{ Status = 'NotSigned' } }
+    $certificate = [pscustomobject]@{}
+    $certificate | Add-Member ScriptMethod GetNameInfo { 'SignPath Foundation' }
+    [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $certificate }
+}
+function Get-Process {
+    param($Name, $Id)
+    if ($mock.window.HasExited -or ($Id -and $Id -ne $mock.window.Id)) { return }
+    $mock.window
+    if (!$Id -and $scenario -in 'duplicate', 'child', 'hiddenMain') {
+        [pscustomobject]@{
+            SessionId = $mock.window.SessionId; Id = 7214; Path = $desktopPath
+            MainWindowHandle = [IntPtr][int]($scenario -eq 'duplicate')
+        }
+    }
+}
+function Get-CimInstance {
+    param($Filter)
+    if ($scenario -eq 'cimDenied') { throw 'CIM unavailable' }
+    if ($Filter -match 'ProcessId = 7213') {
+        [pscustomobject]@{ ProcessId = 7213; CommandLine = $mock.command }
+    }
+    if ($Filter -match 'ProcessId = 7214') {
+        $argsSuffix = if ($scenario -eq 'child') { ' --type=renderer' } else { ' --serve' }
+        [pscustomobject]@{ ProcessId = 7214; CommandLine = '"' + $desktopPath + '"' + $argsSuffix }
+    }
+}
+function Invoke-CimMethod {
+    param($MethodName)
+    if ($MethodName -ne 'GetOwnerSid') { throw 'Unexpected WMI request' }
+    $sid = if ($scenario -eq 'wrongUser') { 'other' } else { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+    [pscustomobject]@{ ReturnValue = 0; Sid = $sid }
+}
+function Get-NetTCPConnection {
+    if ($scenario -eq 'unconfirmed') { throw 'Unable to inspect port' }
+    if ($scenario -in 'occupied', 'multiPort') {
+        [pscustomobject]@{ LocalPort = 6768; OwningProcess = 7219; LocalAddress = '127.0.0.1' }
+    }
+    if ($scenario -eq 'exiting') { $mock.window.HasExited = $true }
+    if (!$mock.window.HasExited -and $scenario -notin 'occupied', 'noListener', 'reopened') {
+        $address = if ($scenario -eq 'wildcard') { '0.0.0.0' } else { '127.0.0.1' }
+        [pscustomobject]@{ LocalPort = 6768; OwningProcess = 7213; LocalAddress = $address }
+    }
+}
+function Start-Process {
+    param($FilePath, $ArgumentList, $WindowStyle)
+    $mock.starts++
+    $mock.flags = $ArgumentList -join ' '
+    [pscustomobject]@{ Id = 7222; StartTime = $launchTime.AddSeconds(2) }
+}
+
+function Invoke-Scenario($scenario, $operation) {
+    $mock = @{
+        closes = 0; starts = 0; signatures = 0
+        command = '"' + $desktopPath + '" '
+        window = [pscustomobject]@{
+            Path = $desktopPath; SessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+            ProcessName = 'Orca'; Id = 7213; MainWindowHandle = [IntPtr]123; StartTime = $launchTime
+            Handle = [IntPtr]432; HasExited = $false
+        }
+    }
+    $mock.window | Add-Member ScriptMethod CloseMainWindow { $mock.closes++; return $false }
+    $mock.window | Add-Member ScriptMethod Kill { $mock.closes++; throw 'Must not kill a desktop' }
+    $mock.window | Add-Member ScriptMethod Refresh {}
+    $params = @{ Action = $operation }
+    if ($operation -in 'release', 'stop', 'inspect' -or $scenario -in 'promote', 'replaced', 'wrongId', 'desktopSwap') {
+        $params.Instance = $instanceId
+    }
+    if ($scenario -in 'promote','serve','replaced','wrongId','windowOpens' -or
+        ($scenario -eq 'wildcard' -and $operation -ne 'desktop-target')) { $mock.command = $fixedCommand }
+    switch ($scenario) {
+        'wrongId' { $params.Instance = '7213-638921997000000001' }
+        'wrongPath' { $mock.window.Path = 'C:\Elsewhere\Orca.exe' }
+        'unknownPath' { $mock.window.Path = $null }
+        'wrongSession' { $mock.window.SessionId++ }
+        'unpinned' { $mock.command += '--serve --serve-port 6768' }
+        'helper' { $mock.command += '--type=renderer' }
+        'profile' { $mock.command += '--user-data-dir=C:\Elsewhere' }
+        'hidden' { $mock.window.MainWindowHandle = [IntPtr]::Zero }
+        'promote' { $mock.window.MainWindowHandle = [IntPtr]::Zero }
+        'windowOpens' { $mock.window.MainWindowHandle = [IntPtr]::Zero }
+        'reopened' { $mock.window.HasExited = $true }
+        'free' { $mock.window.HasExited = $true }
+    }
+    if ($operation -eq 'start') {
+        if ($scenario -in 'occupied','unconfirmed') { $mock.window.HasExited = $true }
+        if ($scenario -in 'profile','cimDenied') { $mock.window.MainWindowHandle = [IntPtr]::Zero }
+    }
+    $global:LASTEXITCODE = 0
+    $response = @(& $helper @params)
+    $code = $LASTEXITCODE
+    if (!$response.Count) { $response = $null }
+    if ($response -and $operation -in 'pair-target','detect') { $response = $response | ConvertFrom-Json }
+    [pscustomobject]@{
+        code = $code; response = $response; closes = $mock.closes; starts = $mock.starts
+        signatures = $mock.signatures; flags = $mock.flags
+    }
+}
+
+$cases = @{}
+foreach ($case in 'ok','child','serve','cimDenied','duplicate') { $cases["detect-$case"] = Invoke-Scenario $case detect }
+foreach ($case in 'ok','child','hidden','serve','noListener','wrongPath','wrongUser','wrongSession','profile',
+    'unpinned','helper','duplicate','hiddenMain','cimDenied','untrusted','occupied','multiPort','exiting','wildcard','free','unknownPath') {
+    $cases["target-$case"] = Invoke-Scenario $case desktop-target
+    $cases["desktop-$case"] = Invoke-Scenario $case desktop
+}
+foreach ($case in 'promote','replaced','wrongId','desktopSwap') { $cases["desktop-$case"] = Invoke-Scenario $case desktop }
+foreach ($case in 'ok','hidden','serve','occupied','reopened','free','profile','unconfirmed','cimDenied','unknownPath') {
+    $cases["start-$case"] = Invoke-Scenario $case start
+}
+foreach ($case in 'ok','serve','wildcard','unpinned') { $cases["pair-$case"] = Invoke-Scenario $case pair-target }
+foreach ($operation in 'release','stop','inspect') {
+    foreach ($case in 'serve','windowOpens') { $cases["$operation-$case"] = Invoke-Scenario $case $operation }
+}
+$cases | ConvertTo-Json -Depth 4 -Compress

@@ -26,6 +26,7 @@ const rpcMethods = new Set(('bots.list bots.chats bots.agentChoices bots.session
 const reasons = new Set(('EADDRINUSE EACCES EPIPE ENOENT EPERM ECONNREFUSED ECONNRESET ETIMEDOUT ENOSPC EIO EBUSY ' +
   'ERR_STREAM_PREMATURE_CLOSE ABORT_ERR UND_ERR_SOCKET UND_ERR_CONNECT_TIMEOUT UND_ERR_HEADERS_TIMEOUT ' +
   'unverified-listener pair-failed access-denied unsupported invalid-executable not-installed not-managed stop-failed ' +
+  'desktop-failed ' +
   'invalid-installer download-failed install-failed start-failed detect-failed missing ambiguous paused unavailable ' +
   'selection images image_model upload no_session command_unavailable command_unknown changed pending transport ' +
   'context agent_timeout agent_failure steer send turn reply invalid busy settings stopped timeout bind ' +

@@ -141,6 +141,7 @@ export function createTours(host:Host) {
       cleanup = () => controller.abort()
       const pause = () => finish('paused')
       let started = false
+      const shouldSkip = () => mode==='auto' && direction >= 0 && base.skip?.(panel)
       const cancelPending = (event:KeyboardEvent)=>{
         if (event.key==='Escape' && !modal()) {
           event.preventDefault()
@@ -152,7 +153,7 @@ export function createTours(host:Host) {
         if (!factory || signal.aborted || started || panel.querySelector(':scope > .plugin-loading')) return
         if (panel.querySelector(':scope > .plugin-error')) return pause()
         started = true
-        if (mode==='auto' && direction >= 0 && base.skip?.(panel)) return navigate(1)
+        if (shouldSkip()) return navigate(1)
         try {
           if (!practice) {
             const created = await factory(panel,session.signal,pause)
@@ -166,7 +167,10 @@ export function createTours(host:Host) {
           return
         }
         document.removeEventListener('keydown',cancelPending)
-        if (!signal.aborted) present(direction,controller)
+        if (signal.aborted) return
+        // The live service may have become ready while the example was loading.
+        if (shouldSkip()) return navigate(1)
+        present(direction,controller)
       }
       current = {group,pause,dismiss,sync:prepare}
       save('active')

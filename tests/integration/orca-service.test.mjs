@@ -9,12 +9,12 @@ const instanceId = '7213-638921997000000000'
 const instanceHeaders = { ...headers, 'x-yy-instance': instanceId }
 
 // Exercise the middleware without opening a port, checking the real PC or running installers.
-function fixture({ state = {}, probe, detect, identify, commands = {}, desktopInfo, inspectAgents, openDesktop } = {}) {
+function fixture({ state = {}, probe, detect, identify, commands = {}, desktopInfo, inspectAgents, openDesktop, pair } = {}) {
   const local = { installed: false, running: false, downloaded: false, supported: true, ...state }
   const calls = []
   const cleanups = []
   const service = createOrcaService({
-    desktopInfo, inspectAgents, openDesktop,
+    desktopInfo, inspectAgents, openDesktop, pair,
     probe: probe ?? (async () => false),
     detect: detect ?? (async () => ({ ...local })),
     identify: identify ?? (async () => null),
@@ -50,8 +50,156 @@ function fixture({ state = {}, probe, detect, identify, commands = {}, desktopIn
     assert.equal(result.status, 200)
     return result.body
   }
-  return { request, status, calls, cleanups, shutdown: service.shutdown }
+  return { request, status, calls, cleanups, shutdown: service.shutdown, uninstallStatus: service.uninstallStatus }
 }
+
+test('普通桌面保持原窗口，配对仅给出此电脑提示，旧切换操作不可用', async () => {
+  let opens = 0
+  const { request, calls, cleanups, shutdown, status } = fixture({
+    probe: async () => true,
+    openDesktop: async (...args) => { assert.deepEqual(args, []); opens++ },
+    pair: async () => {
+      throw Object.assign(new Error('private details'), { code: 'desktop-running', desktopInstance: instanceId })
+    },
+  })
+  assert.equal((await request('switch', 'POST', instanceHeaders)).status, 404)
+  const offer = await request('pair')
+  assert.equal(offer.status, 409)
+  assert.equal(offer.body.code, 'desktop-running')
+  assert.deepEqual(Object.keys(offer.body).sort(), ['code', 'error'])
+  assert.match(offer.body.error, /共享此电脑 → 此电脑/)
+  assert.doesNotMatch(offer.body.error, /private|7213-|切换/)
+  assert.equal((await status()).desktopInstanceId, undefined)
+  assert.equal((await request('switch', 'POST', instanceHeaders)).status, 404)
+  assert.equal(opens, 0)
+  assert.equal((await request('desktop')).status, 200)
+  assert.equal(opens, 1)
+  await shutdown()
+  assert.deepEqual(calls, [])
+  assert.deepEqual(cleanups, [])
+})
+
+test('已有桌面窗口但网页尚未就绪时仅激活，不再启动服务或申请配对', async () => {
+  const events = []
+  const { request, calls, cleanups, shutdown } = fixture({
+    state: { installed: true, running: true },
+    openDesktop: async (...args) => { events.push(['activate', ...args]) },
+    pair: async () => { events.push(['pair']) },
+  })
+  assert.equal((await request('desktop')).status, 200)
+  assert.deepEqual(events, [['activate']])
+  await shutdown()
+  assert.deepEqual(calls, [])
+  assert.deepEqual(cleanups, [])
+})
+
+test('首次打开桌面先等后台网页和实例核验，再请求同一实例显示窗口', async () => {
+  const events = []
+  const ready = Promise.withResolvers()
+  let launched = false
+  const { request, calls, cleanups, shutdown, uninstallStatus } = fixture({
+    state: { installed: true },
+    commands: { start() { launched = true; return instanceId } },
+    probe: () => launched ? ready.promise : false,
+    identify: async () => { events.push(['verify']); return instanceId },
+    openDesktop: async (...args) => { events.push(['activate', ...args]) },
+    pair: async () => { events.push(['pair']) },
+  })
+  const opening = request('desktop')
+  await setImmediate()
+  assert.deepEqual(calls, ['start'])
+  assert.equal(uninstallStatus(), 'BUSY')
+  for (const action of ['start', 'desktop', 'pair', 'stop', 'restart']) {
+    assert.equal((await request(action, 'POST', instanceHeaders)).status, 409)
+  }
+  assert.deepEqual(events, [])
+  ready.resolve(true)
+  assert.deepEqual((await opening).body, { ok: true })
+  assert.deepEqual(events, [['verify'], ['activate', instanceId]])
+  assert.equal(uninstallStatus(), 'OK')
+  assert.deepEqual(calls, ['start'])
+  await shutdown()
+  assert.deepEqual(cleanups, [instanceId])
+})
+
+test('桌面启动被阻止、无实例或监听易主时不打开窗口，不重试', async () => {
+  for (const reason of ['unsupported', 'missing', 'no-id', 'changed', 'late-change']) {
+    const opens = []
+    let online = false
+    const { request, status, calls } = fixture({
+      state: { installed: reason !== 'missing', supported: reason !== 'unsupported' },
+      commands: { start() { online = true; return reason === 'no-id' ? undefined : instanceId } },
+      probe: async () => online,
+      identify: async () => reason === 'changed' ? '7214-638921998000000000' : instanceId,
+      openDesktop: async id => {
+        opens.push(id)
+        throw Object.assign(new Error('private details'), { code: 'not-managed' })
+      },
+    })
+    const result = await request('desktop')
+    assert.equal(result.status, 503, reason)
+    assert.doesNotMatch(result.body.error, /private|7213-/)
+    assert.deepEqual(calls, ['unsupported', 'missing'].includes(reason) ? [] : ['start'], reason)
+    assert.deepEqual(opens, reason === 'late-change' ? [instanceId] : [], reason)
+    assert.equal((await status()).operation, null)
+  }
+})
+
+test('等待网页超时保留原启动实例，不用第二次启动打开桌面', async t => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  let started = false
+  let opens = 0
+  const { request, shutdown, cleanups, calls } = fixture({
+    state: { installed: true },
+    commands: { start() { started = true; return instanceId } },
+    probe: () => { if (started) t.mock.timers.tick(31000); return false },
+    openDesktop: async () => { opens++ },
+  })
+  const result = await request('desktop')
+  assert.equal(result.status, 503)
+  assert.match(result.body.error, /6768/)
+  assert.deepEqual(calls, ['start'])
+  assert.equal(opens, 0)
+  await shutdown()
+  assert.deepEqual(cleanups, [instanceId])
+})
+
+test('打开桌面期间退出 YY，等待已提交的进程操作，不再提交新的激活请求', async () => {
+  for (const step of ['detect', 'start', 'identify', 'activate']) {
+    let launched = false
+    const gate = Promise.withResolvers()
+    const events = []
+    const { request, shutdown, cleanups } = fixture({
+      detect: async () => {
+        if (step === 'detect') await gate.promise
+        return { installed: true, supported: true }
+      },
+      commands: { async start() {
+        events.push('start')
+        if (step === 'start') await gate.promise
+        launched = true
+        return instanceId
+      } },
+      probe: async () => launched,
+      identify: async () => { if (step === 'identify') await gate.promise; return instanceId },
+      openDesktop: async () => { events.push('activate'); await gate.promise },
+    })
+    const opening = request('desktop')
+    await setImmediate()
+    const done = shutdown()
+    if (step === 'start' || step === 'activate') {
+      await setImmediate()
+      assert.deepEqual(cleanups, [])
+    } else {
+      await done
+    }
+    gate.resolve()
+    await done
+    assert.equal((await opening).status, 503, step)
+    assert.deepEqual(events, step === 'detect' ? [] : step === 'activate' ? ['start', 'activate'] : ['start'], step)
+    assert.deepEqual(cleanups, step === 'detect' ? [] : [instanceId], step)
+  }
+})
 
 test('仅允许本机同源、带操作标记的 POST 执行 Orca 命令', async () => {
   const { request, calls } = fixture()
@@ -130,6 +278,7 @@ test('桌面端和后台操作互斥，打开桌面端后旧实例确认失效',
   const opening = request('desktop?path=fake')
   assert.equal((await request('desktop')).status, 409)
   assert.equal((await request('stop', 'POST', instanceHeaders)).status, 409)
+  assert.equal((await status()).operation, 'desktop')
   assert.equal((await status(true)).canStop, false)
   gate.resolve()
   assert.equal((await opening).body.ok, true)
@@ -138,9 +287,26 @@ test('桌面端和后台操作互斥，打开桌面端后旧实例确认失效',
   assert.deepEqual(calls, [])
 })
 
+test('打开桌面前发起的管理状态即使较迟返回也不能恢复停止权限', async () => {
+  const gate = Promise.withResolvers()
+  const { request, status, calls } = fixture({
+    probe: async () => true,
+    identify: () => gate.promise,
+    openDesktop: async () => {},
+  })
+  const slow = status(true)
+  await setImmediate()
+  assert.equal((await request('desktop')).status, 200)
+  gate.resolve(instanceId)
+  assert.equal((await slow).canStop, false)
+  assert.equal((await request('stop', 'POST', instanceHeaders)).status, 409)
+  assert.deepEqual(calls, [])
+})
+
 test('诊断局部失败保留另一项结果，不把本机异常原文交给网页', async () => {
   const fail = async () => { throw new Error('private details') }
   const { request } = fixture({
+    probe: async () => true,
     desktopInfo: fail, inspectAgents: async () => ({ profile: 'local-default', agents: [] }), openDesktop: fail,
   })
   const result = await request('diagnostics')

@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('detect', 'info', 'desktop', 'start', 'verify', 'install', 'inspect', 'stop', 'release', 'pair-target')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('detect', 'info', 'desktop', 'start', 'verify', 'install', 'inspect', 'stop', 'release', 'pair-target', 'desktop-target')][string]$Action,
     [ValidatePattern('^[1-9][0-9]{0,9}-[0-9]{18,19}$')][string]$Instance,
     [switch]$Receipt,
     [switch]$AgentInput
@@ -79,7 +79,7 @@ function Get-OrcaDesktopVersion([string]$Path) {
     return $null
 }
 
-function Start-OrcaProgram([string]$Path, [switch]$Serve) {
+function Start-OrcaProgram([string]$Path, [switch]$Serve, [scriptblock]$BeforeLaunch) {
     $launch = @{
         FilePath = $Path
         WorkingDirectory = Split-Path -Parent $Path
@@ -97,14 +97,18 @@ function Start-OrcaProgram([string]$Path, [switch]$Serve) {
         $env:ELECTRON_RUN_AS_NODE = $null
         # Only this private helper receives the path, after verification. Keep
         # Start-Process so a long-lived server does not inherit Node's pipes.
+        $childPath = $null
         if ($Serve -and $AgentInput) {
             $line = [Console]::In.ReadLine()
-            if ($line) {
-                $childPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))
-                if ($childPath.Length -lt 32767 -and $childPath -notmatch '[\x00\r\n]') {
-                    $env:Path = $childPath
-                }
-            }
+            if ($line) { $childPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line)) }
+        }
+        # Discovery and signature checks can outlive a competing desktop startup.
+        # Check again before starting, using the helper's own search path.
+        if ($BeforeLaunch) {
+            try { & $BeforeLaunch } catch { exit 18 }
+        }
+        if ($childPath -and $childPath.Length -lt 32767 -and $childPath -notmatch '[\x00\r\n]') {
+            $env:Path = $childPath
         }
         return Start-Process @launch
     } finally {
@@ -143,6 +147,55 @@ function Get-OrcaPairTarget {
     [pscustomobject]@{ launcher = $launcher; instance = Get-OrcaInstanceId $server }
 }
 
+function Get-OrcaCandidates([switch]$Strict) {
+    foreach ($candidate in @(Get-Process -Name Orca -ErrorAction SilentlyContinue)) {
+        if ($candidate.SessionId -ne $session) { continue }
+        if ($Strict -and !$candidate.Path) { throw 'Unidentified Orca process' }
+        if (Test-OrcaDesktop $candidate.Path) { $candidate }
+        if ($Strict -and $script:accessDenied) { throw 'Inaccessible Orca process' }
+    }
+}
+
+function Get-OrcaMainProcesses($Candidates) {
+    if (!$Candidates) { return }
+    # One CIM query for this installation's processes. Ignore Chromium helpers
+    # (including crash handlers that can linger after exit), not unknown mains.
+    $filter = ($Candidates | ForEach-Object { "ProcessId = $($_.Id)" }) -join ' OR '
+    $rows = @(Get-CimInstance -ClassName Win32_Process -Filter $filter -Property ProcessId,CommandLine -ErrorAction Stop)
+    if ($rows.Count -ne @($Candidates).Count) { throw 'Process list changed' }
+    $rows | Where-Object { $_.CommandLine -notmatch '^\s*(?:"[^"]+"|.+?\.exe)\s+--type=[\w-]+(?:\s|$)' }
+}
+
+function Get-OrcaListeners {
+    Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 6768 }
+}
+
+# Activation reuses Electron's existing single-instance owner. Keep unknown
+# modes, custom profiles and other users outside this integration.
+function Assert-OrcaDesktopTarget([string]$Path) {
+    $candidates = @(Get-OrcaCandidates -Strict)
+    $mains = @(Get-OrcaMainProcesses $candidates)
+    if ($mains.Count -ne 1) { exit 18 }
+    $main = $mains[0]
+    $app = $candidates | Where-Object { $_.Id -eq $main.ProcessId }
+    if (!$app -or $app.Path -ne $Path) { exit 18 }
+    $null = $app.Handle
+    if ($Instance -and (Get-OrcaInstanceId $app) -ne $Instance) { exit 16 }
+    $identity = Invoke-CimMethod -InputObject $main -MethodName GetOwnerSid -ErrorAction Stop
+    if ($identity.ReturnValue -ne 0 -or $identity.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { exit 18 }
+    $desktop = $main.CommandLine -and $main.CommandLine.Trim() -in @($Path; '"' + $Path + '"')
+    if ($desktop) {
+        if ($Instance) { exit 16 }
+    } elseif ($Action -eq 'desktop-target' -or !(Test-OrcaServeCommand $app)) { exit 18 }
+    # A standard desktop can present a window before its Web service starts.
+    # A pairing fallback or promotion of an existing serve requires the listener.
+    $listeners = @(Get-OrcaListeners)
+    if ($listeners.Count -gt 1 -or ($listeners.Count -and $listeners[0].OwningProcess -ne $app.Id)) { exit 18 }
+    if (!$listeners.Count -and (!$desktop -or $Action -eq 'desktop-target')) { exit 18 }
+    if (!$desktop -and $listeners[0].LocalAddress -ne '127.0.0.1') { exit 18 }
+    if ($app.HasExited) { exit 18 }
+}
+
 function Get-ManagedOrca {
     if (!$Instance) { return }
     $ownerId = [int]($Instance.Split('-')[0])
@@ -150,7 +203,9 @@ function Get-ManagedOrca {
     if (!$server -or $server.ProcessName -ne 'Orca' -or $server.SessionId -ne $session) { return }
     # Keep a handle to this particular process across checks and termination, even if its PID is reused.
     $null = $server.Handle
-    if ((Get-OrcaInstanceId $server) -ne $Instance -or [long]$server.MainWindowHandle -ne 0) { return }
+    if ((Get-OrcaInstanceId $server) -ne $Instance) { return }
+    $wasVisible = [long]$server.MainWindowHandle -ne 0
+    if ($wasVisible -and $Action -ne 'release') { return }
     if ($server.Path -ne (Find-OrcaDesktop) -or !(Test-OrcaSignature $server.Path)) { return }
 
     if (!(Test-OrcaServeCommand $server)) { return }
@@ -166,7 +221,13 @@ function Get-ManagedOrca {
     if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or
         $listeners[0].OwningProcess -ne $ownerId) { return }
     $server.Refresh()
-    if (!$server.HasExited -and [long]$server.MainWindowHandle -eq 0) { return $server }
+    if ($server.HasExited) { return }
+    if ($wasVisible -or [long]$server.MainWindowHandle -ne 0) {
+        # Exiting YY must leave an activated desktop to its user.
+        if ($Action -eq 'release') { exit 0 }
+        return
+    }
+    return $server
 }
 
 function Find-OrcaInstaller {
@@ -218,6 +279,15 @@ if ($Action -eq 'pair-target') {
     try { Get-OrcaPairTarget | ConvertTo-Json -Compress } catch { exit 18 }
     exit 0
 }
+if ($Action -in 'desktop-target', 'desktop') {
+    $path = Find-OrcaDesktop
+    if (!$path -and $script:accessDenied) { exit 15 }
+    if (!$path) { exit 11 }
+    if (!(Test-OrcaSignature $path)) { exit 12 }
+    try { Assert-OrcaDesktopTarget $path } catch { exit 18 }
+    if ($Action -eq 'desktop') { $null = Start-OrcaProgram $path }
+    exit 0
+}
 if ($Action -in 'inspect', 'stop', 'release') {
     $managed = Get-ManagedOrca
     if (!$managed) { exit 16 }
@@ -229,10 +299,9 @@ if ($Action -in 'inspect', 'stop', 'release') {
     }
     exit 0
 }
-$candidates = @(Get-Process -Name Orca -ErrorAction SilentlyContinue |
-    Where-Object { $_.SessionId -eq $session -and (Test-OrcaDesktop $_.Path) })
+$candidates = @(Get-OrcaCandidates)
 # The crash handler can outlive the desktop, using the very same executable.
-# Once the web probe has failed, only an actual window should block a relaunch.
+# Polling remains cheap. The launch guard checks hidden mains and the port.
 $active = $candidates | Where-Object { [long]$_.MainWindowHandle -ne 0 } | Select-Object -First 1
 $executable = if ($active) { $active.Path } else { Find-OrcaDesktop }
 if (!$executable -and $candidates.Count) { $executable = $candidates[0].Path }
@@ -255,10 +324,9 @@ if ($Action -eq 'info') {
     exit 0
 }
 if (!$executable) { exit 11 }
-if ($Action -eq 'desktop') {
-    # Orca handles activating the desktop of an existing serve instance.
-    $null = Start-OrcaProgram $executable
-    exit 0
+$launched = Start-OrcaProgram $executable -Serve -BeforeLaunch {
+    if ((Get-OrcaMainProcesses (Get-OrcaCandidates -Strict)) -or (Get-OrcaListeners)) {
+        throw 'Another process is running'
+    }
 }
-$launched = Start-OrcaProgram $executable -Serve
 Get-OrcaInstanceId $launched

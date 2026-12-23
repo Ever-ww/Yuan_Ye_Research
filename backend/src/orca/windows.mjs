@@ -34,6 +34,7 @@ const messages = {
   ...pairTimeouts,
   'pair-failed': '未能取得本机 Orca 访问链接，请检查 Orca 版本及运行状态，或使用手动配对。',
   'desktop-failed': '无法打开 Orca 桌面端，请从 Windows 开始菜单打开 Orca。',
+  'desktop-running': '检测到 Orca 桌面端正在运行。',
   'start-failed': '无法启动 Orca 后台服务。请检查程序权限并重新检测。',
   'not-managed': '后台实例已变化或不属于当前 YY 项目，未执行操作。请重新检测。',
   'stop-failed': '未能确认 Orca 后台已停止。请检查运行状态。',
@@ -78,13 +79,14 @@ async function invoke(action, instance, timeoutCode = 'pair-check-timeout') {
     ], { ...options, env, timeout: ({ install: 0, release: 50000, 'pair-target': pairCheckMs })[action] ?? 30000 })
     if (action === 'start') void sendAgentPath(pending.child)
     const { stdout } = await pending
-    if (action === 'detect' || action === 'info' || action === 'pair-target') return JSON.parse(stdout)
+    if (['detect', 'info', 'pair-target'].includes(action)) return JSON.parse(stdout)
     if (['start','verify','install'].includes(action)) return stdout.trim()
   } catch (error) {
     const code = {
       10: 'unsupported', 11: 'not-installed', 12: 'invalid-executable', 13: 'invalid-installer',
       15: 'access-denied', 16: 'not-managed', 17: 'stop-failed', 18: 'unverified-listener',
     }[error.code]
+    if (action === 'desktop-target') throw failure(code ?? 'unverified-listener')
     if (action === 'release') throw failure(code ?? 'stop-failed')
     if (action === 'pair-target') throw failure(error.killed ? timeoutCode : code ?? 'unverified-listener')
     throw failure(code ?? (action === 'verify' || action === 'info' ? 'detect-failed' : action + '-failed'))
@@ -110,8 +112,9 @@ export async function getOrcaDesktopInfo() {
   return invoke('info')
 }
 
-export async function openOrcaDesktop() {
-  await invoke('desktop')
+export async function openOrcaDesktop(expected) {
+  if (expected !== undefined && !validInstance.test(expected)) throw failure('not-managed')
+  await invoke('desktop', expected)
 }
 
 export async function verifiedOrcaTarget() {
@@ -121,7 +124,19 @@ export async function verifiedOrcaTarget() {
 }
 
 export async function pairOrca(canIssue = () => true) {
-  const target = await verifiedOrcaTarget()
+  let target
+  try {
+    target = await verifiedOrcaTarget()
+  } catch (error) {
+    // A regular desktop already serves its own Web UI. Its CLI cannot
+    // request a local-only link. Leave the user in charge of pairing there.
+    if (error.code !== 'unverified-listener' || !canIssue()) throw error
+    await invoke('desktop-target').catch(cause => {
+      if (cause.code === 'invalid-executable' || cause.code === 'access-denied') throw cause
+      throw error
+    })
+    throw failure('desktop-running')
+  }
   // Signature checks can take several seconds. Do not mint an offer for a departed browser.
   if (!canIssue()) throw failure('pair-failed')
   let url

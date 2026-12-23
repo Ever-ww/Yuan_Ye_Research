@@ -47,6 +47,9 @@ test('Agent 忽略旧版客户端标记，刷新后直接载入 Orca 提供的�
   })
 
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
+  await page.getByRole('button', { name: '已有配对？', exact: true }).click()
+  await page.getByLabel('下次直接进入工作区').check()
+  await page.getByRole('button', { name: '使用已有连接', exact: true }).click()
   const frame = page.locator('iframe.orca-frame')
   const agent = frame.contentFrame()
   const heading = agent.getByRole('heading')

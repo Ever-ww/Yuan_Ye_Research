@@ -5,6 +5,7 @@ import { guide } from './guide'
 export default {
   id: 'agent',
   name: 'Agent',
+  reselectHint: 'Agent · 再次点击返回本机连接页',
   icon,
   order: 10,
   guide,

@@ -9,6 +9,8 @@ import {
 
 const actions = { start: startOrca, download: downloadOrca, install: installOrca, stop: stopOrca }
 const desktopErrors = new Map([
+  ['not-managed', 'Orca 实例已变化，未打开新窗口。请重新检测。'],
+  ['start-failed', '无法启动 Orca 后台。请检查本机 6768 端口和程序权限后重试。'],
   ['unverified-listener', '无法确认 Orca 只监听本机。一键配对需要由 YY 启动的后台。若在使用桌面端，请用 Orca 的「此电脑」链接手动配对。'],
   ['pair-failed', '未取得本机访问链接。请检查 Orca 版本及运行状态，或在下方手动配对。'],
   ['access-denied', '请使用安装 Orca 的 Windows 账户启动 YY。'],
@@ -54,6 +56,7 @@ export function createOrcaService({
 } = {}) {
   let operation = null
   let displayedInstance
+  let managementEpoch = 0
   let target
   let error
   let stopError = false
@@ -61,7 +64,6 @@ export function createOrcaService({
   let transferState
   let downloadProgress
   let pendingDiagnostics
-  let openingDesktop = false
   let pairing = false
   const lifetime = new AbortController()
   const { signal } = lifetime
@@ -74,6 +76,45 @@ export function createOrcaService({
   async function launch() {
     const id = await commands.start()
     if (id) owned = { id, stopping: false }
+    return id
+  }
+
+  // Electron may return from launch before binding its local HTTP listener.
+  async function waitForWeb() {
+    const deadline = Date.now() + 30000
+    signal.throwIfAborted()
+    while (!await probe()) {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        diagnose('orca', 'operation.timeout', { action: 'start', port: 6768 }, 'error')
+        return false
+      }
+      await delay(Math.min(1000, remaining), undefined, { signal })
+    }
+    signal.throwIfAborted()
+    return true
+  }
+
+  async function activateDesktop() {
+    // Orca owns a single profile. A running desktop or web host only needs
+    // activation. Never replace its process or change its network settings.
+    const state = await scan()
+    signal.throwIfAborted()
+    if (state.available || state.running) {
+      processChange = openDesktop()
+    } else {
+      if (!state.supported) return desktopErrors.get('unsupported')
+      if (!state.installed) return desktopErrors.get('not-installed')
+      processChange = launch()
+      const id = await processChange
+      if (!id || !await waitForWeb()) return fallback.start
+      if (await identify() !== id) return '无法确认 6768 端口由刚启动的 Orca 后台提供，未打开窗口。请重新检测。'
+      signal.throwIfAborted()
+      // The platform adapter verifies this instance again immediately before
+      // asking it to show its window. No retry if another launch wins the race.
+      processChange = openDesktop(id)
+    }
+    await processChange
   }
 
   async function stop(instance) {
@@ -133,6 +174,7 @@ export function createOrcaService({
     operation = action
     if (action === 'download') downloadProgress = { phase: 'preparing', received: 0, total: null }
     target = instance
+    managementEpoch++
     displayedInstance = undefined
     error = undefined
     stopError = false
@@ -164,16 +206,7 @@ export function createOrcaService({
       if (step === 'start') {
         processChange = launch()
         await processChange
-        // A launch can return before Electron has bound its local HTTP listener.
-        const deadline = Date.now() + 30000
-        while (Date.now() < deadline) {
-          await delay(1000, undefined, { signal })
-          if (await probe()) return
-        }
-        if (!signal.aborted && !await probe()) {
-          error = fallback.start
-          diagnose('orca', 'operation.timeout', { action: step, port: 6768 }, 'error')
-        }
+        if (!await waitForWeb()) error = fallback.start
       } else {
         transferState = state
         if (step === 'download') {
@@ -218,14 +251,17 @@ export function createOrcaService({
         return reply(response, 405, { error: '请使用 GET 请求。' })
       }
       try {
+        const epoch = managementEpoch
         const state = await inspect()
         if (state.available && !stopError) error = undefined
         const management = {}
         if (new URLSearchParams(request.url.split('?')[1]).get('manage') === '1') {
-          const instance = state.available && !signal.aborted && !operation && !openingDesktop ? await identify() : null
-          displayedInstance = signal.aborted || operation || openingDesktop ? null : instance
-          management.canStop = Boolean(displayedInstance)
-          if (displayedInstance) {
+          const instance = state.available && !signal.aborted && !operation && epoch === managementEpoch ? await identify() : null
+          // A slow signature check must not re-enable an old Stop button
+          // after an intervening desktop activation or service change.
+          if (epoch === managementEpoch) displayedInstance = signal.aborted || operation ? null : instance
+          management.canStop = epoch === managementEpoch && Boolean(displayedInstance)
+          if (management.canStop) {
             management.instanceId = displayedInstance
             if (owned?.id === displayedInstance && !owned.stopping) management.ownedBySession = true
           }
@@ -253,7 +289,7 @@ export function createOrcaService({
       pendingDiagnostics ??= diagnostics().finally(() => { pendingDiagnostics = undefined })
       return reply(response, 200, await pendingDiagnostics)
     }
-    if (pairing || openingDesktop || operation && operation !== action) {
+    if (pairing || operation && (operation !== action || action === 'desktop')) {
       return reply(response, 409, { error: '请等待当前操作完成。' })
     }
     if (action === 'pair') {
@@ -280,8 +316,13 @@ export function createOrcaService({
         diagnose('orca', 'pair.issued')
         return reply(response, 200, { ok: true, pairing: offer })
       } catch (cause) {
-        diagnose('orca', 'pair.error', { error: cause }, 'error')
         if (response.destroyed) return
+        if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
+        if (cause?.code === 'desktop-running') {
+          return reply(response, 409, { code: 'desktop-running',
+            error: '已保留 Orca 桌面窗口。请在「共享此电脑 → 此电脑」创建本机链接，再回到 YY 手动配对。' })
+        }
+        diagnose('orca', 'pair.error', { error: cause }, 'error')
         if (Object.hasOwn(pairTimeouts, cause?.code)) {
           return reply(response, 504, { code: cause.code, error: pairTimeouts[cause.code] })
         }
@@ -293,16 +334,26 @@ export function createOrcaService({
       }
     }
     if (action === 'desktop') {
-      openingDesktop = true
+      operation = 'desktop'
+      managementEpoch++
       displayedInstance = null
       try {
-        await openDesktop()
+        const problem = await activateDesktop()
+        if (response.destroyed) return
+        if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
+        if (problem) return reply(response, 503, { error: problem })
         return reply(response, 200, { ok: true })
       } catch (cause) {
+        if (response.destroyed) return
+        if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
         diagnose('orca', 'desktop.open.error', { error: cause }, 'error')
+        if (cause?.code === 'unverified-listener') {
+          return reply(response, 503, { error: '未能确认本机 Orca 实例，请检查 6768 端口后重新检测。' })
+        }
         return reply(response, 503, { error: desktopErrors.get(cause?.code) ?? '无法打开 Orca 桌面端，请从开始菜单打开。' })
       } finally {
-        openingDesktop = false
+        processChange = undefined
+        operation = null
       }
     }
     let instance
@@ -316,7 +367,7 @@ export function createOrcaService({
     return reply(response, 202, { ok: true })
   }
   service.serviceName = 'orca'
-  service.uninstallStatus = () => operation || pairing || openingDesktop || processChange ? 'BUSY' : 'OK'
+  service.uninstallStatus = () => operation || pairing || processChange ? 'BUSY' : 'OK'
   service.shutdown = () => (shutdownTask ??= shutdown())
   return service
 }

@@ -24,10 +24,20 @@ function Get-Process {
         return
     }
     $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    if ($listener -and !$listener.HasExited) { return $listener }
     if ($running) { [pscustomobject]@{ Path = $custom; SessionId = $session; MainWindowHandle = [IntPtr]123 } }
     if ($background) {
-        [pscustomobject]@{ Path = $custom; SessionId = $session; MainWindowHandle = [IntPtr]::Zero }
+        [pscustomobject]@{ Id = 7220; Path = $custom; SessionId = $session; MainWindowHandle = [IntPtr]::Zero }
         [pscustomobject]@{ Path = $custom; SessionId = $session + 1; MainWindowHandle = [IntPtr]456 }
+    }
+}
+# Before either launch the web port is free. A crash handler may outlive
+# desktop exit but must not block a fresh backend.
+function Get-NetTCPConnection {}
+function Get-CimInstance {
+    param($Filter)
+    if ($Filter -eq 'ProcessId = 7220') {
+        [pscustomobject]@{ ProcessId = 7220; CommandLine = '"' + $custom + '" --type=crashpad-handler' }
     }
 }
 function Get-ItemProperty {
@@ -136,10 +146,13 @@ $listener | Add-Member -MemberType ScriptMethod -Name Kill -Value { $this.KillCo
 $listener | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { return $this.HasExited }
 function Get-CimInstance {
     param($ClassName, $Filter, $Property)
-    if ($Filter -eq 'ProcessId = 7213' -and $Property -eq 'CommandLine') {
+    if ($Filter -eq 'ProcessId = 7213' -and $Property -contains 'CommandLine') {
         $prefix = if ($matchesServe) { '' } else { '--user-data-dir=C:\Other ' }
-        [pscustomobject]@{ CommandLine = '"' + $custom + '" ' + $prefix + $startOptions[0].args + ' ' }
+        [pscustomobject]@{ ProcessId = 7213; CommandLine = '"' + $custom + '" ' + $prefix + $startOptions[0].args + ' ' }
     }
+}
+function Invoke-CimMethod {
+    [pscustomobject]@{ ReturnValue = 0; Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
 }
 function Get-NetTCPConnection {
     if ($script:delayListener) {

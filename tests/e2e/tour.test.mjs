@@ -283,9 +283,9 @@ test('仅看科研流程的新增步骤时，示例与实际步骤保持一致',
   assert.deepEqual(errors,[])
 })
 
-test('已运行的 Orca 跳过启动和已隐藏的配对提示，刷新保持位置且不发起配对', {timeout:45000},async t=>{
+test('选择直接进入工作区后跳过启动和配对引导，刷新保持位置且不发起配对', {timeout:45000},async t=>{
   const {page,guide,step,click,state,settings,errors} = await workspace(t,{
-    'yy.tours.v1': {global:{state:'done'}}, 'yy.agent.hidePairHint.v1':'1',
+    'yy.tours.v1': {global:{state:'done'}}, 'yy.agent.openWorkspace.v2':'1',
   },false,true)
   await step('environment')
   await click('下一步')

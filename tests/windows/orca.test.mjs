@@ -64,9 +64,10 @@ test('Windows Orca 识别安装位置和架构，启动前校验程序及安装�
   assert.equal(cases.started, '7213-638921997000000000')
   assert.equal(cases.inspected, 0)
   for (const kind of ['reusedPid', 'visible', 'otherCommand', 'otherOwner', 'otherAddress', 'untrusted',
-    'releaseVisible', 'releaseOtherOwner']) {
+    'releaseOtherOwner']) {
     assert.equal(cases[kind], 16, kind)
   }
+  assert.equal(cases.releaseVisible, 0, '退出 YY 时保留正在使用的桌面窗口')
   assert.equal(cases.beforeStop, 0)
   assert.equal(cases.stopped, 0)
   assert.equal(cases.afterStop, 1)

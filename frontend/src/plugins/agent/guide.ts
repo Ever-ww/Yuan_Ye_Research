@@ -5,7 +5,7 @@ const setup: TourStep = {
   id:'orca', title:'连接本机 Orca（可选）',
   body:'YY 会检查 Orca。按提示下载、安装或启动后台。首次连接需要你本人确认，配对后此浏览器可在本机执行命令。只想阅读时可以跳过。',
   target:['agent-start','agent-connect','agent-status'], advance:'agent:paired',
-  skip:panel => online(panel) && !panel.querySelector('[data-guide="agent-connect"]')?.getClientRects().length,
+  skip:panel => !!panel.querySelector('[data-guide="agent-online"][data-connection="workspace"]:not([hidden])'),
   next:'暂时跳过',
 }
 
@@ -24,8 +24,8 @@ export const guide = {
       body:'首次使用时按提示下载、安装并启动后台。示例按钮只演示操作，不会下载或启动软件。',
       alternate:{when:online,title:'Orca 服务已就绪',body:'当前后台已运行，无需重新安装。这里演示首次使用的入口，退出后回到你的会话。'}},
     {id:'pair',title:'连接这个浏览器',target:'agent-guide-connect',side:'bottom',advance:'click',skip:setup.skip,
-      body:'本机服务就绪后，点顶部按钮配对。只授权你信任的浏览器，它将能在本机执行命令。这里不会申请配对。',
-      alternate:{when:online,body:'已连接就直接继续。首次使用或换浏览器时可点这里配对，只授权你信任的浏览器。示例不会申请配对。'}},
+      body:'从 YY 启动后，点「连接本机 Orca」即可配对。若先打开了桌面端，按提示使用「此电脑」链接。只授权你信任的浏览器，它将能在本机执行命令。示例不会申请配对。',
+      alternate:{when:online,body:'已连接就直接继续。首次使用可点「连接本机 Orca」，有配对链接时也可选「手动配对」。示例不会申请配对。'}},
     {id:'environment',title:'检查智能体的启动命令',target:'agent-guide-check',side:'right',advance:'click',
       body:'在「设置 → Agent」点「重新检测」检查 Harness。「已找到」表示已定位到程序，登录状态仍需在对应智能体中确认。'},
     {id:'project',title:'添加本地项目',target:'agent-guide-project',side:'right',advance:'click',

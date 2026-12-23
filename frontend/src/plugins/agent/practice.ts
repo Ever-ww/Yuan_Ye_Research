@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, FileText, Folder, PanelLeft, Plus, Search, Send, Server } from 'lucide'
+import { Bot, ChevronDown, FileText, Folder, PanelLeft, Plus, Search, Send } from 'lucide'
 import { icon, tool } from '../../shared/bot-tools'
 import { practiceLayer, type TourPractice } from '../../shared/tour'
 import { agentRow } from './diagnostics'
@@ -24,16 +24,12 @@ function install() {
 }
 
 function pairing() {
-  const bar = pairingView('orca-pair-example')
-  bar.querySelector<HTMLButtonElement>('.orca-pair-action')!.dataset.guide = 'agent-guide-connect'
-  bar.querySelector('.orca-pair-hide')!.remove()
+  const card = pairingView('orca-pair-example')
+  card.querySelector<HTMLButtonElement>('.orca-pair-action')!.dataset.guide = 'agent-guide-connect'
+  card.querySelectorAll<HTMLButtonElement>('button:not(.orca-pair-action)').forEach(button => button.disabled = true)
   const view = document.createElement('div')
   view.className = 'orca-workspace'
-  view.innerHTML = '<div class="ag-center"><section class="ag-pair"><h3>Connect to Orca</h3>' +
-    '<p>从顶部连接本机 Orca，无需填写下方表单。</p>Server name<div>Orca Server</div>' +
-    'Pairing URL or code<div>orca://pair?code=…</div></section></div>'
-  view.querySelector('h3')!.prepend(icon(Server))
-  view.prepend(bar)
+  view.append(card)
   return view
 }
 

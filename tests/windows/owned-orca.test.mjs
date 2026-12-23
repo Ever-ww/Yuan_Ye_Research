@@ -30,6 +30,8 @@ function fixture(t) {
   writeFileSync(join(dir, 'windows.ps1'), [
     'param($Action, $Instance)',
     'Add-Content -LiteralPath (Join-Path $PSScriptRoot "requests") -Value "$Action $Instance" -Encoding ascii',
+    'if ($Action -eq "pair-target") { exit 18 }',
+    'if ($Action -eq "desktop-target" -and (Test-Path (Join-Path $PSScriptRoot "unknown"))) { exit 18 }',
     'if ($Action -eq "start") {',
     '  if (Test-Path (Join-Path $PSScriptRoot "skip")) { exit 0 }',
     '  if (Test-Path (Join-Path $PSScriptRoot "slow")) { Start-Sleep -Milliseconds 800 }',
@@ -43,6 +45,26 @@ function fixture(t) {
     calls: () => existsSync(log) ? readFileSync(log, 'ascii').trim().split(/\r?\n/).map(s => s.trim()) : [],
   }
 }
+
+test('普通桌面不签发配对、不关闭窗口，激活后台时绑定已确认的实例', onlyWindows, async t => {
+  const { dir, url, calls } = fixture(t)
+  const { pairOrca, openOrcaDesktop, startOrca, stopOwnedOrca, identifyOrca } = await import(url)
+  await assert.rejects(pairOrca(), error => {
+    assert.equal(error.code, 'desktop-running')
+    assert.equal(error.desktopInstance, undefined)
+    return true
+  })
+  await assert.rejects(openOrcaDesktop('invalid'), { code: 'not-managed' })
+  assert.deepEqual(calls(), ['pair-target', 'desktop-target'])
+  writeFileSync(join(dir, 'unknown'), '')
+  await assert.rejects(pairOrca(), { code: 'unverified-listener' })
+  assert.equal(await startOrca(), id)
+  assert.equal(await identifyOrca(), id)
+  await openOrcaDesktop(id)
+  await stopOwnedOrca(id)
+  assert.deepEqual(calls(), ['pair-target', 'desktop-target', 'pair-target', 'desktop-target',
+    'start', 'inspect ' + id, 'desktop ' + id, 'release ' + id])
+})
 
 test('退出时只停止本次启动的后台，既有记录、未实际启动和重复关闭禁止误停', onlyWindows, async t => {
   const { dir, url, calls } = fixture(t)

@@ -1,12 +1,9 @@
 .ag-practice {container:agent-example / inline-size}
 .ag-practice .ag-demo {position:absolute;right:12px;top:9px;background:var(--selected);color:var(--selected-ink);padding:3px 7px;border-radius:6px;pointer-events:none}
 .ag-practice .orca-status {height:100%;min-height:0;overflow:auto}
-.ag-practice .orca-pair {padding-right:85px}
 .ag-center {flex:1;display:grid;place-items:center;min-height:0;height:100%;overflow:auto;padding:16px}
 .ag-center > section {width:min(560px,100%);padding:22px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 22px #0001}
-.ag-pair h3 {display:flex;align-items:center;gap:8px;margin:0}
-.ag-pair p,.ag-project small {color:var(--secondary)}
-.ag-pair div {border:1px solid var(--line);border-radius:6px;padding:9px;margin:5px 0 15px;color:var(--secondary)}
+.ag-project small {color:var(--secondary)}
 .ag-project {display:flex;height:100%}
 .ag-project aside {flex:0 0 clamp(220px,24%,310px);padding:0 14px;overflow:auto;background:var(--sidebar);border-right:1px solid var(--line)}
 .ag-project :is(header,aside div,.ag-input>div,summary) {display:flex;align-items:center;gap:9px}

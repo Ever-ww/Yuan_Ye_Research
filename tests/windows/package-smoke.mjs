@@ -179,16 +179,42 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     const page = await browser.newPage()
     await returningUser(page)
     let settingsRequests = 0
+    let pairRequests = 0
+    await page.route(origin + '/api/orca/pair', route => {
+      pairRequests++
+      return route.abort()
+    })
     page.on('request', request => {
       if (request.url() === origin + '/api/read/settings') settingsRequests++
     })
     await page.goto(origin)
     if (state.available) {
+      const connect = page.getByRole('button', { name: '连接本机 Orca', exact: true })
+      await connect.waitFor()
+      await page.getByRole('button', { name: '手动配对', exact: true }).click()
+      const back = page.getByRole('button', { name: '返回本机连接', exact: true })
+      await back.waitFor()
+      await page.getByRole('heading', { name: 'Connect to Orca', exact: true }).waitFor()
+      await page.getByLabel('Pairing URL or code', { exact: true }).waitFor()
+      assert.ok(await connect.isHidden())
+      assert.ok(await page.locator('.orca-frame').isHidden())
+      await back.click()
+      await connect.waitFor()
+      await page.getByRole('button', { name: '已有配对？', exact: true }).click()
+      await page.getByRole('button', { name: '使用已有连接', exact: true }).click()
       const frame = page.frameLocator('.orca-frame')
       await frame.locator('#web-runtime-pairing-code').waitFor({ timeout: 30000 })
-      await page.getByRole('button', { name: '连接本机 Orca', exact: true }).waitFor()
+      assert.ok(await connect.isHidden() && await back.isHidden())
+      assert.equal(pairRequests, 0)
       assert.equal(await page.locator('.orca-frame').getAttribute('src'), 'http://127.0.0.1:6768/web-index.html')
       assert.equal(await frame.locator('title').textContent(), 'Orca Web')
+      await page.locator('nav [data-plugin="agent"]').click()
+      await connect.waitFor()
+      await page.getByRole('button', { name: '手动配对', exact: true }).click()
+      await back.waitFor()
+      assert.ok(await page.locator('.orca-frame').isHidden())
+      await back.click()
+      assert.equal(pairRequests, 0)
     } else {
       await page.locator('.orca-actions:visible').waitFor()
     }

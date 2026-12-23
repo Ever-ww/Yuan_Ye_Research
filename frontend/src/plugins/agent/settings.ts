@@ -1,7 +1,7 @@
 import { agentRow, commandPriority, inspectEnvironment, type Report } from './diagnostics'
 import { mountService } from './manager'
 import { mountOrcaSkills } from '../../shared/orca-skills'
-import { serviceChanged, submitAction } from './service'
+import { desktopTimeout, serviceChanged, submitAction } from './service'
 import './settings.css'
 
 const scope = {
@@ -169,8 +169,8 @@ export function mount(container: HTMLElement) {
     opening = true
     updateButtons()
     note.hidden = false
-    note.textContent = '正在打开 Orca 桌面端…'
-    const error = await submitAction('desktop', AbortSignal.timeout(35000))
+    note.textContent = '正在检查本机服务并打开 Orca 桌面端…'
+    const error = await submitAction('desktop', AbortSignal.timeout(desktopTimeout))
     serviceChanged.dispatchEvent(new Event('change'))
     if (signal.aborted) return
     opening = false
