@@ -4,7 +4,7 @@ import { localOrca, noteCatalog, noteCommands, noteTurn } from './agent-orca.mjs
 import { validateImages } from '../orca/orca-images.cjs'
 import { createNoteCreation, identity } from './agent-creation.mjs'
 import { noteMcp } from './agent-mcp.mjs'
-import { enabledSkills } from './shared-skills.mjs'
+import { enabledSkills } from '../shared-skills.mjs'
 
 const base = '/api/note/agent'
 const errors = {

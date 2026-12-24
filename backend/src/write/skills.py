@@ -37,7 +37,6 @@ class PreviewFile(Choice):
 
 class Install(Choice):
     version: str
-    replace: str | None = None
 
 
 class Version(BaseModel):
@@ -334,40 +333,30 @@ def router(store):
     sources = {}
     scanned = set()
 
-    def remember(uid, source):
+    def remember(source):
         choices = source.choices()
         with store.lock:
-            if uid is not None:
-                store.root(uid)
             now = time.monotonic()
-            for key, (_, expiry, _) in list(sources.items()):
+            for key, (expiry, _) in list(sources.items()):
                 if expiry <= now:
                     sources.pop(key)
             if len(sources) >= 5:
                 sources.pop(next(iter(sources)))
             key = secrets.token_hex(20)
-            sources[key] = uid, now + 900, source
+            sources[key] = now + 900, source
         return {"token": key, "items": choices}
 
-    def get(uid, key):
+    def get(key):
         with store.lock:
-            if uid is not None:
-                store.root(uid)
             entry = sources.get(key)
-            if not entry or entry[0] != uid or entry[1] <= time.monotonic():
+            if not entry or entry[0] <= time.monotonic():
                 raise HTTPException(409, "技能预览已过期，请重新读取。")
-            return entry[2]
+            return entry[1]
 
     @routes.get("")
     def installed(uid: str):
         with store.lock:
             return catalog(store, uid)
-
-    @routes.get("/library")
-    def library(uid: str):
-        with store.lock:
-            store.root(uid)
-            return global_library()
 
     @library_routes.get("")
     def global_library():
@@ -381,20 +370,11 @@ def router(store):
 
     @library_routes.post("/github")
     def global_github(info: Repo):
-        return remember(None, Source.github(info.url, info.branch))
+        return remember(Source.github(info.url, info.branch))
 
     @library_routes.post("/upload")
     def global_upload(file: UploadFile):
-        return remember(None, Source.upload(file.filename or "", file.file.read(MAX_SIZE + 1)))
-
-    @routes.post("/github")
-    def github(uid: str, info: Repo):
-        store.root(uid)
-        return remember(uid, Source.github(info.url, info.branch))
-
-    @routes.post("/upload")
-    def upload(uid: str, file: UploadFile):
-        return remember(uid, Source.upload(file.filename or "", file.file.read(MAX_SIZE + 1)))
+        return remember(Source.upload(file.filename or "", file.file.read(MAX_SIZE + 1)))
 
     def inspect(src, path):
         if src.repo:
@@ -414,18 +394,14 @@ def router(store):
                 return dict(info, origin=src.origin, branch=src.branch), files
         return src.preview(path), None
 
-    @routes.post("/preview")
-    def preview(uid: str, choice: Choice):
-        return inspect(get(uid, choice.token), choice.path)[0]
-
     @library_routes.post("/preview")
     def global_preview(choice: Choice):
-        return inspect(get(None, choice.token), choice.path)[0]
+        return inspect(get(choice.token), choice.path)[0]
 
     @library_routes.post("/file")
     def preview_file(choice: PreviewFile):
         """Only expose files owned by this skill in the current import session."""
-        source = get(None, choice.token)
+        source = get(choice.token)
         files = source.package_map(choice.path)
         require(choice.file in files, "文件不属于当前技能。")
         path = files[choice.file]
@@ -437,8 +413,8 @@ def router(store):
             text = None
         return {"binary": text is None, "text": text or "", "size": len(data)}
 
-    def selected(uid, choice):
-        src = get(uid, choice.token)
+    def selected(choice):
+        src = get(choice.token)
         info, cached = inspect(src, choice.path)
         require(choice.version == info["version"], "预览发生变化，请重新确认。")
         require(src.tree[choice.path][1] <= MAX_INSTRUCTIONS,
@@ -451,7 +427,7 @@ def router(store):
 
     @library_routes.post("/install")
     def global_install(choice: Install):
-        info, files = selected(None, choice)
+        info, files = selected(choice)
         skill_library.save(store, info, files)
         return {"name": info["name"]}
 
@@ -459,11 +435,6 @@ def router(store):
     def global_remove(choice: Version):
         uninstall(store, safe_name(choice.name), choice.version)
         return {"ok": True}
-
-    @routes.post("/install")
-    def install(uid: str, choice: Install):
-        info, files = selected(uid, choice)
-        return apply(uid, info, files, choice.replace)
 
     @routes.post("/reuse")
     def reuse(uid: str, choice: Reuse):
@@ -487,27 +458,25 @@ def router(store):
                 info["sha256"][path] = hashlib.sha256(content).hexdigest()
             new_info = Path(tmp) / "meta"
             new_info.write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
-            with store.lock, shared_skills.guard(store):
-                active, inactive, meta = dirs(store, uid)
-                prior = next((i for i in catalog(store, uid, internal=True) if i["name"] == name), None)
-                if (prior and prior["version"] != replace) or (not prior and replace):
-                    raise HTTPException(409, "同名技能已变更，请重新查看并确认替换。")
-                base = inactive if prior and not prior["enabled"] else active
-                target = child(base, name)
-                if bool(prior) != target.exists() or child(active if base == inactive else inactive, name).exists():
-                    raise HTTPException(409, "技能目录与记录不一致，已保留原文件。")
-                base.mkdir(parents=True, exist_ok=True)
-                meta.mkdir(parents=True, exist_ok=True)
-                if prior:
-                    keep_legacy(store, target, prior)
-                with preserve(target, prior, meta.parent):
-                    skill_library.save(store, info, files)
-                    stage.rename(target)
-                    try:
-                        new_info.replace(child(meta, name + ".json"))
-                    except Exception:
-                        target.rename(stage)
-                        raise
+            active, inactive, meta = dirs(store, uid)
+            prior = next((i for i in catalog(store, uid, internal=True) if i["name"] == name), None)
+            if (prior and prior["version"] != replace) or (not prior and replace):
+                raise HTTPException(409, "同名技能已变更，请重新查看并确认替换。")
+            base = inactive if prior and not prior["enabled"] else active
+            target = child(base, name)
+            if bool(prior) != target.exists() or child(active if base == inactive else inactive, name).exists():
+                raise HTTPException(409, "技能目录与记录不一致，已保留原文件。")
+            base.mkdir(parents=True, exist_ok=True)
+            meta.mkdir(parents=True, exist_ok=True)
+            if prior:
+                keep_legacy(store, target, prior)
+            with preserve(target, prior, meta.parent):
+                stage.rename(target)
+                try:
+                    new_info.replace(child(meta, name + ".json"))
+                except Exception:
+                    target.rename(stage)
+                    raise
         return {"name": name}
 
     @routes.post("/manage")

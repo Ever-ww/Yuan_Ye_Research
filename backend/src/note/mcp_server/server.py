@@ -199,17 +199,6 @@ class MCPServer:
         
         return True, ""
     
-    def _format_response(self, response: APIResponse) -> str:
-        """Format API response as readable text."""
-        if not response.success:
-            return f"Error: {response.error}"
-        
-        if response.data is None:
-            return "Success (no data)"
-        
-        # Pretty print JSON
-        return json.dumps(response.data, indent=2, ensure_ascii=False)
-    
     def _tool_search_notes(self, args: dict) -> str:
         """Search notes by query."""
         query = args.get("query", "").strip()

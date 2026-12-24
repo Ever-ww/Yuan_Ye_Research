@@ -127,12 +127,22 @@ test('插件开关联动独立后台，保护原页面和共享 Orca', {
         })
         if (url.pathname === '/api/write/projects/test/file') return route.fulfill({contentType: 'text/plain', body: 'Example text'})
         if (url.pathname === '/api/write/projects/test/build') return json({ok: false, hasPdf: false, issues: []})
+        if (url.pathname === '/api/write/projects/test/conversations') {
+          assert.equal(url.searchParams.get('botId'), 'writer')
+          return json([{id: 'default', title: '新对话'}])
+        }
+        if (url.pathname === '/api/write/projects/test/assistant/previous') {
+          assert.equal(url.searchParams.get('botId'), 'writer')
+          assert.equal(url.searchParams.get('conversationId'), 'default')
+          return json({available: false})
+        }
+        if (url.pathname === '/api/write/projects/test/messages') assert.equal(url.searchParams.get('conversationId'), 'default')
         if (url.pathname === '/api/write/projects/test/messages' || url.pathname === '/api/write/projects/test/citations') {
           return json([])
         }
         if (url.pathname === '/api/write/assistant') return json({
           bots: [{id: 'writer', name: '小编', agent: 'codex', model: 'demo'}],
-          connected: states.write.live, turnControl: true, hint: '', purpose: '论文助手',
+          connected: states.write.live, hint: '', purpose: '论文助手',
         })
         const file = files.get(url.pathname === '/' ? '/index.html' : url.pathname)
         if (file) return route.fulfill({

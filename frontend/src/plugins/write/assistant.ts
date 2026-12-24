@@ -65,7 +65,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     mode: ReturnType<Hooks['mode']>
     path: string
     botId: string
-    conversationId?: string
+    conversationId: string
     fix?: BuildResult
     selection: ReturnType<typeof options.selection>
   }
@@ -80,7 +80,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     const messagesUI = messageList(transcript, log, {
       main: () => hooks.project().main,
       showBuild: hooks.showBuild,
-      supported: () => !!status?.conversations && !!status.messageActions,
+      supported: () => !!target,
       reply: selectReply, fork,
     })
     const progress = el('span', 'wa-state')
@@ -237,14 +237,14 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     else if (!prompts.root.parentNode) pending.before(prompts.root)
     prompts.suspend(!turn || turn.phase !== 'waiting' || !!turn.stopping || !!turn.reconnecting || !!turn.steering)
     turn?.feedback?.connection(!!status?.connected, !!status?.pendingDisconnect, live.disabled)
-    notice.hidden = !target || !status?.nativeWorkspace || get('writer-workspace-notice', false)
+    notice.hidden = !target || get('writer-workspace-notice', false)
     refreshActions()
     quoted.hidden = !ref
     cancel.hidden = !visible || visible.phase === 'finishing'
     cancel.disabled = !!turn?.stopping
     const enqueue = !!turn || !!queue.length
     input.placeholder = !enqueue ? '输入写作要求，或选中文字后点击「引用」…'
-      : status?.turnControl && visible?.phase === 'waiting' && !visible.stopping && !visible.blocked ? '按 Enter 排队，点 Steer 补充当前任务…'
+      : visible?.phase === 'waiting' && !visible.stopping && !visible.blocked ? '按 Enter 排队，点 Steer 补充当前任务…'
       : '按 Enter 加入队列…'
     send.title = enqueue ? '加入队列' : '发送写作要求'
     send.setAttribute('aria-label', send.title)
@@ -321,7 +321,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     if (owner === view) owner.transcript.scrollTop = owner.transcript.scrollHeight
   }
 
-  function selectThread(id?: string) {
+  function selectThread(id: string) {
     if (threads.get(id) === view) return
     view.draft = draft()
     if (view.transcript.clientHeight) view.scrollTop = view.transcript.scrollTop
@@ -345,7 +345,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     target = writerBot(status)
     options.load(target, status?.agents ?? [])
     if (!target) {
-      await conversations.load('', false)
+      await conversations.load('')
       const {intro, progress, messagesUI} = view
       messagesUI.clear()
       intro.hidden = false
@@ -356,7 +356,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
       return
     }
     if (!options.ready()) notify('之前的写作配置已不可用，请重新选择 Harness、模型和思考强度。')
-    await conversations.load(target.id, !!status?.conversations, hasAnyDraft)
+    await conversations.load(target.id, hasAnyDraft)
     if (signal.aborted || generation !== seq) return
     // The composer stays usable during detection. Re-check after the list
     // request so text typed during the round trip stays on the original chat.
@@ -367,7 +367,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
   async function showMessages(seq: number, reload = false) {
     if (!target) return
     const selected = conversations.selected()
-    if (status?.conversations && !selected) throw Error('请选择本项目的对话。')
+    if (!selected) throw Error('请选择本项目的对话。')
     selectThread(selected)
     const owner = view
     const { messagesUI, progress, intro } = owner
@@ -377,8 +377,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     messagesUI.clear()
     intro.hidden = false
     intro.replaceChildren(el('p','','正在读取项目对话…'))
-    const query = new URLSearchParams({botId:target.id})
-    if (selected) query.set('conversationId',selected)
+    const query = new URLSearchParams({botId:target.id, conversationId:selected})
     const messages = await api<Message[]>(projectPath + '/messages?' + query,undefined,'GET',signal).catch(error=>{
       if (generation === seq) intro.replaceChildren(el('p','','读取失败，请重新检测小编。'))
       throw error
@@ -390,7 +389,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     owner.historyReady = true
     bottom(owner)
     update()
-    if (status?.previousReply && selected) run(() => offerRecovery(owner, query))
+    run(() => offerRecovery(owner, query))
   }
   async function offerRecovery(owner: Thread, query: URLSearchParams) {
     const {intro, log} = owner
@@ -582,9 +581,8 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
       }
       const steer = button('Steer', undefined, () => supplement(item))
       steer.hidden = !active
-      steer.disabled = !status?.turnControl || active?.phase !== 'waiting' || !!active.stopping || !!active.steering || !!active.blocked || !!item.reference || !!item.reply || !!item.images?.length || !!slash(item.instruction) || !!active.rich
-      steer.title = !status?.turnControl ? '重启 YY 加载新版 Write 后即可使用 Steer'
-        : active?.rich || item.images?.length || slash(item.instruction) ? '图片和命令按队列单独发送'
+      steer.disabled = active?.phase !== 'waiting' || !!active.stopping || !!active.steering || !!active.blocked || !!item.reference || !!item.reply || !!item.images?.length || !!slash(item.instruction) || !!active.rich
+      steer.title = active?.rich || item.images?.length || slash(item.instruction) ? '图片和命令按队列单独发送'
         : item.reference || item.reply ? '含引用的要求需单独发送' : '立即补充到当前任务'
       const modify = button('编辑要求', Pencil, () => edit(item))
       modify.disabled = !!editing
@@ -606,7 +604,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     progress.textContent = '正在停止…'
     if (active.phase !== 'waiting') return
     try {
-      const body = status?.turnControl ? {turnId: active.turnId} : {}
+      const body = {turnId: active.turnId}
       const result = await api<{stopped:boolean}>(projectPath + '/assistant/stop', body, 'POST', signal)
       if (!result.stopped) throw Error('任务尚未确认停止，请稍后核对。')
     } catch (e) {
@@ -647,10 +645,6 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     if (!target || !options.ready() || switching || !view.historyReady || checkingBots || connecting)
       return notify('请先连接小编，确认当前项目的写作对话。')
     if (turn || hasDraft()) return notify('请先完成当前任务，发送或清空草稿和队列。')
-    if (!status?.nativeWorkspace && !status?.buildFeedback) {
-      prompt('请检查并修复以下 LaTeX 编译问题，保留论文内容。\n' + data.log.slice(-4200))
-      return
-    }
     run(() => submit(data))
   }
 
@@ -668,7 +662,6 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     const clear = () => { input.value = ''; updateSend() }
     if (chooseOption(options.root, name, argument)) { clear(); return true }
     if (name === 'new' || name === 'clear') {
-      if (!status?.conversations) throw Error('当前服务不支持新对话。')
       clear()
       run(async () => { await conversations.fresh() })
     } else if (name === 'skills') {
@@ -702,7 +695,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     const instruction = fix ? '请编译当前项目，检查日志并修复错误，保留论文内容。重新编译验证并说明结果。'
       : input.value.trim() || (images.length ? '请分析这些图片。' : '')
     if (!target || !options.ready() || connecting || checkingBots || switching ||
-        !view.historyReady || !instruction || signal.aborted || composer.busy()) return
+        !view.historyReady || !view.id || !instruction || signal.aborted || composer.busy()) return
     if (!fix && command(instruction)) return
     if (!view.queue.length && turn?.thread !== view) view.paused = false
     view.queue.push({order: ++order, instruction, reference: ref, reply, mode: hooks.mode(), botId: target.id, fix,
@@ -741,13 +734,12 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
         const task = owner.queue[0]
         if (task.botId !== target?.id || task.conversationId !== owner.id)
           throw Error('小编或对话已变更，请核对原来的对话后继续。')
-        if (task.reply && !status?.messageActions) throw Error('当前服务暂不支持回复，请恢复原服务后继续。')
         turn = {thread: owner, instruction: task.instruction, turnId: crypto.randomUUID(), phase: 'preparing',
           rich: !!task.images?.length || !!slash(task.instruction)}
         owner.queue.shift()
         await cycle(task, turn)
         turn = undefined
-        if (owner.paused && status?.previousReply && owner.id && !signal.aborted) {
+        if (owner.paused && owner.id && !signal.aborted) {
           const query = new URLSearchParams({botId: task.botId, conversationId:owner.id})
           const stopped = owner
           run(() => offerRecovery(stopped, query))
@@ -825,12 +817,9 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
       const before = hooks.project().revision
       submittedRevision = before
       const repairId = feedback?.revision === before ? feedback.repairId : undefined
-      // Older running Write services reject unknown fields. Keep queue
-      // operations local until the server advertises per-turn controls.
       const {reply: replyingTo, ...payload} = task
       const body = {...payload, replyTo: replyingTo?.id, revision:before, repairId,
-        engine: status?.nativeWorkspace ? hooks.engine() : undefined,
-        turnId:status?.turnControl ? active.turnId : undefined, skills}
+        engine: hooks.engine(), turnId: active.turnId, skills}
       log.querySelector('.wa-earlier')?.remove()
       active.user = entry(owner, 'user',task.instruction,undefined,replyingTo)
       if (task.images?.length) active.user.before(imageStrip(task.images))
@@ -844,7 +833,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
       const follows = () => transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 36
       const result = await writerReply<Reply>({
         url:projectPath+'/assistant',body,signal,
-        canRecover:()=>!!status?.turnRecovery && !!body.turnId && !active.stopping,
+        canRecover:()=>!active.stopping,
         reconnecting:()=>{
           if (active.stopping) return
           active.reconnecting = true
@@ -883,7 +872,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
       answer.textContent = result.text
       messagesUI.tools(active.user, 'user', result.userMessage)
       messagesUI.tools(answer, 'assistant', result.assistantMessage, result.revision)
-      conversations.sent(task.instruction, owner.id)
+      conversations.sent(task.instruction, task.conversationId)
       const start = result.before || result.assistantMessage?.before || before
       changed(owner, answer, {...result,before:start,changes:result.changes ?? result.assistantMessage?.changes})
       if (!transcript.clientHeight) owner.scrollTop = Infinity

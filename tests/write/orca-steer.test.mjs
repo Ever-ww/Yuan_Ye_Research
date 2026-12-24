@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
-import { WriterControl } from '../../backend/src/write/orca-steer.cjs'
+import { TurnControl } from '../../backend/src/orca/orca-steer.cjs'
 import { submit } from '../../backend/src/orca/bot.cjs'
 import { writer } from '../../backend/src/write/orca-writer.cjs'
 import { projectHandlers } from './orca-workspace.cjs'
@@ -61,7 +61,7 @@ function fixture(steering = 'inject') {
     launchProject: (target,launch)=>transport.call('agent.launch',{...launch,target,presentation:'background'}),
     optionEnvelope:(sessionId,fence,fields,method)=>({sessionId,fence,fields,method})}
   const record = chat => records.push(chat)
-  const control = new WriterControl(transport,signal.signal,frame => {
+  const control = new TurnControl(transport,signal.signal,frame => {
     frames.push(frame)
     if ('ready' in frame) ready.resolve(frame.ready)
   },record)
@@ -192,8 +192,7 @@ test('a lost steer wait rechecks that receipt, and read-only recovery requires t
   const result = await original
   assert.equal(lost,true)
   assert.equal(result.text,'已按要求修改')
-  f.handlers['bots.chats'] = () => ({chats:[{id:'project',home:false}]})
-  const recover = () => writer(f.transport,{op:'recover',botId:bot.id,paperChat})
+  const recover = () => writer(f.transport,{op:'recover',botId:bot.id,paperChat,cwd:process.cwd()})
   assert.deepEqual(await recover(),{...result,additions:['保留公式','检查引用\n不要删除']})
   f.entries[1].text = '其他人的要求'
   await assert.rejects(recover(),/steer/)
@@ -301,7 +300,7 @@ test('The actual writer subprocess accepts one private control line while agent.
     await writeFile(join(agents,'agent-launch-request.js'),
       "exports.callAgentLaunch = (client, launch, request) => client.call('agent.launch', {...request,...launch})")
     await writeFile(join(runtime,'client.js'),[
-      "const {WriterControl} = require("+JSON.stringify(join(process.cwd(),'backend/src/write/orca-steer.cjs'))+")",
+      "const {TurnControl} = require("+JSON.stringify(join(process.cwd(),'backend/src/orca/orca-steer.cjs'))+")",
       'const bot = '+JSON.stringify(bot),
       projectHandlers.toString(),
       fixture.toString(),

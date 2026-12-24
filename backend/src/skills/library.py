@@ -63,15 +63,15 @@ class LocalFile(Version):
     file: str = Field(max_length=300)
 
 
-class Note(Version):
+class BindingTarget(Version):
     enabled: StrictBool
 
 
-class Binding(Note):
+class Binding(BindingTarget):
     consumer: Literal["note", "translate", "explain", "finder"]
 
 
-class OrcaBinding(Note):
+class OrcaBinding(BindingTarget):
     target: str = Field(pattern="^orca:[a-f0-9]{64}$")
 
 
@@ -118,8 +118,7 @@ def inspect_risks(info):
 
 
 def _view(info, consumers=()):
-    return dict(info, consumers=list(consumers), noteEnabled="Note · 小记" in consumers,
-                warnings=inspect_risks(info))
+    return dict(info, consumers=list(consumers), warnings=inspect_risks(info))
 
 
 def _catalog_paths(index: Index, uid, repo, commit):
@@ -403,12 +402,6 @@ def router(data: Path, index: Index | None = None):
             if consumers:
                 raise HTTPException(409, "、".join(consumers) + " 仍关联此版本，请先关闭对应技能或在 Write 中管理项目副本。")
             skill_library.remove(store, safe_name(body.name), body.version)
-        return {"ok": True}
-
-    @routes.post("/note")
-    def note(body: Note):
-        from .library_note import change
-        change(store, safe_name(body.name), body.version, body.enabled)
         return {"ok": True}
 
     return routes

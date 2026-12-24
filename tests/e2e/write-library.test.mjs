@@ -168,6 +168,9 @@ test('Write 仅隔离待恢复项目，其他标签照常还原，按项目重�
     if (req.method() === 'GET' && path === '/api/write/assistant') {
       return route.fulfill({json: { bots: [], connected: false, hint: '', purpose: '论文助手' }})
     }
+    if (req.method() === 'GET' && path === '/api/write/compilers') {
+      return route.fulfill({json: {engines: ['pdflatex'], synctex: false, tinytex: {state: 'ready'}}})
+    }
     if (req.method() === 'GET' && path === '/normal/build') return route.fulfill({json: {ok:false, hasPdf:false, issues:[]}})
     if (req.method() === 'GET' && path === '/normal/sync') return route.fulfill({json: {project:normal, taskActive:false}})
     if (req.method() === 'GET' && path.endsWith('/files')) {

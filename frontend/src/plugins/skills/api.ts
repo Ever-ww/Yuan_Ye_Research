@@ -20,7 +20,7 @@ export type Settings = { topics: string[]; keywords: string[]; autoSync: boolean
 export type Progress = { running: boolean; done: number; total: number; found: number; message: string
   errors: string[]; lastSync?: string; nextRetry?: string; tokenRequired?: boolean; shared?: boolean }
 export type Installed = SkillLicense & { name: string; origin: string; path: string; branch: string; version: string; commit?: string; bindings?: string[]
-  files: string[]; text: string; consumers: string[]; warnings: string[]; noteEnabled: boolean; installed?: boolean }
+  files: string[]; text: string; consumers: string[]; warnings: string[]; installed?: boolean }
 export type Library = { directory: string; items: Installed[] }
 export const categories = ['文献检索','论文阅读','论文写作','科研绘图','数据分析','统计分析','数学推导','实验设计',
   '代码实现','机器学习','深度学习','同行评审','论文修订','LaTeX 排版','引用管理','知识管理','科研自动化','其他']

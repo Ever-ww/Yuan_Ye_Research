@@ -76,7 +76,7 @@ class ChatImage(BaseModel):
 
 class Ask(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    turnId: TurnId | None = None
+    turnId: TurnId
     conversationId: str = Field(default="default", pattern=r"^(?:default|[0-9a-f]{32})$")
     replyTo: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     revision: str = Field(min_length=1, max_length=128)

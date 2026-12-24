@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +9,7 @@ import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 import { returningUser } from '../fixtures/returning-user.mjs'
 
-test('桌面端和网页共用服务，打开窗口不关闭原会话，首次配对限定此电脑', { timeout: 60000 }, async t => {
+test('桌面端和网页共用服务，确认有效后才切换并配对，异常响应不打开手动配对', { timeout: 60000 }, async t => {
   // Serve only the frontend. Never load the workspace middleware or contact a real Orca instance.
   const cache = await mkdtempDisposable(join(tmpdir(), 'yy-agent-desktop-'))
   t.after(() => cache.remove())
@@ -36,6 +37,12 @@ test('桌面端和网页共用服务，打开窗口不关闭原会话，首次�
   const offline = { ...online, available: false, running: false }
   let state = { ...online, available: false }
   const launch = Promise.withResolvers()
+  const switched = Promise.withResolvers()
+  let invalidResponse
+  let confirmId
+  let rejectSwitch = true
+  let failStart = false
+  let switching = false
   let denyLaunch = true
   let failWindow = false
   page.on('pageerror', error => errors.push(error.message))
@@ -54,15 +61,31 @@ test('桌面端和网页共用服务，打开窗口不关闭原会话，首次�
         return route.fulfill({ json: { state: 'idle', busy: false, live: false } })
       }
       if (pathname !== '/api/orca/status') return route.fulfill({ json: [] })
+      if (switching) errors.push('status poll during switch')
       return route.fulfill(state ? { json: state } : { status: 503, json: { error: '暂时不可用' } })
     }
     const headers = req.headers()
     calls.push([pathname, headers['x-yy-instance']])
     if (req.method() !== 'POST' || headers.origin !== origin || headers['x-yy-action'] !== '1' ||
         search || req.postData() !== null) errors.push('unexpected command: ' + pathname)
-    if (pathname === '/api/orca/pair') return route.fulfill({
-      status: 409, json: { code: 'desktop-running', error: '示例' },
-    })
+    if (pathname === '/api/orca/switch-and-pair') {
+      if (!confirmId || confirmId !== headers['x-yy-confirmation']) errors.push('missing or stale switch confirmation')
+      if (rejectSwitch) return route.fulfill({ status: 409, json: { error: '模拟桌面端拒绝退出' } })
+      if (failStart) {
+        state = offline
+        return route.fulfill({ status: 503, json: { error: '模拟切换后启动失败' } })
+      }
+      switching = true
+      await switched.promise
+      switching = false
+      return route.fulfill({ json: { ok: true, pairing: 'orca://pair?code=mockDesktopOffer' } })
+    }
+    if ('x-yy-confirmation' in headers) errors.push('unexpected switch confirmation')
+    if (pathname === '/api/orca/pair') {
+      if (invalidResponse) return route.fulfill(invalidResponse)
+      confirmId = randomUUID()
+      return route.fulfill({ status: 409, json: { code: 'desktop-running', confirmId, error: '示例' } })
+    }
     if (pathname !== '/api/orca/desktop') return route.abort()
     if (denyLaunch) return route.fulfill({ status: 409, json: { error: '模拟启动失败' } })
     await launch.promise
@@ -103,24 +126,29 @@ test('桌面端和网页共用服务，打开窗口不关闭原会话，首次�
   await poll()
   assert.deepEqual(calls, [])
   await page.locator('nav [data-plugin="agent"]').click()
-  await connect.click()
-  const back = button('返回本机连接')
-  await back.waitFor()
-  await page.getByText(/共享此电脑.*此电脑.*创建链接/).waitFor()
-  assert.ok(await frame.isHidden())
+  const change = button('一键切换到后台')
   const field = page.getByLabel('Pairing URL or code')
-  const external = Buffer.from(JSON.stringify({ v:2, scope:'runtime', endpoint:'wss://example.invalid',
-    deviceToken:'mock', publicKeyB64:'mock' })).toString('base64url')
-  await field.fill(external)
-  await button('Connect').click()
-  await page.getByRole('alert').filter({hasText:'127.0.0.1:6768'}).waitFor()
-  await back.click()
+  const pair = ['/api/orca/pair', undefined]
+  for (const response of [
+    { status: 409, json: { code: 'desktop-running', error: '请创建链接' } },
+    { status: 409, json: { code: 'desktop-running', confirmId: 'bad-id' } },
+    { status: 404, body: 'Not found' },
+    { status: 200, json: { ok: true, pairing: 'invalid' } },
+    { status: 200, json: { code: 'desktop-running', ok: true, pairing: 'orca://pair?code=mockDesktopOffer' } },
+  ]) {
+    invalidResponse = response
+    await connect.click()
+    await page.getByRole('alert').filter({ hasText: '无法确认 Orca 的连接状态' }).waitFor()
+    assert.ok(await connect.isEnabled() && await button('手动配对').isVisible())
+    assert.ok(await change.isHidden() && await field.isHidden() && await frame.isHidden())
+    assert.deepEqual(calls.splice(0), [pair])
+  }
+  invalidResponse = undefined
   await button('返回工作区').click()
   assert.equal(await draft.inputValue(), 'draft')
   assert.equal(frameLoads, 1)
-  const pair = ['/api/orca/pair', undefined]
   const desktop = ['/api/orca/desktop', undefined]
-  assert.deepEqual(calls, [pair])
+  assert.deepEqual(calls, [])
 
   state = offline
   await page.setViewportSize({ width: 320, height: 568 })
@@ -132,7 +160,7 @@ test('桌面端和网页共用服务，打开窗口不关闭原会话，首次�
   await page.getByText(/两个界面共用同一个 Orca/).waitFor()
   assert.ok(await page.locator('.orca-status-card').evaluate(el => el.scrollWidth <= el.clientWidth))
   await start.evaluate(button => button.click())
-  assert.deepEqual(calls, [pair])
+  assert.deepEqual(calls, [])
   await start.click()
   await page.getByText('模拟启动失败').waitFor()
   assert.ok(await both.isChecked())
@@ -146,7 +174,7 @@ test('桌面端和网页共用服务，打开窗口不关闭原会话，首次�
     launch.resolve()
   }
   await connect.waitFor()
-  assert.deepEqual(calls, [pair, desktop, desktop])
+  assert.deepEqual(calls, [desktop, desktop])
   state = offline
   failWindow = true
   await poll()
@@ -157,6 +185,72 @@ test('桌面端和网页共用服务，打开窗口不关闭原会话，首次�
   await page.getByText('模拟窗口打开失败').waitFor()
   await button('继续使用网页版').click()
   await connect.waitFor()
-  assert.deepEqual(calls, [pair, desktop, desktop, desktop])
+  assert.deepEqual(calls, [desktop, desktop, desktop])
+  calls.length = 0
+  const cancel = button('取消')
+  const switchAndPair = ['/api/orca/switch-and-pair', undefined]
+  const noLeak = async () => {
+    const state = await page.evaluate(() => JSON.stringify([
+      document.documentElement.outerHTML, localStorage, sessionStorage, history.state,
+      location.href, performance.getEntriesByType('resource').map(entry => entry.name),
+    ]))
+    assert.ok(!state.includes(confirmId) && !state.includes('mockDesktopOffer'))
+  }
+  await connect.click()
+  await heading('检测到 Orca 桌面端正在运行')
+  await change.waitFor()
+  assert.ok(await field.isHidden())
+  assert.ok(await cancel.evaluate(el => document.activeElement === el))
+  const card = page.getByRole('region', { name: '本机配对' })
+  assert.match(await card.innerText(), /关闭桌面端.*自动.*配对.*中断.*保存/)
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await noLeak()
+  await change.evaluate(el => el.click())
+  await cancel.click()
+  await connect.waitFor()
+  await connect.click()
+  await change.waitFor()
+  await page.keyboard.press('Escape')
+  await connect.waitFor()
+  assert.deepEqual(calls, [pair, pair])
+  await connect.click()
+  await change.click()
+  await card.getByRole('alert').filter({ hasText: '模拟桌面端拒绝退出' }).waitFor()
+  assert.ok(await connect.isEnabled() && await change.isHidden())
+  assert.deepEqual(calls, [pair, pair, pair, switchAndPair])
+  await noLeak()
+  rejectSwitch = false
+  failStart = true
+  await connect.click()
+  await change.click()
+  await start.waitFor()
+  await page.locator('.orca-status-card').getByRole('alert').filter({ hasText: '模拟切换后启动失败' }).waitFor()
+  assert.deepEqual(calls, [pair, pair, pair, switchAndPair, pair, switchAndPair])
+  failStart = false
+  state = online
+  await poll()
+  await connect.waitFor()
+  calls.length = 0
+  await page.setViewportSize({ width: 1080, height: 660 })
+  await connect.click()
+  try {
+    const request = page.waitForRequest('**/api/orca/switch-and-pair')
+    await change.click()
+    await request
+    const waiting = button('正在切换并配对…')
+    await waiting.waitFor()
+    // A desktop window closing can re-focus the browser while the port is unavailable.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    assert.ok(await waiting.isDisabled())
+    assert.ok(await change.isHidden() && await cancel.isHidden() && await field.isHidden())
+    await noLeak()
+  } finally {
+    switched.resolve()
+  }
+  await draft.waitFor()
+  assert.equal(await draft.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('pairing')),
+    'orca://pair?code=mockDesktopOffer')
+  assert.deepEqual(calls, [pair, switchAndPair])
+  await noLeak()
   assert.deepEqual(errors, [])
 })

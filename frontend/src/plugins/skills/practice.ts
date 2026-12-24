@@ -26,7 +26,7 @@ const members:Installed[] = [
   files:name==='line-plot'?['SKILL.md','scripts/plot.py']:['SKILL.md'],
   text:['---','name: '+name,'description: '+description,'---','',description,
     name==='line-plot'?'\n1. 检查 CSV 的列名、单位和缺失值。\n2. 确认输入文件和输出目录。\n3. 运行 scripts/plot.py 并保留原始数据。':''].join('\n'),
-  warnings:[], consumers:[], noteEnabled:false, license:'MIT',
+  warnings:[], consumers:[], bindings:[], license:'MIT',
 }))
 const script = [
   '# 示例脚本 · 仅供预览','import pandas as pd','import matplotlib.pyplot as plt','',

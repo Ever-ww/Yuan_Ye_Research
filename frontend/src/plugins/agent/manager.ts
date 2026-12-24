@@ -4,6 +4,7 @@ import { openPlugin, type PluginLifecycle } from '../contract'
 import './manager.css'
 
 const progress = {
+  'switch-and-pair': '正在切换后台并配对',
   start: '启动中', stop: '停止中', restart: '重启中', download: '下载中', install: '安装中', desktop: '正在打开桌面端',
 }
 type Command = 'start' | 'stop' | 'restart'
@@ -87,7 +88,7 @@ export function mountService(container: HTMLElement, onChange?: (state?: OrcaSta
     button('hide').hidden = !commit
     const label = action === 'restart' ? '重启' : '停止'
     warning.textContent = commit
-      ? '停止 Orca 会中断 Agent 任务和 Read、Write 的 Bot 连接。选「仅隐藏」可保留后台。'
+      ? '停止 Orca 会中断 Agent 任务和其他插件的 Bot 连接。选「仅隐藏」可保留后台。'
       : label + '将直接结束 Orca 后台进程，断开连接并可能中断任务。请先保存工作。'
     confirm.textContent = commit ? '停用并停止' : '确认' + label
     actions.hidden = true

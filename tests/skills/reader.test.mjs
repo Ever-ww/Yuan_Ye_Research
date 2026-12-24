@@ -111,7 +111,7 @@ test('Skills 实际目录、详情安全渲染、流式选段和全文缓存，�
     if (path==='/api/skills/library/install') { installs.push(req.postDataJSON().path); return json({ok:true}) }
     if (path==='/api/skills/library' && installs.length>=3) return json({directory:'test-library',
       items:members.map((member,i)=>({...preview(member.path),origin:'https://github.com/'+group.repo,
-        version:String(i+1).repeat(64),consumers:[],noteEnabled:false}))})
+        version:String(i+1).repeat(64),consumers:[],bindings:[]}))})
     if (path==='/api/skills/catalog' && url.searchParams.get('q')==='search-not-for-translation') {
       return json({items:[{...skill,scope:'full',repoDescription:'Draw editable figures.'},
         {...skill,scope:'full',repo:'example/second',repoDescription:'已是中文。'}],total:2,size:12,page:1})

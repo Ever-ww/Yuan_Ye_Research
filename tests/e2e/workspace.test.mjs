@@ -91,6 +91,10 @@ test('发布插件的发现、保活、卸载和离线恢复', { timeout: 90000 
       assert.equal(await page.locator('iframe').count(), 0)
       available = true
       await recheck.click()
+      await page.getByRole('button', { name: '连接本机 Orca', exact: true }).waitFor()
+      await page.getByRole('button', { name: '已有配对？', exact: true }).click()
+      await page.getByLabel('下次直接进入工作区').check()
+      await page.getByRole('button', { name: '使用已有连接', exact: true }).click()
       await page.frameLocator('iframe').getByRole('heading', { name: 'Orca Web' }).waitFor()
       const frame = page.locator('iframe')
       assert.equal(await frame.getAttribute('src'), agentOrigin + '/web-index.html')

@@ -65,7 +65,7 @@ test('Write 区分未确认状态和已核实无文件更改的失败任务', as
   })
   assert.deepEqual(calls,[url,url])
 })
-test('Write 主动停止或旧服务不自动恢复', async t => {
+test('Write 主动停止后不自动恢复', async t => {
   const {calls,read} = fixture(t,[stream({delta:'预览'})],false)
   await assert.rejects(read,/连接中断/)
   assert.deepEqual(calls,[url])

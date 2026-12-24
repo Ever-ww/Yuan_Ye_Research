@@ -29,7 +29,7 @@ function readOffer(input: string) {
     if (!['ws:', 'wss:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) return
     if (offer.scope === 'mobile') return { error: '这是移动端配对码，请使用 Orca 的浏览器访问链接。' }
     const safeCode = code.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-    return { pairing: 'orca://pair?code=' + safeCode, server: endpoint.origin, endpoint: offer.endpoint }
+    return { pairing: 'orca://pair?code=' + safeCode, server: endpoint.origin }
   } catch { return }
 }
 
@@ -39,7 +39,7 @@ export function manualPairing(handoff: (pairing: string) => void) {
   view.setAttribute('aria-label', '手动配对')
   view.hidden = true
   view.innerHTML = `
-    <form class="orca-pair-card" autocomplete="off">
+    <form class="orca-pair-card" data-guide="agent-manual" autocomplete="off">
       <header>
         <span class="orca-status-icon"></span>
         <h2 class="orca-status-title">Connect to Orca</h2>
@@ -62,9 +62,6 @@ export function manualPairing(handoff: (pairing: string) => void) {
     </form>`
   const form = view.querySelector('form')!
   const back = view.querySelector<HTMLButtonElement>('.orca-pair-back')!
-  const description = view.querySelector('header p')!
-  const defaultDescription = description.textContent
-  let desktop = false
   const input = view.querySelector<HTMLInputElement>('.orca-manual-code')!
   const clearButton = view.querySelector<HTMLButtonElement>('.orca-manual-clear')!
   const submit = view.querySelector<HTMLButtonElement>('[type=submit]')!
@@ -82,13 +79,6 @@ export function manualPairing(handoff: (pairing: string) => void) {
     submit.disabled = !input.value.trim()
     error.hidden = true
     input.removeAttribute('aria-invalid')
-  }
-  function setDesktop(enabled: boolean) {
-    desktop = enabled
-    description.textContent = enabled
-      ? '桌面端已在提供网页服务。请在 Orca 的「共享此电脑」中选择「此电脑」，点击「创建链接」，再把链接粘贴到下方。'
-      : defaultDescription
-    update()
   }
   function clear() {
     input.value = ''
@@ -113,14 +103,11 @@ export function manualPairing(handoff: (pairing: string) => void) {
     if (window.top !== window.self) return fail('请直接在浏览器中打开本机 YY 后配对。')
     const offer = readOffer(input.value)
     if (!offer?.pairing) return fail(offer?.error || '请粘贴完整的 Orca 浏览器链接、访问链接或配对码。')
-    if (desktop && offer.endpoint !== 'ws://127.0.0.1:6768') {
-      return fail('请选择「此电脑」，使用本机 127.0.0.1:6768 的配对链接。')
-    }
     try {
       handoff(offer.pairing)
     } catch {
       fail('无法打开 Orca，请检查本机服务后重试。')
     }
   }
-  return { view, clear, setDesktop, focus: () => back.focus() }
+  return { view, clear, focus: () => back.focus() }
 }

@@ -16,10 +16,6 @@ def digest(value):
 
 def register(store, uid, body, turn, resume):
     """Persist only fingerprints and the original time, never prompts or skills."""
-    if not body.turnId:
-        if resume:
-            raise HTTPException(422, "缺少原任务编号。")
-        return
     with history(store, uid) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS writer_requests (
             id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, started TEXT NOT NULL,
@@ -58,11 +54,7 @@ class Delivery:
     """One producer. Reopening the HTTP stream only adds a receiver."""
 
     def __init__(self, body):
-        # Preserve receipt compatibility with text turns recorded before attachments.
-        request = body.model_dump(mode="json")
-        if not request.get("images"):
-            request.pop("images", None)
-        self.fingerprint = digest(request)
+        self.fingerprint = digest(body.model_dump(mode="json"))
         self.listeners = set()
         self.attached = asyncio.Event()
         self.result = None

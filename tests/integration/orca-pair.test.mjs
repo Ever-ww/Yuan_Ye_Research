@@ -17,18 +17,22 @@ function offer(changes = {}) {
 }
 
 // All calls, including the local CLI and status checks, stay in memory.
-function fixture({ probe = async () => true, pair = async () => offer(), openDesktop } = {}) {
+function fixture({ probe = async () => true, pair = async () => offer(), openDesktop, closeDesktop, start,
+  identify = async () => null } = {}) {
   const calls = []
   const service = createOrcaService({
     probe, detect: async () => ({ installed: true, running: false, supported: true }),
-    identify: async () => null,
+    identify,
+    closeDesktop: async (...args) => { calls.push('close'); return closeDesktop(...args) },
+    stopOwned: async () => { calls.push('release') },
     openDesktop: openDesktop ?? (async () => { calls.push('desktop') }),
-    commands: { start: async () => { calls.push('start') } },
-    pair: async () => { calls.push('pair'); return pair() },
+    commands: { start: async () => { calls.push('start'); return start?.() } },
+    pair: async (...args) => { calls.push('pair'); return pair(...args) },
   })
-  async function request(action = 'pair', method = 'POST', overrides = {}) {
+  async function request(action = 'pair', method = 'POST', overrides = {}, disconnected = () => false) {
     const result = { headers: {} }
     await service({ url: '/api/orca/' + action, method, headers: { ...headers, ...overrides } }, {
+      get destroyed() { return disconnected() },
       setHeader(key, value) { result.headers[key] = value },
       writeHead(status, values) {
         result.status = status
@@ -37,7 +41,7 @@ function fixture({ probe = async () => true, pair = async () => offer(), openDes
       },
       end(text) { result.body = JSON.parse(text) },
     }, () => assert.fail('Unknown route: ' + action))
-    assert.equal(result.headers['Cache-Control'], 'no-store')
+    if (!disconnected()) assert.equal(result.headers['Cache-Control'], 'no-store')
     return result
   }
   return { request, calls, shutdown: service.shutdown }
@@ -56,6 +60,118 @@ test('仅显式同源操作签发本机配对，轮询与管理接口不返回�
     assert.doesNotMatch(JSON.stringify(status), /orca:\/\/pair|deviceToken|pairing/i)
   }
   assert.deepEqual(calls, ['pair'])
+})
+
+const desktopId = '8123-638921997000000000'
+const startedId = '8234-638921997000000100'
+const switchRoute = 'switch-and-pair'
+function sharedDesktop(overrides = {}) {
+  let launched = false
+  const f = fixture({
+    closeDesktop: async (id, active) => {
+      assert.equal(id, desktopId)
+      assert.equal(active(), true)
+    },
+    start: async () => { launched = true; return startedId },
+    identify: async () => startedId,
+    pair: async (active, id) => {
+      if (!launched) throw Object.assign(new Error('private'), { code: 'desktop-running', instanceId: desktopId })
+      assert.equal(id, startedId)
+      assert.ok(active())
+      return offer()
+    },
+    ...overrides,
+  })
+  async function prompt() {
+    const result = await f.request()
+    assert.equal(result.status, 409)
+    assert.equal(result.body.code, 'desktop-running')
+    assert.ok(result.body.confirmId)
+    return { 'x-yy-confirmation': result.body.confirmId }
+  }
+  return { ...f, prompt }
+}
+
+test('确认后一次完成正常退出、启动、复核和配对。拒绝并发、重复确认和状态泄漏', async () => {
+  const gate = Promise.withResolvers()
+  const f = sharedDesktop({ closeDesktop: async (id, active) => {
+    assert.equal(id, desktopId)
+    assert.ok(active())
+    await gate.promise
+  } })
+  const confirmation = await f.prompt()
+  assert.deepEqual(f.calls, ['pair'])
+  const pending = f.request(switchRoute, 'POST', confirmation)
+  try {
+    const status = (await f.request('status?manage=1', 'GET')).body
+    assert.equal(status.operation, switchRoute)
+    assert.equal(status.canStop, false)
+    assert.doesNotMatch(JSON.stringify(status), /confirmId|8123-|orca:\/\/pair|deviceToken/)
+    for (const action of [switchRoute, 'pair', 'desktop', 'start', 'restart', 'stop']) {
+      assert.equal((await f.request(action, 'POST', confirmation)).status, 409)
+    }
+    assert.deepEqual(f.calls, ['pair', 'close'])
+  } finally { gate.resolve() }
+  assert.deepEqual((await pending).body, { ok: true, pairing: offer() })
+  assert.equal((await f.request(switchRoute, 'POST', confirmation)).status, 409)
+  const state = (await f.request('status?manage=1', 'GET')).body
+  assert.equal(state.operation, null)
+  assert.equal(state.ownedBySession, true)
+  await f.shutdown()
+  assert.deepEqual(f.calls, ['pair', 'close', 'start', 'pair', 'release'])
+})
+
+test('确认仅对最新的同源空 POST 生效，拒绝旧确认、过期、跨站、伪造及请求体', async t => {
+  const f = sharedDesktop()
+  const stale = await f.prompt()
+  const current = await f.prompt()
+  for (const [action, method, options] of [
+    [switchRoute, 'GET', current], [switchRoute, 'POST', {}], [switchRoute, 'POST', stale],
+    [switchRoute, 'POST', { 'x-yy-confirmation': desktopId }],
+    [switchRoute, 'POST', { ...current, 'x-yy-action': undefined }],
+    [switchRoute, 'POST', { ...current, host: 'localhost:5174', origin: 'http://localhost:5174' }],
+    [switchRoute, 'POST', { ...current, 'sec-fetch-site': 'cross-site' }],
+    [switchRoute, 'POST', { ...current, 'content-length': '1' }],
+    [switchRoute + '?instance=other', 'POST', current],
+  ]) assert.ok((await f.request(action, method, options)).status >= 400)
+  t.mock.method(performance, 'now', () => Number.MAX_SAFE_INTEGER)
+  assert.equal((await f.request(switchRoute, 'POST', current)).status, 409)
+  assert.deepEqual(f.calls, ['pair', 'pair'])
+})
+
+test('拒绝关闭、实例替换、启动失败时不继续、不强退、不复用确认', async () => {
+  for (const [overrides, expected] of [
+    [{ closeDesktop: async () => { throw Object.assign(new Error(offer()), { code: 'desktop-close-failed' }) } }, ['close']],
+    [{ closeDesktop: async () => { throw Object.assign(new Error('private'), { code: 'not-managed' }) } }, ['close']],
+    [{ start: async () => undefined }, ['close', 'start']],
+    [{ identify: async () => desktopId }, ['close', 'start']],
+  ]) {
+    const f = sharedDesktop(overrides)
+    const confirmation = await f.prompt()
+    const result = await f.request(switchRoute, 'POST', confirmation)
+    assert.ok(result.status >= 400)
+    assert.doesNotMatch(JSON.stringify(result), /private|orca:\/\/pair|deviceToken/)
+    assert.equal((await f.request(switchRoute, 'POST', confirmation)).status, 409)
+    assert.deepEqual(f.calls, ['pair', ...expected])
+  }
+})
+
+test('关闭窗口途中浏览器断开或 YY 退出，停止后续启动和配对', async () => {
+  for (const exit of [true, false]) {
+    const gate = Promise.withResolvers()
+    let gone = false
+    let stillActive
+    const f = sharedDesktop({ closeDesktop: async (_, active) => { await gate.promise; stillActive = active() } })
+    const pending = f.request(switchRoute, 'POST', await f.prompt(), () => gone)
+    const shutdown = exit ? f.shutdown() : undefined
+    gone = !exit
+    gate.resolve()
+    await shutdown
+    const result = await pending
+    assert.equal(stillActive, false)
+    assert.equal(result.status, exit ? 503 : undefined)
+    assert.deepEqual(f.calls, ['pair', 'close'])
+  }
 })
 
 test('配对拒绝跨站、缺少操作标记、外部主机、参数和请求体', async () => {

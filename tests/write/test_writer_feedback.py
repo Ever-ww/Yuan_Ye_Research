@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -29,7 +30,7 @@ class WriterFeedbackTest(unittest.IsolatedAsyncioTestCase):
         project = self.store.create("论文", files={"main.tex": SOURCE.encode("utf-8-sig")})
         self.uid = project["id"]
         self.request = {"revision": project["revision"], "engine": "pdflatex"}
-        self.body = {"revision": project["revision"], "mode": "draft", "botId": "editor",
+        self.body = {"turnId": str(uuid4()), "revision": project["revision"], "mode": "draft", "botId": "editor",
                      "instruction": "检查并修复编译错误", "path": "main.tex"}
         app = FastAPI()
         app.include_router(compiler.router(self.store))

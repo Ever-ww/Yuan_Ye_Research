@@ -1,7 +1,6 @@
 import { request } from './ui'
 import type { FileChange } from './writer-diff'
-import type { BlockedOn } from './writer-prompt'
-import type { WriterPrompt } from './writer-prompt-fields'
+import type { AgentPrompt, BlockedOn } from '../../shared/agent-prompts'
 
 export type TaskChanges = {
   files: string[]
@@ -35,7 +34,7 @@ type Options = {
   reconnecting: () => void
   preview: (delta:string, snapshot?:boolean) => void
   tool?: (event:WriterTool) => void
-  blockedOn?: (reason:BlockedOn, prompt?:WriterPrompt) => void
+  blockedOn?: (reason:BlockedOn, prompt?:AgentPrompt) => void
 }
 
 // A retry can only read a receipted turn. Never retry the send URL.

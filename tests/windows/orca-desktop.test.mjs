@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-test('已有 Orca 窗口和后台可以共存，不争用端口、不重复启动、不关闭已打开的窗口', {
+test('已有 Orca 窗口和后台可以共存，只有确认切换才能请求退出指定的普通窗口', {
   skip: process.platform !== 'win32',
 }, () => {
   const cases = JSON.parse(execFileSync('powershell.exe', [
@@ -25,13 +25,30 @@ test('已有 Orca 窗口和后台可以共存，不争用端口、不重复启�
   assert.equal(cases['pair-serve'].response.instance, '7213-638921997000000000')
   assert.equal(cases['pair-serve'].signatures, 2)
   for (const name of ['ok', 'unpinned', 'wildcard']) assert.equal(cases['pair-' + name].code, 18, name)
-  for (const name of ['ok', 'child', 'hidden', 'wildcard']) {
+  const instance = cases['pair-serve'].response.instance
+  for (const name of ['ok', 'child', 'wildcard']) {
     assert.equal(cases['target-' + name].code, 0, name)
-    assert.equal(cases['target-' + name].response, null, name)
+    assert.equal(cases['target-' + name].signatures, 2, name)
+    assert.equal(cases['target-' + name].response, instance, name)
+    assert.equal(cases['close-' + name].code, 0, name)
+    assert.equal(cases['close-' + name].signatures, 2, name)
+    assert.equal(cases['close-' + name].response, instance + '\r\nclosed', name)
+    assert.equal(cases['close-' + name].waitMs, 15000, name)
   }
-  for (const name of ['noListener', 'serve']) assert.equal(cases['target-' + name].code, 18, name)
+  for (const action of ['target', 'close']) {
+    for (const name of ['noListener', 'serve', 'hidden']) assert.equal(cases[action + '-' + name].code, 18, name)
+    assert.equal(cases[action + '-badCompanion'].code, 12)
+  }
+  for (const name of ['noId', 'desktopReplaced', 'cancelled', 'windowHides']) {
+    assert.equal(cases['close-' + name].code, 16, name)
+  }
+  const closeIssues = ['refused', 'closeThrows', 'timeout', 'newListener', 'newMain']
+  for (const name of closeIssues) {
+    assert.equal(cases['close-' + name].code, 19, name)
+    assert.equal(cases['close-' + name].response, instance, name)
+  }
 
-  for (const action of ['target', 'desktop']) {
+  for (const action of ['target', 'desktop', 'close']) {
     for (const name of ['wrongPath', 'wrongUser', 'wrongSession', 'profile', 'unpinned', 'helper',
       'duplicate', 'hiddenMain', 'cimDenied', 'occupied', 'multiPort', 'exiting', 'free', 'unknownPath']) {
       assert.equal(cases[action + '-' + name].code, 18, action + '-' + name)
@@ -50,8 +67,10 @@ test('已有 Orca 窗口和后台可以共存，不争用端口、不重复启�
     assert.equal(cases['release-' + name].code, 0, name)
   }
   const activations = ['ok', 'child', 'hidden', 'noListener', 'serve', 'promote'].map(name => 'desktop-' + name)
+  const closes = ['ok', 'child', 'wildcard', ...closeIssues].map(name => 'close-' + name)
   for (const [name, result] of Object.entries(cases)) {
-    assert.equal(result.closes, 0, name)
+    assert.equal(result.closes, Number(closes.includes(name)), name)
+    assert.equal(result.kills, 0, name)
     const start = name === 'start-free'
     const activate = activations.includes(name)
     assert.equal(result.starts, Number(start || activate), name)

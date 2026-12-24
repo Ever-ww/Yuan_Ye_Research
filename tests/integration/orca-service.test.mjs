@@ -9,12 +9,13 @@ const instanceId = '7213-638921997000000000'
 const instanceHeaders = { ...headers, 'x-yy-instance': instanceId }
 
 // Exercise the middleware without opening a port, checking the real PC or running installers.
-function fixture({ state = {}, probe, detect, identify, commands = {}, desktopInfo, inspectAgents, openDesktop, pair } = {}) {
+function fixture({ state = {}, probe, detect, identify, commands = {}, desktopInfo, inspectAgents, openDesktop,
+  closeDesktop = async () => { throw new Error('Unexpected desktop close') }, pair } = {}) {
   const local = { installed: false, running: false, downloaded: false, supported: true, ...state }
   const calls = []
   const cleanups = []
   const service = createOrcaService({
-    desktopInfo, inspectAgents, openDesktop, pair,
+    desktopInfo, inspectAgents, openDesktop, closeDesktop, pair,
     probe: probe ?? (async () => false),
     detect: detect ?? (async () => ({ ...local })),
     identify: identify ?? (async () => null),
@@ -53,27 +54,30 @@ function fixture({ state = {}, probe, detect, identify, commands = {}, desktopIn
   return { request, status, calls, cleanups, shutdown: service.shutdown, uninstallStatus: service.uninstallStatus }
 }
 
-test('普通桌面保持原窗口，配对仅给出此电脑提示，旧切换操作不可用', async () => {
+test('普通桌面配对先请求确认，状态接口不公开确认或进程号，旧切换操作不可用', async () => {
   let opens = 0
   const { request, calls, cleanups, shutdown, status } = fixture({
     probe: async () => true,
     openDesktop: async (...args) => { assert.deepEqual(args, []); opens++ },
     pair: async () => {
-      throw Object.assign(new Error('private details'), { code: 'desktop-running', desktopInstance: instanceId })
+      throw Object.assign(new Error('private details'), { code: 'desktop-running', instanceId })
     },
   })
   assert.equal((await request('switch', 'POST', instanceHeaders)).status, 404)
   const offer = await request('pair')
   assert.equal(offer.status, 409)
   assert.equal(offer.body.code, 'desktop-running')
-  assert.deepEqual(Object.keys(offer.body).sort(), ['code', 'error'])
-  assert.match(offer.body.error, /共享此电脑 → 此电脑/)
-  assert.doesNotMatch(offer.body.error, /private|7213-|切换/)
-  assert.equal((await status()).desktopInstanceId, undefined)
+  assert.deepEqual(Object.keys(offer.body).sort(), ['code', 'confirmId', 'error'])
+  assert.match(offer.body.confirmId, /^[\da-f-]{36}$/)
+  assert.match(offer.body.error, /确认.*切换/)
+  assert.doesNotMatch(offer.body.error, /private|7213-/)
+  assert.doesNotMatch(JSON.stringify(await status()), /confirmId|desktopInstanceId|7213-/)
   assert.equal((await request('switch', 'POST', instanceHeaders)).status, 404)
   assert.equal(opens, 0)
   assert.equal((await request('desktop')).status, 200)
   assert.equal(opens, 1)
+  assert.equal((await request('switch-and-pair', 'POST',
+    { ...headers, 'x-yy-confirmation': offer.body.confirmId })).status, 409)
   await shutdown()
   assert.deepEqual(calls, [])
   assert.deepEqual(cleanups, [])

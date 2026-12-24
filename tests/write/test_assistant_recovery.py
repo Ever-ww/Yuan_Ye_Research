@@ -20,7 +20,7 @@ from write.assistant_transport import BridgeError
 from write.store import Store
 
 BOT = {"id": "writer", "agent": "codex", "model": "demo", "name": "小编"}
-ANSWER = {"text": "已修改。\n<<<YY_EDIT main.tex>>>\nfirst\n<<<YY_NEW>>>\nsecond\n<<<YY_END>>>",
+ANSWER = {"text": "已修改。",
           "paperChat": {"id": "side", "lastTurn": "a" * 64}}
 
 
@@ -187,7 +187,7 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(status + "&conversationId=" + "f" * 32)).json(), {"available": False})
         self.assertEqual(self.bridge.await_count, 1)
         result = await self.client.post(self.url + "/recover-previous", json={"botId": "writer"})
-        self.assertEqual(result.json(), {"recovered": True, "applied": False, "patches": 0})
+        self.assertEqual(result.json(), {"recovered": True})
         self.assertEqual((await self.client.get(status)).json(), {"available": False})
         self.assertEqual(self.store.snapshot(self.uid), current)
         self.assertEqual(len(self.store.history(self.uid)), 1)
@@ -223,7 +223,7 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
         self.store = Store(self.store.data)
         self.start()
         recovered = await self.client.post(self.url + "/recover-previous", json={"botId": "writer"})
-        self.assertEqual(recovered.json(), {"recovered": True, "applied": False, "patches": 0})
+        self.assertEqual(recovered.json(), {"recovered": True})
         self.assertEqual(self.store.snapshot(self.uid), current)
         self.assertEqual(self.store.history(self.uid, include_hidden=True), history)
         messages = (await self.client.get(f"/projects/{self.uid}/messages?botId=writer")).json()
@@ -317,17 +317,13 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.store.task_active(self.uid))
             self.assertEqual(self.store.read(self.uid, "main.tex"), b"first")
 
-    async def test_legacy_unversioned_receipt_recovers_history_not_changes(self):
-        old = assistant._turn(self.store, self.uid, self.bot, legacy=True)
-        old.record({"id": "side", "requestId": "legacy", "promptHash": "c" * 64})
-        self.bridge.return_value = {**ANSWER, "userInstruction": "以前的修改"}
-        path = self.url + "/recover-previous"
-        body = {"botId": self.bot.id}
-        first = await self.client.post(path, json=body)
-        self.assertEqual(first.json(), {"recovered": True, "applied": False, "patches": 1})
-        self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+    async def test_recovery_rejects_receipts_outside_the_current_project(self):
+        unrelated = {"id": "side", "requestId": "elsewhere", "promptHash": "c" * 64}
+        with assistant._history(self.store, self.uid) as db:
+            db.execute("INSERT INTO chats VALUES (?,?)", ("writer:" + self.bot.id, json.dumps(unrelated)))
+        result = await self.client.post(self.url + "/recover-previous", json={"botId": self.bot.id})
+        self.assertEqual(result.status_code, 409)
         rows = (await self.client.get(f"/projects/{self.uid}/messages?botId=writer")).json()
-        self.assertEqual(rows[0]["text"], "以前的修改")
-        self.assertEqual(rows[1]["recoveredText"], ANSWER["text"])
+        self.assertEqual(rows, [])
         self.assertEqual(self.store.read(self.uid, "main.tex"), b"first")
-        self.assertEqual(self.bridge.await_count, 1)
+        self.bridge.assert_not_awaited()

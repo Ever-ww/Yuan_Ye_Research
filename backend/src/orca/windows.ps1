@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('detect', 'info', 'desktop', 'start', 'verify', 'install', 'inspect', 'stop', 'release', 'pair-target', 'desktop-target')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('detect', 'info', 'desktop', 'start', 'verify', 'install', 'inspect', 'stop', 'release', 'pair-target', 'desktop-target', 'desktop-close')][string]$Action,
     [ValidatePattern('^[1-9][0-9]{0,9}-[0-9]{18,19}$')][string]$Instance,
     [switch]$Receipt,
     [switch]$AgentInput
@@ -172,7 +172,7 @@ function Get-OrcaListeners {
 
 # Activation reuses Electron's existing single-instance owner. Keep unknown
 # modes, custom profiles and other users outside this integration.
-function Assert-OrcaDesktopTarget([string]$Path) {
+function Get-OrcaDesktopTarget([string]$Path) {
     $candidates = @(Get-OrcaCandidates -Strict)
     $mains = @(Get-OrcaMainProcesses $candidates)
     if ($mains.Count -ne 1) { exit 18 }
@@ -184,16 +184,33 @@ function Assert-OrcaDesktopTarget([string]$Path) {
     $identity = Invoke-CimMethod -InputObject $main -MethodName GetOwnerSid -ErrorAction Stop
     if ($identity.ReturnValue -ne 0 -or $identity.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { exit 18 }
     $desktop = $main.CommandLine -and $main.CommandLine.Trim() -in @($Path; '"' + $Path + '"')
-    if ($desktop) {
+    $switchTarget = $Action -in 'desktop-target', 'desktop-close'
+    if ($switchTarget) {
+        if (!$desktop -or [long]$app.MainWindowHandle -eq 0) { exit 18 }
+    } elseif ($desktop) {
         if ($Instance) { exit 16 }
-    } elseif ($Action -eq 'desktop-target' -or !(Test-OrcaServeCommand $app)) { exit 18 }
+    } elseif (!(Test-OrcaServeCommand $app)) { exit 18 }
     # A standard desktop can present a window before its Web service starts.
     # A pairing fallback or promotion of an existing serve requires the listener.
     $listeners = @(Get-OrcaListeners)
     if ($listeners.Count -gt 1 -or ($listeners.Count -and $listeners[0].OwningProcess -ne $app.Id)) { exit 18 }
-    if (!$listeners.Count -and (!$desktop -or $Action -eq 'desktop-target')) { exit 18 }
+    if (!$listeners.Count -and (!$desktop -or $switchTarget)) { exit 18 }
     if (!$desktop -and $listeners[0].LocalAddress -ne '127.0.0.1') { exit 18 }
     if ($app.HasExited) { exit 18 }
+    return $app
+}
+
+function Close-OrcaDesktopWindow($App) {
+    # This private pipe needs a live browser request even after the slow
+    # signature checks. Only request a normal close, never retry or force it.
+    [Console]::Out.WriteLine($Instance)
+    [Console]::Out.Flush()
+    if ([Console]::In.ReadLine() -cne $Instance) { exit 16 }
+    $App.Refresh()
+    if ($App.HasExited -or [long]$App.MainWindowHandle -eq 0 -or (Get-OrcaInstanceId $App) -ne $Instance) { exit 16 }
+    if (!$App.CloseMainWindow() -or !$App.WaitForExit(15000)) { exit 19 }
+    if (!$App.HasExited -or (Get-OrcaListeners) -or (Get-OrcaMainProcesses (Get-OrcaCandidates -Strict))) { exit 19 }
+    [Console]::Out.WriteLine('closed')
 }
 
 function Get-ManagedOrca {
@@ -213,7 +230,7 @@ function Get-ManagedOrca {
     # Wait only for the original launch window. Never retry a termination.
     $deadline = $server.StartTime.ToUniversalTime().AddSeconds(30)
     do {
-        $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 6768 })
+        $listeners = @(Get-OrcaListeners)
         if ($listeners.Count -or $Action -ne 'release' -or [DateTime]::UtcNow -ge $deadline) { break }
         if ($server.HasExited) { return }
         Start-Sleep -Milliseconds 300
@@ -279,12 +296,22 @@ if ($Action -eq 'pair-target') {
     try { Get-OrcaPairTarget | ConvertTo-Json -Compress } catch { exit 18 }
     exit 0
 }
-if ($Action -in 'desktop-target', 'desktop') {
+if ($Action -in 'desktop-target', 'desktop-close', 'desktop') {
+    if ($Action -eq 'desktop-close' -and !$Instance) { exit 16 }
     $path = Find-OrcaDesktop
     if (!$path -and $script:accessDenied) { exit 15 }
     if (!$path) { exit 11 }
     if (!(Test-OrcaSignature $path)) { exit 12 }
-    try { Assert-OrcaDesktopTarget $path } catch { exit 18 }
+    if ($Action -ne 'desktop') {
+        # A missing or untrusted companion would make pairing impossible.
+        $launcher = Join-Path (Split-Path -Parent $path) 'resources\bin\orca.exe'
+        if (!(Test-OrcaSignature $launcher)) { exit 12 }
+    }
+    try { $app = Get-OrcaDesktopTarget $path } catch { exit 18 }
+    if ($Action -eq 'desktop-target') { Get-OrcaInstanceId $app }
+    if ($Action -eq 'desktop-close') {
+        try { Close-OrcaDesktopWindow $app } catch { exit 19 }
+    }
     if ($Action -eq 'desktop') { $null = Start-OrcaProgram $path }
     exit 0
 }
@@ -295,7 +322,7 @@ if ($Action -in 'inspect', 'stop', 'release') {
         # No desktop window or attached Ctrl+C console. End this process only, never a tree.
         $managed.Kill()
         if (!$managed.WaitForExit(10000)) { exit 17 }
-        if (Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 6768 }) { exit 17 }
+        if (Get-OrcaListeners) { exit 17 }
     }
     exit 0
 }

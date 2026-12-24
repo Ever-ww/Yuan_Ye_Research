@@ -3,12 +3,12 @@
 // YY verifies receipts, cancellation and streams. Write owns project chats.
 const { createInterface } = require('node:readline')
 const { connection, runtime, submit, createBot, confirmChat, configureChat } = require('../orca/bot.cjs')
-const { reconcileSwitch, submitSwitch } = require('./orca-switch.cjs')
-const { WriterControl, recoverSteer } = require('./orca-steer.cjs')
+const { reconcileSwitch, submitSwitch } = require('../orca/orca-switch.cjs')
+const { TurnControl, recoverSteer } = require('../orca/orca-steer.cjs')
 const { observeWriter, recoverWriter } = require('./orca-recovery.cjs')
-const { confirmProjectChat, launchProjectChat, nameProjectChat } = require('./orca-workspace.cjs')
+const { confirmProjectChat, launchProjectChat, nameProjectChat } = require('../orca/orca-workspace.cjs')
 const { createToolReporter } = require('./orca-tools.cjs')
-const { PromptCards } = require('./orca-prompts.cjs')
+const { PromptCards } = require('../orca/orca-prompts.cjs')
 const { sessionCommands } = require('../orca/orca-commands.cjs')
 const { validateImages } = require('../orca/orca-images.cjs')
 
@@ -91,7 +91,7 @@ async function writer(transport, input, emit, record, signal, control, emitTool)
   if (input.op === 'connect' || input.op === 'disconnect') return connection(transport, input)
   if (input.op === 'options') return transport.creationOptions()
   if (input.op === 'create') return createBot(transport, input, writerName, signal)
-  if (!['list', 'write', 'resolve', 'commands'].includes(input.op)) throw Error('protocol')
+  if (!['list', 'write', 'commands'].includes(input.op)) throw Error('protocol')
   const inventory = await candidates(transport, input.op === 'list' || !!input.selection)
   if (input.op === 'list') return inventory
   const [bot] = inventory.bots
@@ -100,12 +100,6 @@ async function writer(transport, input, emit, record, signal, control, emitTool)
     if (!valid(input.paperChat?.id)) throw Error('context')
     await confirmProjectChat(transport.call, input.cwd, input.paperChat.id, signal)
     return sessionCommands(transport, input.paperChat, input.agent, input.command, input.instructions, record)
-  }
-  if (input.op === 'resolve') {
-    // Older YY versions keyed branches by model. Only consider locally saved
-    // branches that Orca still attributes to this exact writer.
-    const { chats } = await transport.call('bots.chats', { botId: bot.id, all: true })
-    return { index: input.ids.findIndex(id => chats.some(c => c.home === false && c.id === id)) }
   }
   if (bot.name !== input.name || bot.agent !== input.agent || bot.model !== input.model) throw Error('changed')
   if (input.images !== undefined) validateImages(input.images)
@@ -120,10 +114,9 @@ async function writer(transport, input, emit, record, signal, control, emitTool)
   } }
   transport = observeWriter(transport, signal, control)
   if (input.live && emitTool) transport.projectTool = createToolReporter(input.cwd, emitTool)
-  if (control instanceof WriterControl) control.transport = transport
+  if (control instanceof TurnControl) control.transport = transport
 
-  // One native project chat per local conversation. Legacy Bot branches remain
-  // readable by recoverWriter but cannot receive new manuscript instructions.
+  // One native project chat per local conversation.
   signal?.throwIfAborted()
   let id = input.paperChat?.id
   if (input.paperChat === null) {
@@ -135,7 +128,7 @@ async function writer(transport, input, emit, record, signal, control, emitTool)
     await confirmProjectChat(transport.call, input.cwd, id, signal)
   }
   signal?.throwIfAborted()
-  if (input.prompts === true && control instanceof WriterControl) {
+  if (input.prompts === true && control instanceof TurnControl) {
     control.prompts = new PromptCards(transport, input.cwd, id, control.signal, control.emit)
   }
   if (input.paperChat?.requestId?.startsWith('steer:')) {
@@ -167,7 +160,7 @@ if (require.main === module) {
       // Even unnumbered HTTP callers need a dispatch marker for uncertain
       // delivery. Only a request with a turn ID can expose the Steer sender.
       control = job.op === 'write'
-        ? new WriterControl(transport, controller.signal, frame => send({ control: frame }), record, job.steerable === true)
+        ? new TurnControl(transport, controller.signal, frame => send({ control: frame }), record, job.steerable === true)
         : undefined
       return writer(transport, job, delta => send({ delta }), record, controller.signal, control,
         tool => send({ tool }))

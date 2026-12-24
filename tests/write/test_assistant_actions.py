@@ -1,10 +1,8 @@
 """Message actions never call a real Orca instance or touch a user's project."""
 
-from contextlib import closing
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -31,7 +29,7 @@ class MessageActionTest(unittest.IsolatedAsyncioTestCase):
         project = self.store.create("论文", files={"main.tex": b"original"})
         self.uid = project["id"]
         self.path = f"/projects/{self.uid}"
-        self.body = {"revision": project["revision"], "botId": BOT["id"], "path": "main.tex",
+        self.body = {"turnId": str(uuid4()), "revision": project["revision"], "botId": BOT["id"], "path": "main.tex",
                      "instruction": "提问", "mode": "draft"}
         self.answer = {"text": "回答", "files": [], "revision": project["revision"]}
         self.writer = assistant.Writer(self.store)
@@ -43,7 +41,7 @@ class MessageActionTest(unittest.IsolatedAsyncioTestCase):
         self.bridge = fake.start()
         self.addCleanup(fake.stop)
         self.bridge.return_value = {"bots": [BOT]}
-        self.assertTrue((await self.http.get("/assistant")).json()["messageActions"])
+        self.assertEqual((await self.http.get("/assistant")).json()["bots"][0]["id"], BOT["id"])
         self.bridge.reset_mock()
         self.dispatched = []
 
@@ -59,7 +57,7 @@ class MessageActionTest(unittest.IsolatedAsyncioTestCase):
         self.bridge.side_effect = send
 
     async def ask(self, instruction, conversation="default", **kwargs):
-        body = {**self.body, "instruction": instruction, "conversationId": conversation, **kwargs}
+        body = {**self.body, "turnId": str(uuid4()), "instruction": instruction, "conversationId": conversation, **kwargs}
         result = await self.http.post(self.path + "/assistant", json=body)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertNotIn("private-", result.text)
@@ -170,30 +168,23 @@ class MessageActionTest(unittest.IsolatedAsyncioTestCase):
             self.writer.running.pop(self.uid)
         self.bridge.assert_not_awaited()
 
-    async def test_upgrade_and_recovered_reply_never_fabricate_times_or_send_raw_changes(self):
-        folder = self.store.private / self.uid
-        folder.mkdir()
-        with closing(sqlite3.connect(folder / "writer.sqlite3")) as db, db:
-            db.execute("CREATE TABLE exchanges (bot TEXT, question TEXT, answer TEXT, files TEXT, revision TEXT)")
-            db.execute("INSERT INTO exchanges VALUES ('editor','旧提问','旧回答','[]',?)", (self.body["revision"],))
-        original = await self.messages()
-        self.assertTrue(all(item["createdAt"] is None for item in original))
-        self.assertEqual(await self.messages(), original)
-        raw = "原始补丁\n<<<YY_EDIT main.tex>>>\nunapplied-patch"
+    async def test_history_reuses_task_receipt_without_sending_the_file_diff_to_branches(self):
         body = Ask(**self.body)
-        stored = assistant_history.record_exchange(self.store, self.uid, body, "超时请求", self.answer,
-                                                   turn_id="recovered:test", recovered_text=raw)
-        result = assistant_history.find_exchange(self.store, self.uid, BOT["id"], "default", "recovered:test")
-        self.assertEqual(result["recoveredText"], raw)
+        turn_id = body.turnId
+        answer = {**self.answer, "changes": [{"path": "diff-only.tex", "kind": "file", "added": 1}]}
+        stored = assistant_history.record_exchange(self.store, self.uid, body, "请求", answer)
+        result = assistant_history.find_exchange(self.store, self.uid, BOT["id"], "default", turn_id)
         self.assertEqual(result["assistantMessage"], stored["assistantMessage"])
+        self.assertEqual(result["changes"], answer["changes"])
         messages = await self.messages()
-        self.assertEqual(messages[-1]["recoveredText"], raw)
-        self.assertTrue(all(row["createdAt"] is None for row in messages))
+        self.assertIsNone(messages[0]["createdAt"])
+        self.assertIsNotNone(messages[1]["createdAt"])
+        self.assertEqual(messages[-1], result["assistantMessage"])
         branch = await self.derive("branch", messages[-1])
         inherited = await self.messages(branch)
         request = Ask(**self.body, conversationId=branch, replyTo=inherited[-1]["id"])
         data = prompt(self.store, self.uid, request)
-        self.assertNotIn("unapplied-patch", data)
+        self.assertNotIn("diff-only.tex", data)
         self.assertIn(self.answer["text"], data)
         self.assertEqual(self.store.read(self.uid, "main.tex"), b"original")
         self.bridge.assert_not_awaited()
@@ -202,7 +193,8 @@ class MessageActionTest(unittest.IsolatedAsyncioTestCase):
         for i in range(15):
             question = f"问题{i} " + "q" * 6000
             answer = {**self.answer, "text": f"答案{i} " + "a" * 8000}
-            assistant_history.record_exchange(self.store, self.uid, Ask(**self.body), question, answer)
+            request = Ask(**{**self.body, "turnId": str(uuid4())})
+            assistant_history.record_exchange(self.store, self.uid, request, question, answer)
         messages = await self.messages()
         branch = await self.derive("branch", messages[-1])
         target = (await self.messages(branch))[-1]

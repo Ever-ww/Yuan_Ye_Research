@@ -43,7 +43,7 @@ class Fixture:
         self.store = Store(Path(tmp.name))
         self.project = self.store.create("论文", files={"main.tex": BEFORE, "other.tex": b"Elsewhere."})
         self.uid = self.project["id"]
-        self.body = {"mode": "draft", "revision": self.project["revision"], "botId": BOT["id"],
+        self.body = {"turnId": str(uuid4()), "mode": "draft", "revision": self.project["revision"], "botId": BOT["id"],
                      "instruction": "润色并配图", "path": "main.tex"}
         self.quote = {"text": "this sentence", "path": "main.tex", "start": 2, "end": 2}
 
@@ -150,15 +150,16 @@ class AssistantTest(Fixture, unittest.IsolatedAsyncioTestCase):
         status = await self.client.get("/assistant")
         self.assertEqual(status.json()["bots"], [BOT])
         self.assertFalse(status.json()["connected"])
-        self.assertTrue(status.json()["turnPrompts"])
+        self.assertNotIn("turnRecovery", status.json())
+        self.assertNotIn("previousReply", status.json())
         self.bridge.assert_awaited_once_with("list")
 
     async def ask(self, body=None, uid=None):
-        response = await self.client.post(f"/projects/{uid or self.uid}/assistant", json=body or self.body)
+        response = await self.client.post(f"/projects/{uid or self.uid}/assistant", json=body or {**self.body, "turnId": str(uuid4())})
         self.assertEqual(response.status_code, 200, response.text)
         return [json.loads(line) for line in response.text.splitlines()]
 
-    async def open_pipe(self, legacy=False, *, live=False, valid=True):
+    async def open_pipe(self, *, live=False, valid=True):
         """Exercise the real HTTP routes, write payload and NDJSON reader with in-memory pipes."""
         self.commands = asyncio.Queue()
         self.child = Mock(wait=AsyncMock(), stdout=asyncio.StreamReader())
@@ -183,12 +184,12 @@ class AssistantTest(Fixture, unittest.IsolatedAsyncioTestCase):
         self.turn_id = str(uuid4())
         if live:
             self.writer.live.device = {"pairedDeviceId": "private-device"}
-        body = self.body if legacy else {**self.body, "turnId": self.turn_id}
+        body = {**self.body, "turnId": self.turn_id}
         self.running = asyncio.create_task(self.ask(body))
         payload = json.loads(await asyncio.wait_for(self.commands.get(), 5))
         self.assertEqual(payload["op"], "write")
-        self.assertEqual(payload["steerable"], not legacy)
-        self.assertEqual(payload["prompts"], not legacy)
+        self.assertTrue(payload["steerable"])
+        self.assertTrue(payload["prompts"])
         self.assertNotIn(self.turn_id, json.dumps(payload))
         prompt = payload.get("commandText") or payload["instruction"] + "\n\n" + payload["text"].strip()
         prompt += "\n[image]" * len(payload.get("images", []))
@@ -218,7 +219,7 @@ class AssistantTest(Fixture, unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(observed(), 2)
 
     async def rejoin_state(self):
-        stream = self.writer.frames(self.uid, Ask(**self.body, turnId=self.turn_id),
+        stream = self.writer.frames(self.uid, Ask(**{**self.body, "turnId": self.turn_id}),
                                     self.writer.bots[BOT["id"]], resume=True)
         try:
             return json.loads(await asyncio.wait_for(anext(stream), 1))
@@ -484,7 +485,7 @@ class AssistantTest(Fixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 409)
             stop = await self.client.post(path + "/stop", json={"turnId": token})
             self.assertEqual(stop.json(), {"stopped": False})
-        self.assertEqual((await self.client.post(endpoint + "/stop")).json(), {"stopped": False})
+        self.assertEqual((await self.client.post(endpoint + "/stop")).status_code, 422)
         self.assertTrue((await self.finish_pipe())[-1]["done"])
         self.assertEqual((await self.steer("过期消息")).status_code, 409)
         stop = await self.client.post(endpoint + "/stop", json={"turnId": self.turn_id})
@@ -589,10 +590,15 @@ class AssistantTest(Fixture, unittest.IsolatedAsyncioTestCase):
         resumed = await self.client.post(self.endpoint + "/recover", json={**self.body, "turnId": self.turn_id})
         self.assertEqual(json.loads(resumed.text)["assistantMessage"], messages[-1])
 
-    async def test_legacy_turn_cannot_receive_steer(self):
-        await self.open_pipe(legacy=True)
-        self.assertEqual((await self.steer("未协商")).status_code, 409)
-        self.assertTrue((await self.finish_pipe())[-1]["done"])
+    async def test_turn_id_is_required_before_sending_or_recovering(self):
+        body = dict(self.body)
+        del body["turnId"]
+        self.bridge.reset_mock()
+        for suffix in ("", "/recover"):
+            result = await self.client.post(f"/projects/{self.uid}/assistant{suffix}", json=body)
+            self.assertEqual(result.status_code, 422)
+        self.bridge.assert_not_awaited()
+        self.assertFalse(self.store.task_active(self.uid))
 
     async def test_ending_before_steer_is_ready_releases_waiter_without_sending(self):
         await self.open_pipe()
@@ -701,27 +707,23 @@ class AssistantTest(Fixture, unittest.IsolatedAsyncioTestCase):
             self.uid, Ask(**self.body, selection=selection), writer.bots["editor"])]
         self.assertEqual(frames[-1]["text"], "复用")
 
-    async def test_upgrade_preserves_old_bot_chats_without_sending_to_their_home(self):
+    async def test_unrelated_chats_are_not_used_for_project_tasks(self):
         old = {"id": "old-model", "lastTurn": "a" * 64}
         with assistant._history(self.store, self.uid) as db:
             db.executemany("INSERT INTO chats VALUES (?,?)", [
                 ("b" * 64, json.dumps(old)),
                 ("c" * 64, json.dumps({"id": "other-bot", "lastTurn": "c" * 64})),
             ])
-        resolved = []
         previous = []
 
         async def dispatch(op, **kw):
-            if op == "resolve":
-                resolved.append(kw)
-                return {"index": 1}
+            self.assertNotEqual(op, "resolve")
             previous.append(kw["turn"].previous)
             return {"text": "复用", "paperChat": {"id": old["id"], "lastTurn": "d" * 64}}
 
         self.bridge.side_effect = dispatch
         for _ in range(2):
             self.assertTrue((await self.ask())[-1]["done"])
-        self.assertEqual(resolved, [])
         self.assertEqual(previous, [None, {**old, "lastTurn": "d" * 64}])
 
     async def test_parallel_projects_do_not_share_empty_or_pending_branch(self):
@@ -787,10 +789,10 @@ class AssistantTest(Fixture, unittest.IsolatedAsyncioTestCase):
             await cancel.wait()
             return {"text": REPLY, "paperChat": {"id": "session", "lastTurn": "e" * 64}}
         self.bridge.side_effect = dispatch
-        task = asyncio.create_task(self.ask())
+        task = asyncio.create_task(self.ask(self.body))
         await asyncio.wait_for(running.wait(), 5)
         self.assertIn("error", (await self.ask())[-1])
-        result = await self.client.post(f"/projects/{self.uid}/assistant/stop")
+        result = await self.client.post(f"/projects/{self.uid}/assistant/stop", json={"turnId": self.body["turnId"]})
         self.assertTrue(result.json()["stopped"])
         self.assertIn("error", (await asyncio.wait_for(task, 5))[-1])
         self.assertEqual(self.store.read(self.uid, "main.tex"), BEFORE)

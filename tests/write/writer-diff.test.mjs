@@ -70,12 +70,15 @@ test('小编文件卡片按需请求单文件差异，正确显示各段新旧�
     const query = Object.fromEntries(new URL(route.request().url()).searchParams)
     requests.push(query)
     if (query.toRevision === 'switch') {
-      const items = query.summary ? [folder, main] : [
+      const items = [
         { ...folder, diff: '新增 主文件' }, { ...main, diff: '- first.tex\n+ last.tex' },
       ]
       return route.fulfill({ json: items })
     }
-    if (query.summary) return route.fulfill({ json: [big, file] })
+    if (query.summary) {
+      errors.push('unexpected summary request')
+      return route.abort()
+    }
     if (query.path === file.path) return route.fulfill({ json: [{ ...file, diff: [
       '--- a/' + file.path, '+++ b/' + file.path,
       '@@ -3,3 +3,4 @@', ' \\section{Method}', '-Before', '+After', '+An extra result.', ' More',
@@ -127,21 +130,21 @@ test('小编文件卡片按需请求单文件差异，正确显示各段新旧�
   await shot('dark')
   assert.ok(await first.evaluate(el => el.scrollWidth <= el.clientWidth))
 
-  // A hidden legacy transcript must never trigger an eager diff request.
-  await mount({ ...versions, files: [file.path, big.path] }, true)
+  // Summaries come with the turn. Neither mounting nor showing it should fetch any diff.
+  await mount({ ...versions, files: [file.path, big.path], changes: [file, big] }, true)
   assert.ok(await summary.isHidden())
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   assert.equal(requests.length, 1)
   await page.locator('main').evaluate(el => el.hidden = false)
   await summary.getByText('+410', { exact: true }).waitFor()
-  assert.deepEqual(requests[1], { fromRevision: 'previous', toRevision: 'current', summary: 'true' })
+  assert.equal(requests.length, 1)
   assert.equal(await open.locator('.wd-counts').textContent(), '+3−2')
   assert.equal(await second.locator('.wd-counts').textContent(), '+407−0')
   await second.locator('summary').click()
   const more = second.getByRole('button', { name: '显示更多行' })
   await more.waitFor()
-  assert.equal(requests.length, 3)
-  assert.equal(requests[2].path, big.path)
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].path, big.path)
   assert.equal(await second.locator('tr').count(), 200)
   assert.ok(await second.locator('.wd-body').evaluate(el => el.scrollWidth <= el.clientWidth))
   await more.click()
@@ -149,16 +152,16 @@ test('小编文件卡片按需请求单文件差异，正确显示各段新旧�
   await second.getByText('entry-405', { exact: true }).waitFor()
   assert.equal(await second.locator('.wd-insert').count(), 407)
   assert.equal(await more.count(), 0)
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, 2)
 
   await mount({ ...versions, files: [file.path, other.path], changes: [file, other] })
   await second.locator('summary').click()
   await second.getByText('暂时无法读取历史版本。').waitFor()
   await second.getByRole('button', { name: '重试' }).click()
   await second.getByText('新增 assets/plot.pdf').waitFor()
-  assert.equal(requests.length, 5)
+  assert.equal(requests.length, 4)
 
-  await mount({ ...versions, revision: 'switch', files: ['主文件', '主文件'] })
+  await mount({ ...versions, revision: 'switch', files: ['主文件', '主文件'], changes: [folder, main] })
   await first.getByText('· 目录', { exact: true }).waitFor()
   await second.locator('summary').click()
   await second.getByText('last.tex', { exact: false }).waitFor()
@@ -169,5 +172,16 @@ test('小编文件卡片按需请求单文件差异，正确显示各段新旧�
   await open.click()
   await summary.getByText('+3', { exact: true }).waitFor()
   assert.equal(await summary.locator('.wa-removed').innerText(), '−2')
+  const count = requests.length
+  await mount({ ...versions, files: [file.path, big.path], counts: {added: 410, removed: 2} })
+  await summary.getByText('+410', { exact: true }).waitFor()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(requests.length, count)
+  await open.click()
+  await first.locator('table').waitFor()
+  assert.equal(requests.length, count + 1)
+  assert.deepEqual(requests.at(-1), {fromRevision:'previous', toRevision:'current', path:file.path})
+  assert.equal(await open.locator('.wd-counts').textContent(), '+3−2')
+  await summary.getByText('+410', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
 })

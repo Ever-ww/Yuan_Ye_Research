@@ -2,9 +2,9 @@
 
 const { createHash } = require('node:crypto')
 const { checkedReply } = require('../orca/bot.cjs')
-const { recoverSteer } = require('./orca-steer.cjs')
-const { recoverSwitch } = require('./orca-switch.cjs')
-const { confirmProjectChat } = require('./orca-workspace.cjs')
+const { recoverSteer } = require('../orca/orca-steer.cjs')
+const { recoverSwitch } = require('../orca/orca-switch.cjs')
+const { confirmProjectChat } = require('../orca/orca-workspace.cjs')
 const { observeProject: observeWriter, read, waitForReceipt } = require('../orca/project-observer.cjs')
 
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -16,7 +16,7 @@ function details(prompt, user, answer) {
     const index = prompt.lastIndexOf('\n')
     const instruction = index >= 0 && JSON.parse(prompt.slice(index + 1))?.['用户需求']
     if (typeof instruction === 'string' && instruction.trim()) data.userInstruction = instruction
-  } catch { /* Earlier writers may not have used the current JSON envelope. */ }
+  } catch { /* Native slash commands have no project JSON envelope. */ }
   for (const [key, value] of [['startedAt', user.createdAt], ['finishedAt', answer.createdAt]]) {
     if ((Number.isSafeInteger(value) && value >= 1e12) ||
         (typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value)))) {
@@ -35,13 +35,8 @@ async function recoverWriter(transport, input, signal) {
   const { bots } = await read(transport, 'bots.list')
   const local = bots?.filter(b => b.hostId === 'local' && b.name === '小编')
   if (local?.length !== 1 || local[0].id !== botId) throw Error('changed')
-  if (input.cwd !== undefined) {
-    await confirmProjectChat((method, params) => read(transport, method, params), input.cwd, id, signal)
-    transport = observeWriter(transport, signal)
-  } else {
-    const { chats } = await read(transport, 'bots.chats', { botId, all: true })
-    if (!chats?.some(c => c.id === id && c.home === false)) throw Error('context')
-  }
+  await confirmProjectChat((method, params) => read(transport, method, params), input.cwd, id, signal)
+  transport = observeWriter(transport, signal)
 
   const switched = requestId.startsWith('switch:')
   const steered = /^steer:(\d+):(.+)$/.exec(requestId)
@@ -97,7 +92,7 @@ async function recoverWriter(transport, input, signal) {
         if (['model','effort'].some(k => selection[k] && current?.[k] !== selection[k])) throw Error('context')
       }
     }
-    const empty = input.cwd !== undefined && done?.turn === 'own' && page.emptyReply === true
+    const empty = done?.turn === 'own' && page.emptyReply === true
     reply = checkedReply(page, id, prompt, chat.lastTurn ? chat : null, true, empty)
   }
   return { text: reply.text, paperChat: { id, lastTurn: reply.lastTurn },

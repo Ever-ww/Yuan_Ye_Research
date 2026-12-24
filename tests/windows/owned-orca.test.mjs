@@ -31,7 +31,18 @@ function fixture(t) {
     'param($Action, $Instance)',
     'Add-Content -LiteralPath (Join-Path $PSScriptRoot "requests") -Value "$Action $Instance" -Encoding ascii',
     'if ($Action -eq "pair-target") { exit 18 }',
-    'if ($Action -eq "desktop-target" -and (Test-Path (Join-Path $PSScriptRoot "unknown"))) { exit 18 }',
+    'if ($Action -eq "desktop-target") {',
+    '  if (Test-Path (Join-Path $PSScriptRoot "unknown")) { exit 18 }',
+    '  Write-Output "' + id + '"',
+    '}',
+    'if ($Action -eq "desktop-close") {',
+    '  [Console]::Out.WriteLine("' + id + '")',
+    '  [Console]::Out.Flush()',
+    '  if ([Console]::In.ReadLine() -cne $Instance) { exit 16 }',
+    '  if (Test-Path (Join-Path $PSScriptRoot "refused")) { exit 19 }',
+    '  if (Test-Path (Join-Path $PSScriptRoot "uncertain")) { exit 0 }',
+    '  [Console]::Out.WriteLine("closed")',
+    '}',
     'if ($Action -eq "start") {',
     '  if (Test-Path (Join-Path $PSScriptRoot "skip")) { exit 0 }',
     '  if (Test-Path (Join-Path $PSScriptRoot "slow")) { Start-Sleep -Milliseconds 800 }',
@@ -51,6 +62,7 @@ test('普通桌面不签发配对、不关闭窗口，激活后台时绑定已�
   const { pairOrca, openOrcaDesktop, startOrca, stopOwnedOrca, identifyOrca } = await import(url)
   await assert.rejects(pairOrca(), error => {
     assert.equal(error.code, 'desktop-running')
+    assert.equal(error.instanceId, id)
     assert.equal(error.desktopInstance, undefined)
     return true
   })
@@ -64,6 +76,25 @@ test('普通桌面不签发配对、不关闭窗口，激活后台时绑定已�
   await stopOwnedOrca(id)
   assert.deepEqual(calls(), ['pair-target', 'desktop-target', 'pair-target', 'desktop-target',
     'start', 'inspect ' + id, 'desktop ' + id, 'release ' + id])
+})
+
+test('窗口退出复核期间浏览器离开、进程替换或未确认成功，均不得接着启动或配对', onlyWindows, async t => {
+  const { dir, url, calls } = fixture(t)
+  const { closeOrcaDesktop, pairOrca } = await import(url)
+  await assert.rejects(closeOrcaDesktop('invalid'), { code: 'not-managed' })
+  await assert.rejects(closeOrcaDesktop(id, () => false), { code: 'not-managed' })
+  assert.deepEqual(calls(), [])
+  let checks = 0
+  await assert.rejects(closeOrcaDesktop(id, () => ++checks === 1), { code: 'not-managed' })
+  assert.equal(checks, 2)
+  await assert.rejects(closeOrcaDesktop(older), { code: 'not-managed' })
+  await closeOrcaDesktop(id)
+  writeFileSync(join(dir, 'uncertain'), '')
+  await assert.rejects(closeOrcaDesktop(id), { code: 'desktop-close-failed' })
+  writeFileSync(join(dir, 'refused'), '')
+  await assert.rejects(closeOrcaDesktop(id), { code: 'desktop-close-failed' })
+  await assert.rejects(pairOrca(() => true, id), { code: 'unverified-listener' })
+  assert.deepEqual(calls(), [...[id, older, id, id, id].map(value => 'desktop-close ' + value), 'pair-target'])
 })
 
 test('退出时只停止本次启动的后台，既有记录、未实际启动和重复关闭禁止误停', onlyWindows, async t => {

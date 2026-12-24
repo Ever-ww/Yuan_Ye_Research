@@ -12,7 +12,7 @@ export function bindingControls(item:Installed, project:()=>void, orca:()=>void,
   const bindings = box('sk-row sk-bindings')
   for (const [consumer,bot] of Object.entries({note:'小记',translate:'小译',explain:'小释',finder:'小技'})) {
     const toggle = input('为'+bot+'启用 '+item.name,'','checkbox')
-    toggle.checked = !!item.bindings?.includes(consumer) || (consumer==='note' && item.noteEnabled)
+    toggle.checked = !!item.bindings?.includes(consumer)
     toggle.onchange = () => {
       const on = toggle.checked
       toggle.checked = !on

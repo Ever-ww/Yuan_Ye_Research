@@ -140,8 +140,6 @@ test('本机配对仅由显式操作触发，隔离授权信息、复用已有�
   }
 
   await page.clock.install()
-  // An old tab that auto-dismissed on blur must recover the local button.
-  await page.addInitScript(() => sessionStorage.setItem('yy.agent.hidePairHint.v1', '1'))
   await page.goto(origin)
   await connect.waitFor()
   const manual = button('手动配对')
@@ -174,6 +172,7 @@ test('本机配对仅由显式操作触发，隔离授权信息、复用已有�
   assert.ok(await manual.evaluate(el => el === document.activeElement))
   await page.keyboard.press('Enter')
   await field.waitFor()
+  assert.ok(await card.locator('form[data-guide="agent-manual"]').isVisible())
   assert.ok(await card.getByRole('heading', { name: 'Connect to Orca' }).isVisible())
   assert.ok(await card.locator('header').getByRole('button', { name: '返回本机连接' }).isVisible())
   assert.ok(await frame.isHidden() && await connect.isHidden() && await submit.isDisabled())
@@ -311,20 +310,6 @@ test('本机配对仅由显式操作触发，隔离授权信息、复用已有�
   await page.reload()
   await connect.waitFor()
   assert.ok(await frame.isHidden())
-  // Reproduce both versions of the old shortcut to the native blank form.
-  for (const key of ['yy.agent.hidePairHint.v1', 'yy.agent.preferWorkspace.v1']) {
-    await page.evaluate(k => localStorage.setItem(k, '1'), key)
-    await page.reload()
-    await connect.waitFor()
-    await child.locator('h1').filter({ hasText: 'Connect to Orca' }).waitFor({ state: 'attached' })
-    assert.ok(await frame.isHidden())
-    await manual.click()
-    await back.waitFor()
-    await noShortcut()
-    await back.click()
-    await connect.waitFor()
-    await page.evaluate(k => localStorage.removeItem(k), key)
-  }
   await page.goto(origin + '/index.html?plugin=agent&connection=manual')
   await back.waitFor()
   assert.ok(await frame.isHidden() && await connect.isHidden())

@@ -4,7 +4,7 @@ import {
   Star, Trash2, Upload, X, type IconNode,
 } from 'lucide'
 import {
-  api, ask, button, div, el, field, form, get, icon, label, menu, notify, pathOf, request, run, select, set,
+  api, ask, button, div, el, field, form, get, icon, label, menu, pathOf, request, run, select, set,
   type Entry, type Project,
 } from './ui'
 import './library.css'

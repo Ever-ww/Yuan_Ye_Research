@@ -685,7 +685,6 @@ async function checkTaskActions({page,view,button,path,api,root,shot}) {
   const gate = Promise.withResolvers()
   const requests = []
   await page.route('**/api/write/assistant',route=>route.fulfill({json:{
-    nativeWorkspace:true, turnControl:true, conversations:true, messageActions:true,
     agents:[{id:'codex',models:[]}],bots:[{name:'小编',id:'editor',agent:'codex',model:'default'}]
   }}))
   await page.route('**/api/write/projects/*/messages?*',route=>route.fulfill({json:[]}))

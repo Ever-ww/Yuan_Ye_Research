@@ -77,7 +77,6 @@ from .plugins import PluginManager
 from .themes import get_available_themes, get_theme_css
 from .share import (
     create_share_token,
-    get_share_token,
     get_share_info,
     revoke_share_token,
     get_note_by_token,

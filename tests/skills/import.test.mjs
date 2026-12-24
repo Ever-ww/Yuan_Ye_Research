@@ -145,7 +145,7 @@ test('隔离浏览器上传多技能 ZIP，预览后只下载勾选项，分别�
   const toggle = check('为小记启用 compare')
   await toggle.click()
   await btn('取消').click()
-  assert.equal((await catalog())[0].noteEnabled, false)
+  assert.deepEqual((await catalog())[0].bindings, [])
   await toggle.click()
   await btn('为小记启用').click()
   await page.getByText(/使用方.*小记/).waitFor()
@@ -177,7 +177,7 @@ test('隔离浏览器上传多技能 ZIP，预览后只下载勾选项，分别�
   await page.keyboard.press('Escape')
   const all = await catalog()
   assert.deepEqual(all.map(i=>i.name), ['compare','figures','unused'])
-  assert.equal(all.some(i=>i.noteEnabled),false)
+  assert.equal(all.some(i=>i.bindings.length),false)
   assert.deepEqual(errors, [])
 })
 

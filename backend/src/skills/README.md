@@ -73,7 +73,7 @@
 | `/api/skills/sync` | GET 查询状态。POST 传 `{"shared":true}` 更新公共索引，传 `{}` 按本机主题补充采集，传 `query` 或 `repos` 检索新关键词或指定公开仓库。通过 `/sync/cancel` 取消 |
 | `/api/skills/settings`、`/test`、`/cache/clear` | 读取和修改配置、测试 GitHub、清理文档缓存。Windows 通过当前用户的 DPAPI 保护 Token，只给官方 API 请求添加凭据 |
 | `/api/skills/library` | 预览 GitHub 与上传来源、查看文件、按已预览版本确认下载、检查更新、按版本显示使用方和删除保护 |
-| `/api/skills/library/binding` | POST 传 `consumer`、`name`、`version`、`enabled`。小记、小译、小释、小技分别使用 note、translate、explain、finder。原 /note 路由保持兼容 |
+| `/api/skills/library/binding` | POST 传 `consumer`、`name`、`version`、`enabled`。小记、小译、小释、小技分别使用 note、translate、explain、finder。按 `bindings` 中的标识显示开关状态。 |
 | `/api/skills/library/orca` | GET 列出已核实的本机工作区和离线关联。POST 只收目标 ID、技能名、版本及开关，开启时重新核实。论文项目使用 Write 的项目接口 |
 | `/api/skills/agent/review` | 确认后在新的小技支线审查当前技能及用户勾选的少量文本。拒收带工具的回复，不复用聊天历史或手动检索技能，不自动批准、重发或安装 |
 | `/api/skills/agent` | YY 宿主的[小技适配](../orca/skills-agent.mjs)，复用 Orca 支线、审批和工具。模型回复中的仓库仅列为候选，下载由用户另行操作 |

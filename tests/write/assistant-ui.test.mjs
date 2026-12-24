@@ -77,7 +77,7 @@ async function checkRefineOptions(page, choice) {
 // Bundle the controls in memory. No listening socket, real PDF,
 // local user data, external service, token or Orca account is involved.
 const buildThread = 'b'.repeat(32)
-async function assistantFixture(t, ready = false, { routeProjects, buildFeedback = false, settings = false, previousReply = false } = {}) {
+async function assistantFixture(t, ready = false, { routeProjects, buildFeedback = false, settings = false } = {}) {
   const input = resolve('frontend/src/plugins/write/fixture.ts').replaceAll('\\','/')
   const bundle = await build({
     configFile: false, publicDir: false, logLevel: 'error',
@@ -117,10 +117,8 @@ async function assistantFixture(t, ready = false, { routeProjects, buildFeedback
         {id:'demo',label:'GPT-6.3-Astra',efforts:[{id:'high',label:'High'},{id:'low',label:'Low'}]},
         {id:'other',label:'Other',efforts:[{id:'low',label:'Low'}]},
       ]},{id:'copilot',models:[{id:'second',label:'Second',efforts:[]}]},{id:'gemini',models:[]}],
-      connected: false, hint: '', purpose:'论文写作', turnControl:true, nativeWorkspace:true,previousReply,
+      connected: false, hint: '', purpose:'论文写作',
       ...(settings && { reason: ready || creations.length ? '' : 'missing' }),
-      ...((routeProjects || buildFeedback) && { conversations: true, messageActions: true }),
-      ...(buildFeedback && { buildFeedback: true }),
     })
     if (pathname === '/api/write/assistant/options') return json({
       defaultAgent: 'codex', agents:[{id:'codex',models:[],permissions:['ask']}], pendingDisconnect:false,
@@ -129,9 +127,14 @@ async function assistantFixture(t, ready = false, { routeProjects, buildFeedback
       creations.push(req.postDataJSON())
       return json({state:'created',pendingDisconnect:false})
     }
-    if (buildFeedback && pathname.endsWith('/conversations')) return json([{id:buildThread,title:'修复论文'}])
+    if (pathname.endsWith('/conversations') && req.method() === 'GET') {
+      if (new URL(req.url()).searchParams.get('botId') !== 'editor') errors.push('缺少项目对话所属小编')
+      return json(buildFeedback ? [{id:buildThread,title:'修复论文'}] : [{id:'default',title:'新对话'}])
+    }
+    if (pathname.endsWith('/assistant/previous') && req.method() === 'GET') return json({available:false})
     if (pathname.endsWith('/messages')) {
-      if (!buildFeedback && new URL(req.url()).searchParams.has('conversationId')) errors.push('旧版服务不接收 conversationId')
+      const query = new URL(req.url()).searchParams
+      if (query.get('botId') !== 'editor' || !query.get('conversationId')) errors.push('缺少小编或项目对话标识')
       return json([])
     }
     if (pathname === '/api/write/projects/test/assistant') {
@@ -443,7 +446,7 @@ test('Write 设置的小编折叠区只检测，显式创建并确认实时连�
   await draft.fill('未发送的论文草稿')
   const custom = route => route.fulfill({ json: {
     reason: '', bots: [{ id: 'editor', name: '小编', agent: 'codex', model: 'paper-editor-42' }],
-    agents: [], connected: false, pendingDisconnect: false, hint: '', purpose: '论文写作', nativeWorkspace: true,
+    agents: [], connected: false, pendingDisconnect: false, hint: '', purpose: '论文写作',
   } })
   await page.route('**/api/write/assistant', custom)
   await button(details, '重新检测').click()
@@ -455,7 +458,7 @@ test('Write 设置的小编折叠区只检测，显式创建并确认实时连�
   // A detected, but unavailable, agent should not invite duplicate bot creation.
   const unavailable = route => route.fulfill({ json: {
     reason: 'unavailable', bots: [], agents: [], connected: false, pendingDisconnect: true,
-    hint: '请在 Orca 中检查小编的智能体是否可用。', purpose: '论文写作', nativeWorkspace: true,
+    hint: '请在 Orca 中检查小编的智能体是否可用。', purpose: '论文写作',
   } })
   await page.route('**/api/write/assistant', unavailable)
   await button(details, '重新检测').click()
@@ -529,7 +532,7 @@ test('小编项目配置、启用技能、显式引用、微调结果及一次�
   assert.equal(messages[0].reference.text,quote)
   assert.deepEqual(messages[0].skills,['plot'])
   assert.equal(messages[0].botId,'editor')
-  assert.equal(Object.hasOwn(messages[0],'conversationId'),false)
+  assert.equal(messages[0].conversationId,'default')
   assert.equal(Object.hasOwn(messages[0],'repairId'),false)
   assert.deepEqual(messages[0].selection,{agent:'codex',model:'demo',effort:'low'})
   assert.equal(messages[0].instruction, instruction)
@@ -673,7 +676,7 @@ test('小编新建、切换对话按项目隔离，草稿和暂停的队列不�
   async function routeProjects(route) {
     const request = route.request()
     const {pathname,searchParams} = new URL(request.url())
-    const [,id,resource] = pathname.match(/^\/api\/write\/projects\/([^/]+)\/(\w+)$/) || []
+    const [,id,resource] = pathname.match(/^\/api\/write\/projects\/([^/]+)\/(\w+|assistant\/previous)$/) || []
     const project = projects[id]
     const body = request.method() === 'POST' ? request.postDataJSON() : undefined
     const bot = body ? body.botId : searchParams.get('botId')
@@ -686,6 +689,7 @@ test('小编新建、切换对话按项目隔离，草稿和暂停的队列不�
         project[extra] = {title:'新对话', messages:[]}
         return route.fulfill({json:{id:extra,title:project[extra].title}})
       }
+      if (thread && resource === 'assistant/previous' && !body) return route.fulfill({json:{available:false}})
       if (thread && resource === 'messages' && !body) {
         reads.push([id,conversationId])
         return route.fulfill({json:thread.messages})
@@ -1041,7 +1045,6 @@ test('小编消息操作区分用户和助手，回复关联原消息，分支�
   const msg = (role,text) => ({id:(++seq).toString(16).padStart(32,'0'),role,text,createdAt:stamp,files:[]})
   const user = msg('user','完善论文摘要')
   const answer = msg('assistant','建议增加对比实验')
-  answer.recoveredText = '找回的响应\n<test>\n6 处修改'
   const original = [{...msg('user','旧消息'),createdAt:null},msg('assistant','旧答案'),user,answer]
   const threads = {default:original}
   const forks = [], writes = []
@@ -1097,13 +1100,8 @@ test('小编消息操作区分用户和助手，回复关联原消息，分支�
   assert.equal(await row(answer.text).locator('time').getAttribute('datetime'),stamp)
   await tool(user.text,'复制').click()
   assert.equal(await page.evaluate(()=>window.copied),user.text)
-  const raw = row(answer.text).locator('.wa-recovered pre')
-  assert.ok(await raw.isHidden())
-  await row(answer.text).getByText('查看找回的原始回复').click()
-  assert.equal(await raw.innerText(),answer.recoveredText)
-  await tool(answer.text,'复制原始回复').click()
-  assert.equal(await page.evaluate(()=>window.copied),answer.recoveredText)
-  await row(answer.text).getByText('查看找回的原始回复').click()
+  await tool(answer.text,'复制').click()
+  assert.equal(await page.evaluate(()=>window.copied),answer.text)
   for (const [width,selector] of [[320,'.ww-grid'],[1200,'.wa-transcript']]) {
     await page.locator('.ww-project').evaluate((el,w)=>el.style.width=w+'px',width)
     await tool(answer.text,'将此消息滚动到顶部').click()
@@ -1564,11 +1562,11 @@ test('上次未同步答复只凭本项目原会话找回，未发新请求或�
     if (url.pathname.endsWith('/assistant/recover-previous')) {
       calls.push(req.postDataJSON())
       recovered = true
-      return route.fulfill({json:{recovered:true,applied:false,patches:0}})
+      return route.fulfill({json:{recovered:true}})
     }
     return route.fallback()
   }
-  const {page,btn,errors,messages} = await assistantFixture(t,true,{routeProjects,buildFeedback:true,previousReply:true})
+  const {page,btn,errors,messages} = await assistantFixture(t,true,{routeProjects,buildFeedback:true})
   const key = {botId:'editor',conversationId:buildThread}
   await btn('找回答复').waitFor()
   assert.deepEqual(calls,[key])
@@ -1936,7 +1934,13 @@ test('YY 请求报错不回填或覆盖下一条草稿，准备失败只提供�
   const gate = Promise.withResolvers()
   const url = '**/api/write/projects/test/assistant'
   const sent = []
+  const turns = [], recovered = []
+  await page.route(url+'/recover', route=>{
+    recovered.push(route.request().postDataJSON())
+    return route.fulfill({status:409,json:{detail:'写作服务暂时不可用，未重新发送。'}})
+  })
   await page.route(url,async route=>{
+    turns.push(route.request().postDataJSON())
     sent.push(route.request().postDataJSON().instruction)
     await gate.promise
     return route.fulfill({status:503,json:{detail:'写作服务暂时不可用'}})
@@ -1949,7 +1953,7 @@ test('YY 请求报错不回填或覆盖下一条草稿，准备失败只提供�
   await input.fill('正在输入的新要求')
   await page.evaluate(()=>window.component.quote({text:'新引用',path:'main.tex',line:3,endLine:3}))
   gate.resolve()
-  await page.locator('.wa-log').getByText('写作服务暂时不可用').waitFor()
+  await page.locator('.wa-log').getByText('写作服务暂时不可用，未重新发送。').waitFor()
   await page.waitForFunction(()=>!window.component.busy())
   assert.equal(await input.inputValue(),'正在输入的新要求')
   assert.equal(await page.locator('.wa-quote span').innerText(),'新引用')
@@ -1967,6 +1971,8 @@ test('YY 请求报错不回填或覆盖下一条草稿，准备失败只提供�
   await btn('恢复草稿').click()
   assert.equal(await input.inputValue(),'准备阶段尚未发送')
   assert.deepEqual(sent,['上一条要求','正在输入的新要求'])
+  assert.deepEqual(recovered,turns)
+  assert.notEqual(turns[0].turnId,turns[1].turnId)
   assert.deepEqual(errors,[])
 })
 

@@ -6,8 +6,7 @@ import type { Harness, Writer } from './writer-options'
 export type Live = {connected: boolean; pendingDisconnect: boolean}
 export type Status = Live & {
   bots: Writer[]; agents?: Harness[]; hint: string; reason?: string; purpose: string
-  creationPending?: boolean; turnControl?: boolean; conversations?: boolean; buildFeedback?: boolean
-  messageActions?: boolean; turnRecovery?: boolean; nativeWorkspace?: boolean; previousReply?: boolean
+  creationPending?: boolean
 }
 
 // A single Write service owns the Bot and the optional live device for all projects.

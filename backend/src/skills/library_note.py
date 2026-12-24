@@ -72,7 +72,7 @@ def bindings(store, consumer):
     return {"items": items}
 
 
-def change(store, name, version, enabled, consumer="note"):
+def change(store, name, version, enabled, consumer):
     if consumer not in BOT_LABELS:
         raise HTTPException(422, "请选择有效的 Bot。")
     label = BOT_LABELS[consumer].split(" · ")[-1]

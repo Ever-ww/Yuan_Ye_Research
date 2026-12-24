@@ -83,15 +83,15 @@
 
 `GET /api/write/assistant` 返回小编和本机支持的 Harness、模型、思考强度。发送时通过 `selection` 指定 `agent` 和可选的 `model`、`effort`。只修改项目会话，跨 Harness 切换需要 Orca 支持 `agent-session.switch-provider.v2`。不支持时保留原对话并提示用户。不会更新 Bot 全局默认值或权限。
 
-当 `conversations` 为真时，使用 `GET /api/write/projects/{uid}/conversations?botId=…` 列出本项目对话，向相同路径 POST `{botId}` 新建。查询 `messages` 或发送 `assistant` 时携带 `conversationId`。原有会话使用 `default`。项目私有库保存标题、问答和 Orca 支线映射，导出论文时不包含这些数据。浏览器不能指定原生支线 ID。
+使用 `GET /api/write/projects/{uid}/conversations?botId=…` 列出本项目对话，向相同路径 POST `{botId}` 新建。查询 `messages` 或发送 `assistant` 时携带 `conversationId`。原有会话使用 `default`。项目私有库保存标题、问答和 Orca 支线映射，导出论文时不包含这些数据。浏览器不能指定原生支线 ID。
 
-当 `messageActions` 为真时，用户消息和小编回答分别带稳定 ID、UTC 时间或空值。向 `conversations` 提交 `{botId, conversationId, messageId, action}` 可从回答创建分支（`branch`），或回到提问前（`rewind`）。两个操作均保留原对话，不改动论文版本。发送 `replyTo` 时仅接受当前对话内消息 ID，服务端解析内容。
+用户消息和小编回答分别带稳定 ID、UTC 时间或空值。向 `conversations` 提交 `{botId, conversationId, messageId, action}` 可从回答创建分支（`branch`），或回到提问前（`rewind`）。两个操作均保留原对话，不改动论文版本。发送 `replyTo` 时仅接受当前对话内消息 ID，服务端解析内容。
 
 ### 断流与重连
 
-当 `turnRecovery` 为真时，断流可以用原请求体 POST 到 `/api/write/projects/{uid}/assistant/recover`。此路径只允许接回已有任务，按项目、对话、Bot、原始请求指纹及回执校验，永不发起新的模型请求。已提交的结果直接读取历史。写作服务区分等待窗口、传输故障和明确的 Agent 终态。对没有原始版本信息的旧回执，可向 `assistant/recover-previous` 提交 `{botId, conversationId}` 只读找回问答，原始回复不写入论文。
+发送、停止和恢复写作任务时必须携带同一个 `turnId`（UUID v4）。每个新任务单独生成编号。断流可以用原请求体 POST 到 `/api/write/projects/{uid}/assistant/recover`。此路径只允许接回已有任务，按项目、对话、Bot、原始请求指纹及回执校验，永不发起新的模型请求。已提交的结果直接读取历史。写作服务区分等待窗口、传输故障和明确的 Agent 终态。只接受与当前项目、对话和任务记录一致的回执。
 
-当 `previousReply` 为真时，项目下的 `GET assistant/previous?botId=…&conversationId=…` 仅读取未同步回执是否存在。用户选择「找回答复」后才请求 `assistant/recover-previous`，复核当前项目、聊天及回执，再补写对话记录。没有可信版本范围时不生成 Diff 或回退入口。
+项目下的 `GET assistant/previous?botId=…&conversationId=…` 仅读取未同步回执是否存在。用户选择「找回答复」后才请求 `assistant/recover-previous`，复核当前项目、聊天及回执，再补写对话记录。没有可信版本范围时不生成 Diff 或回退入口。
 
 Write 的 NDJSON 在普通模式仅传输心跳、必要状态、最终答复或错误。只有已连接实时写作的初稿任务（`mode=draft`）按本轮范围传输 `delta` 和 `tool`。重连后 `snapshot: true` 的文本覆盖临时预览，工具按 `id` 更新，状态为 `running`、`done` 或 `error`。工具摘要做脱敏和长度限制，不进入问答历史。Orca 将中间工具日志标为截短时，Write 通过原生项目历史核实最终正文。
 
@@ -101,7 +101,7 @@ Write 的 NDJSON 在普通模式仅传输心跳、必要状态、最终答复或
 
 任务结果与历史的 `changes` 记录每个文件的增删统计。项目下的 `GET diff?fromRevision=…&toRevision=…` 可加 `summary=true` 只取统计，或用 `path` 与 `kind` 取得单个文件的全部差异。版本范围严格绑定本项目，统计与正文从同一对版本计算。
 
-当 `nativeWorkspace` 为真时，首次发送按服务端项目 ID 解析绝对路径，在 Orca 复用或登记本机 folder，核对工作区和聊天归属。新映射与旧 Bot 支线分开。权限审批、工具、模型执行归 Orca。写作请求可带 `engine` 和手动修复时的 `repairId`，回复文本仅用于展示。任务内由小编使用文件工具及本机编译器自主修复。停止与连接异常均须核实实际结果，无法核实的记录只在用户确认后通过 `POST assistant/finish` 结束。
+首次发送按服务端项目 ID 解析绝对路径，在 Orca 复用或登记本机 folder，核对工作区和聊天归属。权限审批、工具、模型执行归 Orca。写作请求可带 `engine` 和手动修复时的 `repairId`，回复文本仅用于展示。任务内由小编使用文件工具及本机编译器自主修复。停止与连接异常均须核实实际结果，无法核实的记录只在用户确认后通过 `POST assistant/finish` 结束。
 
 收到带有 `prompt` 的 `blockedOn` 时，前端在当前小编对话展示审批或问题。用户确认后调用 `POST /api/write/projects/{uid}/assistant/respond`，提交 `turnId`、`promptId` 与 `optionId` 或 `answers`。只有原任务进程持有原生标识，提交前再次核实项目、会话、任务、卡片版本及选项。重连只恢复当前卡片，不重放用户决定。无法确认结果时不重试。实时反馈连接只负责流式展示，审批和回答不依赖它。
 
@@ -109,9 +109,9 @@ Write 的 NDJSON 在普通模式仅传输心跳、必要状态、最终答复或
 
 ### 技能与翻译
 
-本机技能库由「设置 → Write」和「项目库」共用。通过 `GET /api/write/skills` 获取全部已安装版本。在此路径下用 `POST /github` 或 `POST /upload` 读取清单，`POST /preview` 预览，`POST /install` 按预览版本保存，不创建项目或启用技能。全局和各项目的预览令牌各自独立。确认卸载后调用 `POST /remove`，按名称和版本清理库记录和核验过的停用副本。若仍启用、回收站仍引用或文件校验失败，返回 409。
+本机技能库由「设置 → Write」和「项目库」共用。通过 `GET /api/write/skills` 获取全部已安装版本。在此路径下用 `POST /github` 或 `POST /upload` 读取清单，`POST /preview` 预览，`POST /install` 按预览版本保存，不创建项目或启用技能。预览令牌仅供本机技能库导入使用，有效期 15 分钟。确认卸载后调用 `POST /remove`，按名称和版本清理库记录和核验过的停用副本。若仍启用、回收站仍引用或文件校验失败，返回 409。
 
-项目页通过 `GET /api/write/projects/{uid}/skills` 获取当前项目的选择。在此路径下用 `POST /reuse` 离线选用库中版本，切换时传入预期旧版本 `replace` 并保留原启停状态。`POST /manage` 的 `enable` 和 `disable` 只切换该项目。项目级导入接口为旧客户端保留。
+项目页通过 `GET /api/write/projects/{uid}/skills` 获取当前项目的选择。在此路径下用 `POST /reuse` 离线选用库中版本，切换时传入预期旧版本 `replace` 并保留原启停状态。`POST /manage` 的 `enable` 和 `disable` 只切换该项目。项目页仅从本机技能库选择，导入统一在「设置 → Write」或「项目库」完成。
 
 [Write 选段翻译](../../../frontend/src/plugins/write/translation-api.ts)每次打开或重试都通过 YY 网关请求 `GET /api/read/providers?cached=true`。只有选中需重新检测的小译时才请求 `GET /api/read/providers`。外发授权限定在本项目标签内，服务配置或模型变化时重新确认。`POST /api/read/translate` 只提交选段、语向、服务、模型和配置版本。Read 后台提供翻译服务，手动停止后不影响小编、项目编辑与编译。
 

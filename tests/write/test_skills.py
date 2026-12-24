@@ -15,7 +15,8 @@ import httpx
 from fastapi import FastAPI, HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "src"))
-from write import projects, search, skill_sources, skills
+from write import projects, search, skills
+from yy import skill_sources
 from write.assistant_edits import skill_text
 from write.store import Store
 
@@ -80,14 +81,14 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         return response.json()
 
     async def upload(self, content, filename="SKILL.md", status=200):
-        result = await self.http.post(self.base + "/upload", files={"file": (filename, content)})
+        result = await self.http.post("skills/upload", files={"file": (filename, content)})
         self.assertEqual(result.status_code, status, result.text)
         return result.json()
 
     async def prepared(self, data):
         result = await self.upload(data)
         selection = dict(token=result["token"], path="SKILL.md")
-        preview = await self.post(self.base + "/preview", selection)
+        preview = await self.post("skills/preview", selection)
         return {**selection, "version": preview["version"]}
 
     async def global_install(self, data):
@@ -170,8 +171,9 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(image["text"])
         for file in ("../SKILL.md", "nested/script.py", "huge.txt", "missing"):
             await self.post("skills/file", dict(item, file=file), 422)
-        private = await self.upload(raw, "paper.zip")
-        await self.post("skills/file", {**item, "token": private["token"], "file": "SKILL.md"}, 409)
+        private = await self.upload(markdown())
+        await self.post("skills/file", {**item, "token": private["token"], "file": "SKILL.md"}, 422)
+        await self.post("skills/file", {**item, "token": "unknown", "file": "SKILL.md"}, 409)
         self.assertEqual((await self.http.get("skills")).json(), [])
         self.assertFalse(self.active.exists())
 
@@ -192,26 +194,31 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         project = self.store.create("next")
         target = f"projects/{project['id']}/skills"
         self.assertEqual((await self.http.get(target)).json(), [])
-        self.assertEqual((await self.http.get(target + "/library")).json(), catalog)
+        self.assertEqual((await self.http.get("skills")).json(), catalog)
         await self.post(target + "/reuse", old)
         self.assertTrue((await self.http.get(target)).json()[0]["enabled"])
         self.assertEqual(self.store.project(project["id"]), project)
 
-    async def test_global_github_import_selected_only_and_project_tokens_are_isolated(self):
+    async def test_project_routes_cannot_import_skills(self):
+        choice = await self.prepared(markdown())
+        for path in ("preview", "install", "github"):
+            await self.post(self.base + "/" + path, choice, 404)
+        response = await self.http.post(self.base + "/upload", files={"file": ("SKILL.md", markdown())})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual((await self.http.get(self.base + "/library")).status_code, 404)
+        self.assertEqual((await self.http.get("skills")).json(), [])
+        self.assertFalse(self.active.exists())
+
+    async def test_global_github_import_selected_only_and_project_isolation(self):
         files = {"plot/SKILL.md": markdown("plot"), "plot/data/example.csv": b"a,b,c",
                  "other/SKILL.md": markdown("unused")}
         archive = bundle({"repo-main/" + key: raw for key, raw in files.items()})
-        personal = await self.prepared(markdown())
-        await self.post("skills/preview", personal, 409)
-        await self.post("skills/install?uid=" + self.uid, personal, 409)
         with patch.object(skill_sources, "download", side_effect=[
                 tree_payload(files), files["plot/SKILL.md"], files["plot/SKILL.md"], archive]):
             source = await self.post("skills/github", {"url": "https://github.com/example/research"})
             choice = {"path": "plot/SKILL.md", "token": source["token"]}
-            await self.post(self.base + "/preview", choice, 409)
             preview = await self.post("skills/preview", choice)
             selected = {**choice, "version": preview["version"]}
-            await self.post(self.base + "/install", selected, 409)
             await self.post("skills/install", selected)
         self.assertEqual((await self.http.get("skills")).json(),
                          [dict(preview, instructionBytes=len(files["plot/SKILL.md"]))])
@@ -313,17 +320,18 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         obj = await self.upload(body, "skills.zip")
         self.assertEqual(len(obj["items"]), 3)
         selection = {"token": obj["token"], "path": "source/polish/SKILL.md"}
-        await self.post(self.other + "/preview", selection, 409)
-        info = await self.post(self.base + "/preview", selection)
+        await self.post(self.other + "/preview", selection, 404)
+        info = await self.post("skills/preview", selection)
         self.assertCountEqual(info["files"], ["SKILL.md", "example.tex", "scripts/run.py"])
         self.assertEqual(info["text"], markdown().decode())
         self.assertEqual(info["origin"], "本地上传")
         self.assertFalse(self.active.exists())
         self.assertEqual((await self.http.get(self.base)).json(), [])
-        await self.post(self.base + "/install", {**selection, "version": "wrong"}, 422)
+        await self.post("skills/install", {**selection, "version": "wrong"}, 422)
         install = {**selection, "version": info["version"]}
-        await self.post(self.other + "/install", install, 409)
-        await self.post(self.base + "/install", install)
+        await self.post(self.other + "/install", install, 404)
+        await self.post("skills/install", install)
+        await self.post(self.base + "/reuse", dict(name=info["name"], version=info["version"]))
         self.assertEqual((await self.http.get(self.other)).json(), [])
         self.assertEqual([p.name for p in self.active.iterdir()], ["polish"])
         self.assertFalse((self.active / "polish/other").exists())
@@ -335,17 +343,17 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.store.history(self.uid)), 1)
 
     async def test_manage_update_while_disabled_and_persistent_install(self):
-        older = await self.prepared(markdown())
-        newer = await self.prepared(markdown(text="New instructions"))
-        await self.post(self.base + "/install", older)
+        older = await self.global_install(markdown())
+        newer = await self.global_install(markdown(text="New instructions"))
+        await self.post(self.base + "/reuse", older)
         control = {"name": "polish", "version": older["version"]}
         disabled = await self.post(self.base + "/manage", {**control, "action": "disable"})
         self.assertFalse(disabled[0]["enabled"])
         with self.assertRaises(HTTPException):
             skill_text(self.root, ["polish"])
         self.assertTrue((self.private / "disabled-skills/polish/SKILL.md").is_file())
-        await self.post(self.base + "/install", newer, 409)
-        await self.post(self.base + "/install", {**newer, "replace": older["version"]})
+        await self.post(self.base + "/reuse", newer, 409)
+        await self.post(self.base + "/reuse", {**newer, "replace": older["version"]})
         await self.post(self.base + "/manage", {**control, "action": "remove"}, 409)
         self.install_app()
         items = (await self.http.get(self.base)).json()
@@ -366,13 +374,14 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
                           "kit/unselected/SKILL.md": markdown("unselected")})
         batch = await self.upload(archive, "kit.zip")
         choice = dict(token=batch["token"], path="kit/polish/SKILL.md")
-        preview = await self.post(self.base + "/preview", choice)
+        preview = await self.post("skills/preview", choice)
         ref = dict(name="polish", version=preview["version"])
-        self.assertEqual((await self.http.get(self.other + "/library")).json(), [])
+        self.assertEqual((await self.http.get("skills")).json(), [])
         await self.post(self.other + "/reuse", ref, 409)
-        await self.post(self.base + "/install", {**choice, "version": ref["version"]})
+        await self.post("skills/install", {**choice, "version": ref["version"]})
+        await self.post(self.base + "/reuse", ref)
         self.install_app()
-        library = (await self.http.get(self.other + "/library")).json()
+        library = (await self.http.get("skills")).json()
         self.assertEqual(library, [{**preview, "instructionBytes": len(instructions)}])
         self.assertEqual((await self.http.get(self.other)).json(), [])
         self.assertEqual((await self.post(self.other + "/reuse", ref)), {"name": "polish"})
@@ -392,19 +401,19 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         self.store.update(self.uid, {"deleted": True})
         self.store.purge(self.uid)
         self.install_app()
-        self.assertEqual((await self.http.get(self.other + "/library")).json(), library)
+        self.assertEqual((await self.http.get("skills")).json(), library)
         await self.post(self.other + "/reuse", ref)
         self.assertEqual((copy / "SKILL.md").read_bytes(), instructions)
         self.assertEqual(self.store.project(self.second["id"])["revision"], self.second["revision"])
 
     async def test_library_version_selection_replacement_and_hash_verification(self):
-        old = await self.prepared(markdown())
-        new = await self.prepared(markdown(text="Version 2"))
+        old = await self.global_install(markdown())
+        new = await self.global_install(markdown(text="Version 2"))
         first = {"name": "polish", "version": old["version"]}
         second = {"name": "polish", "version": new["version"]}
-        await self.post(self.base + "/install", old)
-        await self.post(self.base + "/install", dict(**new, replace=old["version"]))
-        versions = [i["version"] for i in (await self.http.get(self.base + "/library")).json()]
+        await self.post(self.base + "/reuse", old)
+        await self.post(self.base + "/reuse", dict(**new, replace=old["version"]))
+        versions = [i["version"] for i in (await self.http.get("skills")).json()]
         self.assertEqual(versions, [new["version"], old["version"]])
         await self.post(self.other + "/reuse", first)
         await self.post(self.other + "/manage", dict(**first, action="disable"))
@@ -415,7 +424,7 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         await self.post(self.other + "/manage", dict(**second, action="enable"))
         root = self.store.root(self.second["id"])
         self.assertIn("Version 2", skill_text(root, ["polish"])["polish"])
-        self.assertEqual(len((await self.http.get(self.other + "/library")).json()), 2)
+        self.assertEqual(len((await self.http.get("skills")).json()), 2)
         with self.store.connect(True) as db:
             db.execute("UPDATE skill_files SET data=? WHERE version=?", (markdown(text="Tampered"), old["version"]))
         await self.post(self.other + "/reuse", dict(**first, replace=new["version"]), 409)
@@ -427,10 +436,10 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         await self.post(self.other + "/reuse", dict(first, name="../bad"), 422)
 
     async def test_import_verified_legacy_installs_only(self):
-        data = await self.prepared(markdown())
-        changed = await self.prepared(markdown("changed"))
-        await self.post(self.base + "/install", data)
-        await self.post(self.base + "/install", changed)
+        data = await self.global_install(markdown())
+        changed = await self.global_install(markdown("changed"))
+        await self.post(self.base + "/reuse", data)
+        await self.post(self.base + "/reuse", changed)
         ref = dict(name="polish", version=data["version"])
         await self.post(self.base + "/manage", dict(**ref, action="disable"))
         (self.active / "changed/SKILL.md").write_bytes(markdown("changed", text="not approved"))
@@ -443,12 +452,12 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
             db.execute("DELETE FROM skill_library")
         self.install_app()
         self.store.update(self.uid, {"deleted": True})
-        self.assertEqual((await self.http.get(self.base + "/library")).status_code, 404)
+        self.assertEqual((await self.http.get(self.base)).status_code, 404)
         await self.post(self.base + "/reuse", ref, 404)
-        self.assertEqual((await self.http.get(self.other + "/library")).json(), [])
+        self.assertEqual((await self.http.get("skills")).json(), [])
         self.store.update(self.uid, {"deleted": False})
         self.assertEqual([item["name"] for item in (await self.http.get("skills")).json()], ["polish"])
-        local = (await self.http.get(self.other + "/library")).json()
+        local = (await self.http.get("skills")).json()
         self.assertEqual([item["name"] for item in local], ["polish"])
         await self.post(self.other + "/reuse", ref)
         self.assertEqual(skill_text(self.store.root(self.second["id"]), ["polish"])["polish"], markdown().decode())
@@ -457,16 +466,17 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
     async def test_update_and_uninstall_reject_local_drift_including_hidden_files(self):
         upload = await self.upload(bundle({"p/SKILL.md": markdown(), "p/notes/a.txt": b"old"}), "p.zip")
         selected = {"token": upload["token"], "path": "p/SKILL.md"}
-        info = await self.post(self.base + "/preview", selected)
-        await self.post(self.base + "/install", {**selected, "version": info["version"]})
+        info = await self.post("skills/preview", selected)
+        await self.post("skills/install", {**selected, "version": info["version"]})
+        await self.post(self.base + "/reuse", dict(name=info["name"], version=info["version"]))
         meta = self.private / "skills/polish.json"
         self.assertEqual(json.loads(meta.read_bytes())["sha256"]["notes/a.txt"], hashlib.sha256(b"old").hexdigest())
         remove = dict(name="polish", version=info["version"], action="remove")
-        update = {**await self.prepared(markdown(text="updated")), "replace": info["version"]}
+        update = {**await self.global_install(markdown(text="updated")), "replace": info["version"]}
         directory = self.active / "polish"
 
         async def blocked():
-            await self.post(self.base + "/install", update, 409)
+            await self.post(self.base + "/reuse", update, 409)
             await self.post(self.base + "/manage", remove, 409)
             self.assertEqual((directory / "SKILL.md").read_bytes(), markdown())
             self.assertEqual(json.loads(meta.read_bytes())["version"], info["version"])
@@ -502,8 +512,8 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         await self.post(self.base + "/manage", remove)
 
     async def test_removal_rechecks_after_rename_and_rejects_links(self):
-        info = await self.prepared(markdown())
-        await self.post(self.base + "/install", info)
+        info = await self.global_install(markdown())
+        await self.post(self.base + "/reuse", info)
         control = dict(name="polish", version=info["version"], action="remove")
         file = self.active / "polish/SKILL.md"
         original = Path.rename
@@ -546,8 +556,9 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
             "secret.bib": b"@book{private-key,",
         }), "skills.zip")
         selected = {"token": obj["token"], "path": "SKILL.md"}
-        info = await self.post(self.base + "/preview", selected)
-        await self.post(self.base + "/install", {**selected, "version": info["version"]})
+        info = await self.post("skills/preview", selected)
+        await self.post("skills/install", {**selected, "version": info["version"]})
+        await self.post(self.base + "/reuse", dict(name=info["name"], version=info["version"]))
         private = self.active / "polish" / "instructions.tex"
         public = set(self.store.snapshot(self.uid)[1])
         self.assertFalse(any(p.startswith(".") for p in public))
@@ -585,23 +596,24 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
                                         "docs/.gitignore": b"notes"}), "mine.zip")
         path = obj["items"][0]["path"]
         selected = {"token": obj["token"], "path": path}
-        info = await self.post(self.base + "/preview", selected)
+        info = await self.post("skills/preview", selected)
         self.assertEqual(info["files"], ["SKILL.md"])
-        await self.post(self.base + "/install", {**selected, "version": info["version"]})
+        await self.post("skills/install", {**selected, "version": info["version"]})
+        await self.post(self.base + "/reuse", dict(name=info["name"], version=info["version"]))
         self.assertEqual((self.active / "polish/SKILL.md").read_bytes(), markdown())
         await self.upload(bundle({"docs/.env": b"secret", "SKILL.md": markdown()}), "bad.zip", 422)
         paper = markdown(name="academic-paper", text="x" * 76000)
-        await self.post(self.base + "/install", await self.prepared(paper))
+        await self.post(self.base + "/reuse", await self.global_install(paper))
         self.assertEqual(skill_text(self.root, ["academic-paper"])["academic-paper"], paper.decode())
         large = await self.prepared(markdown(name="large", text="x" * 131072))
-        await self.post(self.base + "/install", large, 422)
+        await self.post("skills/install", large, 422)
         self.assertFalse((self.active / "large").exists())
 
     async def test_preview_expiry_and_unsafe_uploads(self):
         with patch.object(skills, "time", Mock(monotonic=Mock(return_value=0))):
             result = await self.upload(markdown())
         with patch.object(skills, "time", Mock(monotonic=Mock(return_value=901))):
-            await self.post(self.base + "/preview", {"token":result["token"],"path":"SKILL.md"}, 409)
+            await self.post("skills/preview", {"token":result["token"],"path":"SKILL.md"}, 409)
         await self.upload(b"bad archive", "bad.zip", 422)
         for path in ("../SKILL.md", "dir/../../SKILL.md", "C:/SKILL.md", "folder/CON.txt"):
             await self.upload(bundle({path: markdown()}), "bad.zip", 422)
@@ -617,17 +629,17 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         tree = json.dumps({"tree": [entry, {**entry, "path": "other/SKILL.md"}]}).encode()
         github = {"url": "https://github.com/example/research/tree/main/skills/polish"}
         with patch.object(skill_sources, "download", side_effect=[tree, source, b"wrong data"]) as read:
-            available = await self.post(self.base + "/github", github)
+            available = await self.post("skills/github", github)
             self.assertEqual([x["path"] for x in available["items"]], [entry["path"]])
             self.assertEqual(read.call_count, 1)
             ref = {"token":available["token"], "path":entry["path"]}
-            info = await self.post(self.base + "/preview", ref)
+            info = await self.post("skills/preview", ref)
             self.assertEqual(info["text"], source.decode())
             self.assertTrue(read.call_args.args[0].endswith("/git/blobs/" + blob_id))
-            await self.post(self.base + "/install", {**ref, "version":info["version"]}, 422)
+            await self.post("skills/install", {**ref, "version":info["version"]}, 422)
             self.assertFalse(self.active.exists())
         for url in ("http://github.com/user/project", "https://example.com/user/project", "https://github.com/a/.."):
-            await self.post(self.base + "/github", {"url":url}, 422)
+            await self.post("skills/github", {"url":url}, 422)
 
     async def test_github_archive_verifies_each_file_and_installs_selected_skill_only(self):
         files = {"plot/SKILL.md": markdown("plot"), "plot/examples/a.tex": b"example",
@@ -637,15 +649,16 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         resp = [tree_payload(files), files["plot/SKILL.md"], files["plot/SKILL.md"], tampered,
                 files["plot/SKILL.md"], bundle(archive)]
         with patch.object(skill_sources, "download", side_effect=resp) as read:
-            batch = await self.post(self.base + "/github", {"url": "https://github.com/example/research"})
+            batch = await self.post("skills/github", {"url": "https://github.com/example/research"})
             choice = dict(token=batch["token"], path="plot/SKILL.md")
-            preview = await self.post(self.base + "/preview", choice)
+            preview = await self.post("skills/preview", choice)
             self.assertEqual(read.call_count, 2)
             self.assertEqual(preview["files"], ["SKILL.md", "examples/a.tex"])
             selected = dict(**choice, version=preview["version"])
-            await self.post(self.base + "/install", selected, 422)
+            await self.post("skills/install", selected, 422)
             self.assertFalse(self.active.exists())
-            await self.post(self.base + "/install", selected)
+            await self.post("skills/install", selected)
+            await self.post(self.base + "/reuse", dict(name="plot", version=preview["version"]))
             self.assertEqual(read.call_args.args, ("https://codeload.github.com/example/research/zip/HEAD",
                                                   skill_sources.MAX_SIZE))
         self.assertEqual((self.active / "plot/examples/a.tex").read_bytes(), b"example")
@@ -662,11 +675,12 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         await self.post(self.other + "/manage", dict(action="remove", name="plot", version=preview["version"]))
         with patch.object(skill_sources, "download", side_effect=[tree_payload(files)]) as fetch:
             repo = dict(url="https://github.com/example/research", branch="main")
-            batch = await self.post(self.other + "/github", repo)
+            batch = await self.post("skills/github", repo)
             same = dict(token=batch["token"], path="plot/SKILL.md")
-            info = await self.post(self.other + "/preview", same)
+            info = await self.post("skills/preview", same)
             self.assertEqual(info, dict(preview, branch="main"))
-            await self.post(self.other + "/install", dict(**same, version=info["version"]))
+            await self.post("skills/install", dict(**same, version=info["version"]))
+            await self.post(self.other + "/reuse", dict(name="plot", version=info["version"]))
             self.assertEqual(fetch.call_count, 1)
             self.assertIn("/git/trees/main", fetch.call_args.args[0])
         self.assertEqual((copy / "examples/a.tex").read_bytes(), b"example")
@@ -721,8 +735,8 @@ class ProjectSkills(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["license"], "CC-BY-NC-4.0")
 
     async def test_deletion_revokes_project_access_and_purge_removes_private_data(self):
-        item = await self.prepared(markdown())
-        await self.post(self.base + "/install", item)
+        item = await self.global_install(markdown())
+        await self.post(self.base + "/reuse", item)
         self.store.update(self.uid, {"deleted":True})
         self.assertEqual((await self.http.get(self.base)).status_code, 404)
         self.store.update(self.uid, {"deleted":False})

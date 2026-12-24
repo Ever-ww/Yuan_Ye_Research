@@ -1,12 +1,10 @@
 """Exercise conversation isolation through the local API using an in-memory fake bridge."""
 
 import asyncio
-from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
 import subprocess
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -33,7 +31,7 @@ class ConversationTest(unittest.IsolatedAsyncioTestCase):
         self.project = self.store.create("论文", files={"main.tex": b"paper"})
         self.uid = self.project["id"]
         self.path = f"/projects/{self.uid}"
-        self.body = {"mode": "draft", "revision": self.project["revision"], "botId": BOT["id"],
+        self.body = {"turnId": str(uuid4()), "mode": "draft", "revision": self.project["revision"], "botId": BOT["id"],
                      "instruction": "润色", "path": "main.tex"}
         mock = patch.object(assistant, "bridge", new_callable=AsyncMock)
         self.bridge = mock.start()
@@ -49,8 +47,7 @@ class ConversationTest(unittest.IsolatedAsyncioTestCase):
         self.bridge.side_effect = None
         self.bridge.return_value = {"bots": [bot]}
         status = (await self.client.get("/assistant")).json()
-        self.assertTrue(status["conversations"])
-        self.assertTrue(status["buildFeedback"])
+        self.assertEqual(status["bots"][0]["id"], bot["id"])
         self.bridge.reset_mock()
 
     async def create(self):
@@ -82,7 +79,7 @@ class ConversationTest(unittest.IsolatedAsyncioTestCase):
             return {"text": "回复", "paperChat": {"id": session, "lastTurn": "b" * 64}}
 
         self.bridge.side_effect = dispatch
-        body = {**self.body, "instruction": instruction, "conversationId": conversation}
+        body = {**self.body, "turnId": str(uuid4()), "instruction": instruction, "conversationId": conversation}
         result = await self.client.post(self.path + "/assistant", json=body)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertTrue(json.loads(result.text)["done"])
@@ -187,24 +184,20 @@ class ConversationTest(unittest.IsolatedAsyncioTestCase):
         self.bridge.reset_mock()
         await self.send("private-new", "继续新对话", new)
 
-    async def test_legacy_schema_and_bot_identity_are_confined_to_default(self):
-        folder = self.store.private / self.uid
-        folder.mkdir()
-        key = hashlib.sha256(assistant.Bot(**BOT).model_dump_json(exclude={"effort"}).encode()).hexdigest()
-        old = {"id": "private-default", "lastTurn": "c" * 64}
-        with closing(sqlite3.connect(folder / "writer.sqlite3")) as db, db:
-            db.execute("CREATE TABLE exchanges (bot TEXT, question TEXT, answer TEXT, files TEXT, revision TEXT)")
-            db.execute("INSERT INTO exchanges VALUES ('editor','旧提问','旧回复','[]',?)", (self.project["revision"],))
-            db.execute("CREATE TABLE chats (identity TEXT PRIMARY KEY, state TEXT NOT NULL)")
-            db.execute("INSERT INTO chats VALUES (?,?)", (key, json.dumps(old)))
+    async def test_fresh_project_uses_only_project_conversations(self):
         await self.start()
+        with assistant._history(self.store, self.uid) as db:
+            db.execute("INSERT INTO chats VALUES (?,?)", ("writer:editor", json.dumps({"id": "other-home"})))
+            columns = {item["name"] for item in db.execute("PRAGMA table_info(exchanges)")}
+            self.assertTrue({"turn_id", "user_id", "task_before", "changes"} <= columns)
+            self.assertNotIn("recovered_text", columns)
         first = (await self.create())["id"]
-        self.assertEqual(await self.messages(), ["旧提问", "旧回复"])
+        self.assertEqual(await self.messages(), [])
         self.assertEqual(await self.messages(first), [])
         await self.send("private-new", "新问题", first)
         await self.send("native-project", "继续", previous=None)
-        self.assertEqual((await self.listing())[0], {**DEFAULT, "title": "旧提问"})
-        self.assertEqual(await self.messages(), ["旧提问", "旧回复", "继续", "回复"])
+        self.assertEqual((await self.listing())[0], {**DEFAULT, "title": "继续"})
+        self.assertEqual(await self.messages(), ["继续", "回复"])
         self.assertEqual(await self.messages(first), ["新问题", "回复"])
 
     @unittest.skipUnless(tex.executable("pdflatex"), "needs a local pdflatex")
@@ -252,11 +245,9 @@ class ConversationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.read(self.uid, "main.tex"), b"paper")
 
     async def test_reserved_empty_branches_isolated_and_purged_with_project(self):
-        with self.store.connect(write=True) as db:
-            db.execute("""CREATE TABLE writer_opening (
-                project TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, session TEXT UNIQUE)""")
-            db.execute("INSERT INTO writer_opening VALUES (?,?)", (self.uid, "private-old"))
         await self.start()
+        with self.store.connect(write=True) as db:
+            db.execute("INSERT INTO writer_opening VALUES (?,?)", (self.uid, "private-old"))
         first, second = await self.create(), await self.create()
         reservations = []
 
@@ -267,7 +258,7 @@ class ConversationTest(unittest.IsolatedAsyncioTestCase):
 
         self.bridge.side_effect = interrupted
         for row in (first, second):
-            response = await self.client.post(self.path + "/assistant", json={**self.body, "conversationId": row["id"]})
+            response = await self.client.post(self.path + "/assistant", json={**self.body, "turnId": str(uuid4()), "conversationId": row["id"]})
             self.assertIn("error", json.loads(response.text))
         self.assertEqual(reservations, [{"private-old"}, {"private-old", "private-pending"}])
         with assistant._history(self.store, self.uid) as db:

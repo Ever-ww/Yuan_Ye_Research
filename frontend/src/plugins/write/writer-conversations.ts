@@ -25,7 +25,7 @@ export function createConversations(
   let botId = '', generation = 0, locked = false, changing = false
   let items: Conversation[] = []
   let current: Conversation | undefined
-  let binding: { botId: string; id?: string } | undefined
+  let binding: { botId: string; id: string } | undefined
   let menu: HTMLElement | undefined
   let refreshMenu: (() => void) | undefined
   const key = () => 'writer-conversation.' + JSON.stringify([projectId, botId])
@@ -35,14 +35,14 @@ export function createConversations(
   // A different browser tab can change the shared preference at any time.
   // Keep our own destination across checks, temporary outages and page reloads.
   function remembered() {
-    if (binding?.botId === botId) return binding.id ?? 'default'
+    if (binding?.botId === botId) return binding.id
     try { return sessionStorage.getItem('yy.write.' + key()) } catch { return null }
   }
 
-  function bind(item?: Conversation) {
+  function bind(item: Conversation) {
     current = item
-    binding = { botId, id: item?.id }
-    try { sessionStorage.setItem('yy.write.' + key(), item?.id ?? 'default') } catch { /* optional */ }
+    binding = { botId, id: item.id }
+    try { sessionStorage.setItem('yy.write.' + key(), item.id) } catch { /* optional */ }
   }
 
   function update() {
@@ -62,7 +62,7 @@ export function createConversations(
     }
   }
 
-  async function load(id: string, supported: boolean, pinned: () => boolean = () => false) {
+  async function load(id: string, pinned: () => boolean = () => false) {
     const seq = ++generation
     botId = id
     current = undefined
@@ -70,24 +70,21 @@ export function createConversations(
     update()
     if (!id || signal.aborted) return
     function checkBinding() {
-      if (pinned() && binding && (binding.botId !== id || !!binding.id !== supported))
-        throw Error('小编或对话服务已变化。请恢复原服务后重新检测，或先清空草稿和队列。')
+      if (pinned() && binding && binding.botId !== id)
+        throw Error('小编已变化。请恢复原来的小编后重新检测，或先清空草稿和队列。')
     }
     checkBinding()
-    const list = supported
-      ? await latest(seq, api<Conversation[]>(path + '?botId=' + encodeURIComponent(id), undefined, 'GET', signal))
-      : []
+    const list = await latest(seq, api<Conversation[]>(path + '?botId=' + encodeURIComponent(id), undefined, 'GET', signal))
     if (seq !== generation || signal.aborted) return
-    // A supported server always returns at least the original project conversation.
-    if (!Array.isArray(list) || (supported && !list.length) || !list.every(valid))
+    // Even a new project has an explicit default conversation.
+    if (!Array.isArray(list) || !list.length || !list.every(valid))
       throw Error('无法读取小编对话，请重新检测小编。')
     const prior = remembered()
     const saved = prior ?? get<string>(key(), '')
     const match = list.find(item => item.id === saved)
-    if (prior && !match && (supported || prior !== 'default')) {
+    if (prior && !match) {
       if (pinned()) throw Error('原对话不可用。请恢复原对话后重新检测，或先清空草稿和队列。')
-      const next = supported ? '本项目最近的对话' : '旧版服务的默认对话'
-      const confirmed = await ask('原对话不可用', null, '是否切换到' + next + '？', '切换对话')
+      const confirmed = await ask('原对话不可用', null, '是否切换到本项目最近的对话？', '切换对话')
       if (seq !== generation || signal.aborted) return
       if (!confirmed || pinned()) throw Error('未切换对话，请恢复原对话后重新检测小编。')
     }
@@ -186,7 +183,7 @@ export function createConversations(
     queueMicrotask(() => { if (pop.isConnected && current) focus(listed.indexOf(current)) })
   }
 
-  function sent(instruction: string, id?: string) {
+  function sent(instruction: string, id: string) {
     const owner = items.find(item => item.id === id)
     if (!owner) return
     if (!owner.title || owner.title === '新对话') {

@@ -1,5 +1,4 @@
 .ww {
-  --ink: var(--foreground);
   --ww-blue: light-dark(#1758d9,#95bbff);
   --ww-bar: light-dark(#ebeff4,#24272f);
   --ww-paper: light-dark(#e8edf3,#272932);
@@ -51,9 +50,9 @@
 .ww-tools {display:grid; grid-template-columns:1fr auto 1fr; align-items:center; height:51px;flex:none;gap:6px;padding:0 12px;border-bottom:1px solid var(--ww-border)}
 .ww-tools>div {display:flex;gap:5px;align-items:center;min-width:0}
 .ww-tools>div:last-child {justify-content:flex-end}
-.ww-tools .ww-mode,.ww-switch {display:inline-flex;gap:2px;padding:3px;background:var(--hover);border-radius:8px}
+.ww-tools .ww-mode {display:inline-flex;gap:2px;padding:3px;background:var(--hover);border-radius:8px}
 .ww-mode button {padding:0 18px}
-.ww-mode .active,.ww-switch .active {color:var(--ww-blue);background:var(--selected);font-weight:550}
+.ww-mode .active {color:var(--ww-blue);background:var(--selected);font-weight:550}
 .ww-tools .primary {height:32px}
 .ww-tools .ww-run { gap:0 }
 .ww-run button:first-child {border-radius:6px 0 0 6px}

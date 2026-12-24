@@ -5,8 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { botSkills, botSkillTexts } from '../../backend/src/shared-skills.mjs'
-import { enabledSkills } from '../../backend/src/note/shared-skills.mjs'
+import { botSkills, botSkillTexts, enabledSkills } from '../../backend/src/shared-skills.mjs'
 import { notePrompt } from '../../backend/src/note/agent-prompt.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -27,7 +26,7 @@ function install(library, enableNote = false) {
     'source = skill_sources.Source.upload("skills.zip", payload.getvalue())',
     'info = source.preview("SKILL.md")',
     'skill_library.save(target, info, source.raw)',
-    'if sys.argv[3] == "note": change(target, "compare", info["version"], True)',
+    'if sys.argv[3] == "note": change(target, "compare", info["version"], True, "note")',
     'print(info["version"])',
   ].join('\n'), join(root, 'backend/src'), library, enableNote ? 'note' : ''], { encoding: 'utf8', windowsHide: true }).trim()
 }

@@ -35,6 +35,7 @@ const messages = {
   'pair-failed': '未能取得本机 Orca 访问链接，请检查 Orca 版本及运行状态，或使用手动配对。',
   'desktop-failed': '无法打开 Orca 桌面端，请从 Windows 开始菜单打开 Orca。',
   'desktop-running': '检测到 Orca 桌面端正在运行。',
+  'desktop-close-failed': '无法确认 Orca 桌面端已退出。请检查桌面端是否有待确认的提示，YY 没有强制结束进程。',
   'start-failed': '无法启动 Orca 后台服务。请检查程序权限并重新检测。',
   'not-managed': '后台实例已变化或不属于当前 YY 项目，未执行操作。请重新检测。',
   'stop-failed': '未能确认 Orca 后台已停止。请检查运行状态。',
@@ -64,7 +65,19 @@ async function sendAgentPath(child) {
   if (!child.stdin.destroyed) child.stdin.end(line + '\n')
 }
 
-async function invoke(action, instance, timeoutCode = 'pair-check-timeout') {
+// Signature verification can take several seconds. The helper must receive
+// confirmation from this still-live request after checking the exact window.
+function confirmDesktopClose(child, instance, canProceed) {
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+  child.stdin.on('error', () => {}) // The helper may already have exited.
+  lines.once('line', line => {
+    let proceed = false
+    try { proceed = line === instance && canProceed() === true } catch { /* Deny on cancellation. */ }
+    if (!child.stdin.destroyed) child.stdin.end(proceed ? instance + '\n' : '')
+  })
+}
+
+async function invoke(action, instance, { timeoutCode = 'pair-check-timeout', canProceed } = {}) {
   if (process.platform !== 'win32') throw failure('unsupported')
   const powershell = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   // A PowerShell 7 parent can point Windows PowerShell 5.1 at incompatible
@@ -76,19 +89,22 @@ async function invoke(action, instance, timeoutCode = 'pair-check-timeout') {
       ...(instance ? ['-Instance', instance] : []),
       ...(action === 'start' ? ['-AgentInput'] : []),
       ...(['verify','install'].includes(action) ? ['-Receipt'] : []),
-    ], { ...options, env, timeout: ({ install: 0, release: 50000, 'pair-target': pairCheckMs })[action] ?? 30000 })
+    ], { ...options, env, timeout: ({ install: 0, release: 50000, 'desktop-close': 50000, 'pair-target': pairCheckMs })[action] ?? 30000 })
     if (action === 'start') void sendAgentPath(pending.child)
+    if (action === 'desktop-close') confirmDesktopClose(pending.child, instance, canProceed)
     const { stdout } = await pending
     if (['detect', 'info', 'pair-target'].includes(action)) return JSON.parse(stdout)
-    if (['start','verify','install'].includes(action)) return stdout.trim()
+    if (['start','verify','install','desktop-target','desktop-close'].includes(action)) return stdout.trim()
   } catch (error) {
     const code = {
       10: 'unsupported', 11: 'not-installed', 12: 'invalid-executable', 13: 'invalid-installer',
       15: 'access-denied', 16: 'not-managed', 17: 'stop-failed', 18: 'unverified-listener',
     }[error.code]
-    if (action === 'desktop-target') throw failure(code ?? 'unverified-listener')
+    if (action === 'desktop-close') throw failure(code ?? 'desktop-close-failed')
     if (action === 'release') throw failure(code ?? 'stop-failed')
-    if (action === 'pair-target') throw failure(error.killed ? timeoutCode : code ?? 'unverified-listener')
+    if (action === 'pair-target' || action === 'desktop-target') {
+      throw failure(error.killed ? timeoutCode : code ?? 'unverified-listener')
+    }
     throw failure(code ?? (action === 'verify' || action === 'info' ? 'detect-failed' : action + '-failed'))
   }
 }
@@ -117,26 +133,34 @@ export async function openOrcaDesktop(expected) {
   await invoke('desktop', expected)
 }
 
+export async function closeOrcaDesktop(instanceId, canProceed = () => true) {
+  if (typeof instanceId !== 'string' || !validInstance.test(instanceId) || !canProceed()) throw failure('not-managed')
+  const result = await invoke('desktop-close', instanceId, { canProceed })
+  if (result.replaceAll('\r\n', '\n') !== instanceId + '\nclosed') throw failure('desktop-close-failed')
+}
+
 export async function verifiedOrcaTarget() {
   const target = await invoke('pair-target')
   if (!validInstance.test(target?.instance) || !target.launcher) throw failure('unverified-listener')
   return target
 }
 
-export async function pairOrca(canIssue = () => true) {
+export async function pairOrca(canIssue = () => true, expectedInstance) {
+  if (expectedInstance !== undefined && (typeof expectedInstance !== 'string' || !validInstance.test(expectedInstance))) {
+    throw failure('not-managed')
+  }
   let target
   try {
     target = await verifiedOrcaTarget()
   } catch (error) {
-    // A regular desktop already serves its own Web UI. Its CLI cannot
-    // request a local-only link. Leave the user in charge of pairing there.
-    if (error.code !== 'unverified-listener' || !canIssue()) throw error
-    await invoke('desktop-target').catch(cause => {
-      if (cause.code === 'invalid-executable' || cause.code === 'access-denied') throw cause
-      throw error
-    })
-    throw failure('desktop-running')
+    // A regular desktop cannot guarantee a local-only offer. Only identify
+    // it here. Closing it requires a separate user-confirmed request.
+    if (expectedInstance !== undefined || error.code !== 'unverified-listener' || !canIssue()) throw error
+    const instanceId = await invoke('desktop-target')
+    if (!validInstance.test(instanceId) || !canIssue()) throw error
+    throw Object.assign(failure('desktop-running'), { instanceId })
   }
+  if (expectedInstance !== undefined && target.instance !== expectedInstance) throw failure('not-managed')
   // Signature checks can take several seconds. Do not mint an offer for a departed browser.
   if (!canIssue()) throw failure('pair-failed')
   let url
@@ -157,7 +181,7 @@ export async function pairOrca(canIssue = () => true) {
     // Never pass through execFile's exception: both output streams may contain credentials.
     throw failure(error.killed ? 'pair-command-timeout' : 'pair-failed')
   }
-  const current = await invoke('pair-target', undefined, 'pair-recheck-timeout')
+  const current = await invoke('pair-target', undefined, { timeoutCode: 'pair-recheck-timeout' })
   if (current?.instance !== target.instance || current.launcher !== target.launcher) {
     throw failure('unverified-listener')
   }

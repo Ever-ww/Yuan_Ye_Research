@@ -33,11 +33,13 @@
 }
 .orca-pair button:enabled:hover { background: var(--hover); color: var(--foreground); }
 .orca-pair button:disabled { opacity: .55; }
-.orca-pair .orca-pair-action {
+.orca-pair :is(.orca-pair-action, .orca-pair-confirm) {
   padding: 8px 16px; min-height: 44px; gap: 8px;
   background: var(--focus); color: var(--workspace); font-size: 15px; font-weight: 600;
 }
-.orca-pair .orca-pair-action:enabled:hover { background: var(--selected-ink); color: var(--workspace); }
+.orca-pair :is(.orca-pair-action, .orca-pair-confirm):enabled:hover { background: var(--selected-ink); color: var(--workspace); }
+.orca-pair-switch { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-bottom: 6px; }
+.orca-pair-switch .orca-pair-cancel { padding-inline: 16px; border: 1px solid var(--line); color: var(--foreground); }
 .orca-pair-options {
   display: flex; align-items: center; justify-content: space-between; gap: 4px;
   margin: -8px -6px 0;
@@ -99,6 +101,7 @@
   .orca-manual .orca-pair-back { grid-area: 1 / 1 / 2 / -1; justify-self: end; }
 }
 @container orca (max-width: 330px) {
+  .orca-pair-switch { flex-direction: column-reverse; }
   .orca-pair-options { justify-content: center; }
   .orca-pair-options button { padding-inline: 5px; gap: 4px; }
   .orca-pair-header .orca-status-icon { display: none; }

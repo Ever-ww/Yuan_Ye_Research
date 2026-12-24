@@ -104,7 +104,7 @@ def _closed_changes(store, uid, pending):
 
 
 def _identity(bot, conversation):
-    return "writer:" + bot.id if conversation == "default" else f"conversation:{conversation}:{bot.id}"
+    return "project:writer:" + bot.id if conversation == "default" else f"project:conversation:{conversation}:{bot.id}"
 
 
 def _previous_project_request(store, uid, bot, conversation):
@@ -114,7 +114,7 @@ def _previous_project_request(store, uid, bot, conversation):
             if db is None or db.execute("""SELECT count(*) FROM sqlite_master WHERE type='table'
                                            AND name IN ('chats','exchanges','writer_requests')""").fetchone()[0] != 3:
                 return None
-            identity = "project:" + _identity(bot, conversation)
+            identity = _identity(bot, conversation)
             saved = db.execute("SELECT state FROM chats WHERE identity=?", (identity,)).fetchone()
             if not saved:
                 return None
@@ -140,20 +140,13 @@ def _previous_project_request(store, uid, bot, conversation):
         return dict(rows[0], chat=chat, details=details)
 
 
-def _turn(store, uid, bot, conversation="default", *, legacy=False):
+def _turn(store, uid, bot, conversation="default"):
     # A model, harness, mode, or skill change is a setting of this conversation.
     # A newly created Bot with the same name must never inherit the old Bot's chat.
     identity = _identity(bot, conversation)
-    # Pre-upgrade Bot chats run in their own home. They may only be read for
-    # recovery. Project conversations use a separate namespace and verified cwd.
-    if not legacy:
-        identity = "project:" + identity
     with _history(store, uid) as db:
         require_conversation(db, bot.id, conversation)
         previous = db.execute("SELECT state FROM chats WHERE identity = ?", (identity,)).fetchone()
-        if legacy and not previous and conversation == "default":
-            old_key = hashlib.sha256(bot.model_dump_json(exclude={"effort"}).encode()).hexdigest()
-            previous = db.execute("SELECT state FROM chats WHERE identity = ?", (old_key,)).fetchone()
 
     def save(chat):
         with _history(store, uid) as db:
@@ -239,10 +232,7 @@ class Writer:
             bots, hint = [], "无法读取 Bot 列表，请检查本机 Orca。"
         self.bots = {b.id: b for b in bots}
         return {"bots": [b.model_dump(exclude_none=True) for b in bots], "agents": agents if bots else [],
-                "turnRecovery": True, "nativeWorkspace": True, "previousReply": True,
                 "hint": hint, "reason": reason, "purpose": PURPOSE,
-                "turnControl": True, "turnPrompts": True, "conversations": True, "messageActions": True,
-                "buildFeedback": True,
                 "creationPending": bool(self.creation.pending), **self.live.state()}
 
     async def recover(self, uid, bot, turn):
@@ -369,7 +359,7 @@ class Writer:
         turn.tracking = False
         question = body.history_text(turn.additions)
         try:
-            answer.update(record_exchange(self.store, uid, body, question, answer, turn.started_at, turn.client_id))
+            answer.update(record_exchange(self.store, uid, body, question, answer, turn.started_at))
         except (OSError, sqlite3.Error, HTTPException) as exc:
             # The project version was committed already. Never invite a resend.
             log_event("write", "assistant.history.unavailable", level="warn", error=exc)
@@ -384,7 +374,7 @@ class Writer:
         delivery = recovery.Delivery(body)
         current = self.running.get(uid)
         if current:
-            if (body.turnId and current.client_id == body.turnId and current.delivery
+            if (current.client_id == body.turnId and current.delivery
                     and delivery.fingerprint == current.delivery.fingerprint):
                 log_event("write", "assistant.rejoin")
                 async for frame in current.delivery.listen(replay=current.stream_enabled(), rejoining=True):
@@ -485,7 +475,7 @@ class Writer:
                 question = body.history_text(turn.additions)
                 try:
                     answer.update(record_exchange(self.store, uid, body, question, dict(answer, text=answer["error"]),
-                                                  turn.started_at, turn.client_id))
+                                                  turn.started_at))
                 except (OSError, sqlite3.Error, HTTPException) as exc:
                     log_event("write", "assistant.history.unavailable", level="warn", error=exc)
             try:
@@ -510,12 +500,8 @@ class Writer:
             delivery.finish(answer)
 
         delivery.worker = asyncio.create_task(produce())
-        try:
-            async for frame in delivery.listen():
-                yield frame
-        finally:
-            if not delivery.worker.done() and not turn.client_id:
-                _stop(turn)
+        async for frame in delivery.listen():
+            yield frame
 
 
 def router(store, writer=None):
@@ -622,7 +608,7 @@ def router(store, writer=None):
                 if turn.detached or _previous_project_request(store, uid, bot, conversation) != pending:
                     raise HTTPException(409, "项目对话已变化，请重新检查。")
                 project = store.project(uid)
-                body = Ask(botId=bot.id, conversationId=conversation, path=project["main"],
+                body = Ask(turnId=pending["id"], botId=bot.id, conversationId=conversation, path=project["main"],
                            mode="draft", instruction=question, revision=project["revision"])
                 start = store.task_revision(uid)
                 answer = {"text": text, "files": [], "revision": "", **archived}
@@ -632,12 +618,12 @@ def router(store, writer=None):
                 finished = result.get("finishedAt")
                 if isinstance(finished, int) and 10**12 <= finished < 10**13:
                     finished = datetime.fromtimestamp(finished / 1000, timezone.utc).isoformat()
-                record_exchange(store, uid, body, question, answer, pending["started"], pending["id"],
+                record_exchange(store, uid, body, question, answer, pending["started"],
                                 answered_at=finished if isinstance(finished, str) else None)
                 turn.record(confirmed, final=True)
                 with _history(store, uid) as db:
                     db.execute("UPDATE writer_requests SET state='done',details=NULL WHERE id=?", (pending["id"],))
-            return {"recovered": True, "applied": False, "patches": 0}
+            return {"recovered": True}
         finally:
             writer.running.pop(uid, None)
 
@@ -652,41 +638,7 @@ def router(store, writer=None):
                 return await restore_project_reply(uid, bot, body.conversationId, pending)
         if store.task_active(uid):
             raise HTTPException(409, "找不到与当前项目任务匹配的回执，请核对 Orca 会话。")
-        # Legacy sessions saved the Orca receipt but no YY revision or selection.
-        # Restore the verified answer as history only. Never infer write scope.
-        turn = _turn(store, uid, bot, body.conversationId, legacy=True)
-        chat = turn.previous
-        if not chat or not chat.get("requestId"):
-            raise HTTPException(409, "此对话没有待找回的原任务。")
-        stamp = recovery.digest(chat)
-        with _history(store, uid) as db:
-            if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='writer_requests'").fetchone()
-                    and db.execute("SELECT 1 FROM writer_requests WHERE receipt=?", (stamp,)).fetchone()):
-                raise HTTPException(409, "请通过原任务恢复当前版本的请求。")
-        writer.running[uid] = turn
-        try:
-            result = await bridge("recover", botId=bot.id, paperChat=chat)
-            text = visible_text(result.get("text", ""))
-            question = result.get("userInstruction")
-            confirmed = result.get("paperChat") or {}
-            if (not isinstance(question, str) or not question.strip() or len(question) > 12000
-                    or not text or turn.detached or confirmed.get("id") != chat["id"]
-                    or not confirmed.get("lastTurn")):
-                raise HTTPException(409, "原任务的问答未能完整核实，未改动项目。")
-            project = store.project(uid)
-            original = Ask(botId=bot.id, conversationId=body.conversationId, path=project["main"],
-                           mode="draft", instruction=question, revision=project["revision"])
-            summary = text.partition("<<<YY_")[0].strip()
-            restored = "已从 Orca 找回原回复。原任务缺少可核实的文件版本，未应用修改。"
-            answer = {"text": restored + ("\n\n" + summary if summary else ""),
-                      "files": [], "revision": project["revision"]}
-            key = "recovered:" + stamp
-            if not find_exchange(store, uid, bot.id, body.conversationId, key):
-                record_exchange(store, uid, original, question, answer, turn_id=key, recovered_text=text)
-            turn.record(confirmed, final=True)
-            return {"recovered": True, "applied": False, "patches": text.count("<<<YY_EDIT ")}
-        finally:
-            writer.running.pop(uid, None)
+        raise HTTPException(409, "此对话没有待找回的原任务。")
 
     @routes.post("/projects/{uid}/assistant/finish")
     async def finish(uid: str, body: FinishPrevious):
@@ -709,8 +661,6 @@ def router(store, writer=None):
 
     @routes.post("/projects/{uid}/assistant/recover")
     async def recover_turn(uid: str, body: Ask):
-        if not body.turnId:
-            raise HTTPException(422, "请提供原任务编号。")
         if not writer.bots:
             await writer.status()
         bot = selected_bot(body.botId)
@@ -731,9 +681,9 @@ def router(store, writer=None):
         return await turn.respond(body)
 
     @routes.post("/projects/{uid}/assistant/stop")
-    async def stop(uid: str, body: TurnTarget | None = None):
+    async def stop(uid: str, body: TurnTarget):
         turn = writer.running.get(uid)
-        if not turn or turn.client_id != (body.turnId if body else None):
+        if not turn or turn.client_id != body.turnId:
             return {"stopped": False}
         _stop(turn)
         recovery.mark(store, uid, turn, "closed", {"error": "已停止接收，请核对已保存的更改。"})

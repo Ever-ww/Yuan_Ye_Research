@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writer } from '../../backend/src/write/orca-writer.cjs'
-import { WriterControl } from '../../backend/src/write/orca-steer.cjs'
-import { PromptCards } from '../../backend/src/write/orca-prompts.cjs'
+import { TurnControl } from '../../backend/src/orca/orca-steer.cjs'
+import { PromptCards } from '../../backend/src/orca/orca-prompts.cjs'
 import { projectHandlers } from './orca-workspace.cjs'
 
 const id = 'session-private'
@@ -75,7 +75,7 @@ function fixture(body = approval()) {
     subscribe:async (_live,_id,_accept,stop)=>new Promise(resolve=>stop.addEventListener('abort',resolve,{once:true})),
   }
   const record = value=>records.push(value)
-  const control = new WriterControl(transport,signal.signal,frame=>{
+  const control = new TurnControl(transport,signal.signal,frame=>{
     frames.push(frame)
     if (frame.blockedOn) visible.resolve(frame)
   },record,false)

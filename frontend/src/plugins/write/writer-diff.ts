@@ -3,7 +3,8 @@ import { api, button, div, el, icon, pathOf } from './ui'
 import './writer-diff.css'
 
 type Counts = { added: number; removed: number }
-export type FileChange = Partial<Counts> & { path: string; kind?: string; binary?: boolean }
+export type FileChange = Counts & { path: string; kind: 'file' | 'folder' | 'main'; binary?: boolean }
+type Entry = Pick<FileChange, 'path'> & Partial<FileChange>
 type Patch = FileChange & { diff: string }
 type Changes = {
   files: string[]
@@ -75,13 +76,13 @@ function showCounts(node: HTMLElement, counts?: Partial<Counts>, total = false) 
   )
 }
 
-function extension(change: FileChange) {
+function extension(change: Entry) {
   if (change.kind === 'folder') return '目录'
   if (change.kind === 'main') return '主文件'
   return change.path.match(/\.([^.\/]+)$/)?.[1].toUpperCase() || '文件'
 }
 
-function fileRow(change: FileChange, url: string, signal: AbortSignal, onRead: (item: FileChange) => void) {
+function fileRow(change: Entry, url: string, signal: AbortSignal, onRead: (item: FileChange) => void) {
   const row = el('details', 'wd-file')
   const label = el('summary')
   const path = el('span', 'wd-path', change.path)
@@ -92,8 +93,7 @@ function fileRow(change: FileChange, url: string, signal: AbortSignal, onRead: (
   path.title = change.path
   label.append(glyph, path, stats, type, icon(ChevronRight, 15))
   row.append(label, body)
-  function update(item: FileChange) {
-    change = item
+  function update(item: Entry) {
     glyph.replaceChildren(icon(item.kind === 'folder' ? Folder : FileText, 15))
     type.textContent = '· ' + extension(item)
     showCounts(stats, item)
@@ -116,7 +116,7 @@ function fileRow(change: FileChange, url: string, signal: AbortSignal, onRead: (
     try {
       const patches = await api<Patch[]>(url + '&' + query, undefined, 'GET', request)
       if (request.aborted || !row.isConnected) return
-      const patch = patches.find(p => p.path === change.path && (!p.kind || !change.kind || p.kind === change.kind))
+      const patch = patches.find(p => p.path === change.path && (!change.kind || p.kind === change.kind))
       if (!patch) throw Error('该版本中找不到此文件的差异。')
       const { diff, ...metadata } = patch
       update(metadata)
@@ -142,14 +142,15 @@ function fileRow(change: FileChange, url: string, signal: AbortSignal, onRead: (
       loading = undefined
     }
   }
-  return { row, update }
+  return row
 }
 
 export function writerDiff(projectId: string, changes: Changes, openFull: () => void, signal: AbortSignal): HTMLElement {
   const { before, revision, files, counts } = changes
   const url = before && revision ? pathOf(projectId) + '/diff?' +
     new URLSearchParams({ fromRevision: before, toRevision: revision }) : ''
-  const entries: FileChange[] = changes.changes?.length ? [...changes.changes] :
+  // Some terminal receipts carry only file paths. Read details only on demand.
+  const entries: Entry[] = changes.changes?.length ? [...changes.changes] :
     files.map(path => ({ path, ...(files.length === 1 && counts) }))
   const totals = div('wd-counts')
   const label = entries.some(item => item.kind && item.kind !== 'file') ? ' 项更改' : ' 个已更改的文件'
@@ -160,7 +161,7 @@ export function writerDiff(projectId: string, changes: Changes, openFull: () => 
     entries[index] = metadata
     sum()
   }))
-  for (const { row } of rows) card.append(row)
+  card.append(...rows)
   function sum() {
     let added = 0, removed = 0
     for (const item of entries) {
@@ -171,36 +172,5 @@ export function writerDiff(projectId: string, changes: Changes, openFull: () => 
     showCounts(totals, { added, removed }, true)
   }
   sum()
-  // Old conversations only carry the paths and the total. Fetch metadata
-  // once the card scrolls into view; never fetch all historical patches.
-  if (url && !changes.changes?.length && (files.length > 1 || !counts)) {
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return
-      observer.disconnect()
-      if (signal.aborted) return
-      api<FileChange[]>(url + '&summary=true', undefined, 'GET', signal).then(items => {
-        if (!card.isConnected || signal.aborted || !items.length) return
-        // Legacy messages have paths only. Preserve the order of duplicate labels
-        // (e.g. a folder named 主文件 and a change of the designated main file).
-        const byPath = new Map<string, FileChange[]>()
-        for (const item of items) {
-          const matches = byPath.get(item.path) ?? []
-          matches.push(item)
-          byPath.set(item.path, matches)
-        }
-        files.forEach((path, index) => {
-          const item = byPath.get(path)?.shift()
-          if (item) {
-            entries[index] = item
-            rows[index].update(item)
-          }
-        })
-        sum()
-      }).catch(() => {
-        // Leave the saved totals intact. Opening a file can still retry its own diff.
-      })
-    })
-    observer.observe(card)
-  }
   return card
 }

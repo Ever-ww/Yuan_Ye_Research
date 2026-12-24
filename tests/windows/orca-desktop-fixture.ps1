@@ -17,17 +17,23 @@ function Test-Path {
 function Get-ItemProperty {}
 function Get-Item { [pscustomobject]@{ VersionInfo = @{ ProductName = 'Orca' } } }
 function Get-AuthenticodeSignature {
+    param($LiteralPath)
     $mock.signatures++
-    if ($scenario -eq 'replaced') { $mock.window.StartTime = $launchTime.AddTicks(1) }
+    if ($scenario -in 'replaced','desktopReplaced') { $mock.window.StartTime = $launchTime.AddTicks(1) }
     if ($scenario -eq 'reopened') { $mock.window.HasExited = $false }
     if ($scenario -eq 'windowOpens') { $mock.window.MainWindowHandle = [IntPtr]123 }
-    if ($scenario -eq 'untrusted') { return [pscustomobject]@{ Status = 'NotSigned' } }
+    if ($scenario -eq 'untrusted' -or ($scenario -eq 'badCompanion' -and $LiteralPath -ne $desktopPath)) {
+        return [pscustomobject]@{ Status = 'NotSigned' }
+    }
     $certificate = [pscustomobject]@{}
     $certificate | Add-Member ScriptMethod GetNameInfo { 'SignPath Foundation' }
     [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $certificate }
 }
 function Get-Process {
     param($Name, $Id)
+    if ($scenario -eq 'newMain' -and $mock.window.HasExited) {
+        [pscustomobject]@{ SessionId = $mock.window.SessionId; Id = 7214; Path = $desktopPath }
+    }
     if ($mock.window.HasExited -or ($Id -and $Id -ne $mock.window.Id)) { return }
     $mock.window
     if (!$Id -and $scenario -in 'duplicate', 'child', 'hiddenMain') {
@@ -56,7 +62,7 @@ function Invoke-CimMethod {
 }
 function Get-NetTCPConnection {
     if ($scenario -eq 'unconfirmed') { throw 'Unable to inspect port' }
-    if ($scenario -in 'occupied', 'multiPort') {
+    if ($scenario -in 'occupied', 'multiPort' -or ($scenario -eq 'newListener' -and $mock.window.HasExited)) {
         [pscustomobject]@{ LocalPort = 6768; OwningProcess = 7219; LocalAddress = '127.0.0.1' }
     }
     if ($scenario -eq 'exiting') { $mock.window.HasExited = $true }
@@ -74,7 +80,7 @@ function Start-Process {
 
 function Invoke-Scenario($scenario, $operation) {
     $mock = @{
-        closes = 0; starts = 0; signatures = 0
+        closes = 0; kills = 0; waitMs = 0; starts = 0; signatures = 0
         command = '"' + $desktopPath + '" '
         window = [pscustomobject]@{
             Path = $desktopPath; SessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
@@ -82,17 +88,31 @@ function Invoke-Scenario($scenario, $operation) {
             Handle = [IntPtr]432; HasExited = $false
         }
     }
-    $mock.window | Add-Member ScriptMethod CloseMainWindow { $mock.closes++; return $false }
-    $mock.window | Add-Member ScriptMethod Kill { $mock.closes++; throw 'Must not kill a desktop' }
-    $mock.window | Add-Member ScriptMethod Refresh {}
+    $mock.window | Add-Member ScriptMethod CloseMainWindow {
+        $mock.closes++
+        if ($scenario -eq 'closeThrows') { throw 'Cannot close' }
+        return $scenario -ne 'refused'
+    }
+    $mock.window | Add-Member ScriptMethod WaitForExit {
+        param($timeoutMs)
+        $mock.waitMs = $timeoutMs
+        if ($scenario -eq 'timeout') { return $false }
+        $mock.window.HasExited = $true
+        return $true
+    }
+    $mock.window | Add-Member ScriptMethod Kill { $mock.kills++; throw 'Must not kill a desktop' }
+    $mock.window | Add-Member ScriptMethod Refresh {
+        if ($scenario -eq 'windowHides') { $mock.window.MainWindowHandle = [IntPtr]::Zero }
+    }
     $params = @{ Action = $operation }
-    if ($operation -in 'release', 'stop', 'inspect' -or $scenario -in 'promote', 'replaced', 'wrongId', 'desktopSwap') {
+    if ($operation -in 'release', 'stop', 'inspect', 'desktop-close' -or $scenario -in 'promote', 'replaced', 'wrongId', 'desktopSwap') {
         $params.Instance = $instanceId
     }
     if ($scenario -in 'promote','serve','replaced','wrongId','windowOpens' -or
-        ($scenario -eq 'wildcard' -and $operation -ne 'desktop-target')) { $mock.command = $fixedCommand }
+        ($scenario -eq 'wildcard' -and $operation -notin 'desktop-target', 'desktop-close')) { $mock.command = $fixedCommand }
     switch ($scenario) {
         'wrongId' { $params.Instance = '7213-638921997000000001' }
+        'noId' { $params.Remove('Instance') }
         'wrongPath' { $mock.window.Path = 'C:\Elsewhere\Orca.exe' }
         'unknownPath' { $mock.window.Path = $null }
         'wrongSession' { $mock.window.SessionId++ }
@@ -110,13 +130,31 @@ function Invoke-Scenario($scenario, $operation) {
         if ($scenario -in 'profile','cimDenied') { $mock.window.MainWindowHandle = [IntPtr]::Zero }
     }
     $global:LASTEXITCODE = 0
-    $response = @(& $helper @params)
-    $code = $LASTEXITCODE
+    if ($operation -eq 'desktop-close') {
+        $originalIn = [Console]::In
+        $originalOut = [Console]::Out
+        $written = [IO.StringWriter]::new()
+        $reply = if ($scenario -eq 'cancelled') { '' } else { $instanceId }
+        try {
+            [Console]::SetIn([IO.StringReader]::new($reply))
+            [Console]::SetOut($written)
+            $null = & $helper @params
+            $code = $LASTEXITCODE
+            $response = $written.ToString().Trim()
+        } finally {
+            [Console]::SetIn($originalIn)
+            [Console]::SetOut($originalOut)
+        }
+    } else {
+        $response = @(& $helper @params)
+        $code = $LASTEXITCODE
+        if ($operation -eq 'desktop-target') { $response = $response -join '' }
+    }
     if (!$response.Count) { $response = $null }
     if ($response -and $operation -in 'pair-target','detect') { $response = $response | ConvertFrom-Json }
     [pscustomobject]@{
         code = $code; response = $response; closes = $mock.closes; starts = $mock.starts
-        signatures = $mock.signatures; flags = $mock.flags
+        signatures = $mock.signatures; flags = $mock.flags; kills = $mock.kills; waitMs = $mock.waitMs
     }
 }
 
@@ -126,6 +164,11 @@ foreach ($case in 'ok','child','hidden','serve','noListener','wrongPath','wrongU
     'unpinned','helper','duplicate','hiddenMain','cimDenied','untrusted','occupied','multiPort','exiting','wildcard','free','unknownPath') {
     $cases["target-$case"] = Invoke-Scenario $case desktop-target
     $cases["desktop-$case"] = Invoke-Scenario $case desktop
+    $cases["close-$case"] = Invoke-Scenario $case desktop-close
+}
+$cases['target-badCompanion'] = Invoke-Scenario badCompanion desktop-target
+foreach ($case in 'noId','badCompanion','desktopReplaced','cancelled','windowHides','refused','closeThrows','timeout','newListener','newMain') {
+    $cases["close-$case"] = Invoke-Scenario $case desktop-close
 }
 foreach ($case in 'promote','replaced','wrongId','desktopSwap') { $cases["desktop-$case"] = Invoke-Scenario $case desktop }
 foreach ($case in 'ok','hidden','serve','occupied','reopened','free','profile','unconfirmed','cimDenied','unknownPath') {

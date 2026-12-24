@@ -17,7 +17,7 @@ from urllib.parse import quote
 import mimetypes
 
 # Import shared media type definitions and scanner from utils to avoid duplication
-from backend.utils import MEDIA_EXTENSIONS, get_media_type, scan_notes_fast_walk
+from backend.utils import get_media_type, scan_notes_fast_walk
 
 logger = logging.getLogger("uvicorn.error")
 

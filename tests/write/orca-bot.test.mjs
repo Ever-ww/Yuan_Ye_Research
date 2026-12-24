@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { writer } from '../../backend/src/write/orca-writer.cjs'
-import { WriterControl } from '../../backend/src/write/orca-steer.cjs'
+import { TurnControl } from '../../backend/src/orca/orca-steer.cjs'
 import { createLiveText } from '../../backend/src/orca/orca-live-text.cjs'
 import { projectHandlers } from './orca-workspace.cjs'
 
@@ -80,16 +80,10 @@ function configurable() {
   return client
 }
 
-test('legacy resolution only considers a side chat listed under this writer, never its home', async () => {
+test('the obsolete chat resolution request is rejected before contacting Orca', async () => {
   const client = fixture()
-  client.handlers['bots.chats'] = params => {
-    assert.deepEqual(params, {botId:bot.id,all:true})
-    return {chats:[{id:'main',home:true},{id:'project',home:false}]}
-  }
-  const resolve = ids => writer(client,{op:'resolve',botId:bot.id,ids})
-  assert.deepEqual(await resolve(['another','main','project']), {index:2})
-  assert.deepEqual(await resolve(['another','main']), {index:-1})
-  assert.ok(!client.calls.some(([key]) => key === 'agent.launch' || key === 'agent.send'))
+  await assert.rejects(writer(client,{op:'resolve',botId:bot.id,ids:['project']}),/protocol/)
+  assert.deepEqual(client.calls,[])
 })
 
 test('registers only the local manuscript folder and starts a named structured chat without a prompt or permissions', async () => {
@@ -270,7 +264,7 @@ test('expiring observation windows retain Stop and wait for the same receipt, ne
   let windows = 0
   client.handlers['agent.wait'] = ({requestId}) => ++windows > 12 ? wait() : ({ status:'timed_out',
     stage:'turn_running', blockedOn:windows < 12 ? 'permission' : 'question', requestId, orcaSessionId:'branch' })
-  const control = new WriterControl(client,controller.signal,
+  const control = new TurnControl(client,controller.signal,
     frame=>{if ('blockedOn' in frame) blocked.push(frame.blockedOn)},()=>{})
   const result = await writer(client, body, undefined, () => {},controller.signal,control)
   assert.equal(result.text,'修改摘要')
@@ -317,20 +311,32 @@ function recovery() {
     {kind:'message',role:'user',text:prompt},{kind:'message',role:'assistant',text:'已完成'},
   ]}
   const done = {...receipt,status:'done',turn:'own',outcome:'success'}
-  client.handlers['bots.chats'] = () => ({chats:[{id:'branch',home:false}]})
   client.handlers['agent.read'] = () => page
   client.handlers['agent.wait'] = () => done
-  const recover = fields => writer(client,{op:'recover',botId:bot.id,paperChat:chat,...fields})
+  const recover = fields => writer(client,{op:'recover',botId:bot.id,paperChat:chat,cwd:body.cwd,...fields})
   return {client,chat,page,done,recover,prompt}
 }
 
+const recoveryReads = new Set(['bots.list','repo.list','worktree.show','session.tabs.list','agent.wait','agent.read'])
+
 test('recover a native project turn using an existing local tab only, never registering or opening a workspace',async()=>{
   const {client,recover} = recovery()
-  assert.equal((await recover({cwd:body.cwd})).text,'已完成')
+  assert.equal((await recover()).text,'已完成')
+  assert.ok(client.calls.every(([m])=>recoveryReads.has(m)))
+})
+
+test('recovery refuses missing, foreign and Bot-owned workspaces before reading any turn',async()=>{
+  const {client,recover} = recovery()
+  await assert.rejects(recover({cwd:undefined}),/workspace/)
+  client.handlers['session.tabs.list'] = projectHandlers('unrelated')['session.tabs.list']
+  await assert.rejects(recover(),/workspace/)
+  const project = projectHandlers('branch')
+  client.handlers['session.tabs.list'] = project['session.tabs.list']
+  client.handlers['worktree.show'] = () => ({...project['worktree.show'](),botOwned:true})
+  await assert.rejects(recover(),/workspace/)
   client.handlers['repo.list'] = () => ({repos:[]})
-  await assert.rejects(recover({cwd:body.cwd}),/workspace/)
-  assert.ok(client.calls.every(([m])=>['bots.list','repo.list','worktree.show','session.tabs.list',
-    'agent.wait','agent.read'].includes(m)))
+  await assert.rejects(recover(),/workspace/)
+  assert.ok(client.calls.every(([m])=>['bots.list','repo.list','worktree.show','session.tabs.list'].includes(m)))
 })
 
 // The native read projection reports limited=true if even a single
@@ -356,7 +362,7 @@ function compilation() {
 test('a shortened tool does not invalidate the complete first answer on send or recovery',async()=>{
   const {client,page,prompt,recover} = compilation()
   const [instruction,text] = prompt.split('\n\n')
-  const result = await recover({cwd:body.cwd})
+  const result = await recover()
   assert.equal(result.text,'已完成')
   let sent = false
   client.handlers['agent.read'] = () => sent ? page : {agent:bot.agent,entries:[]}
@@ -387,7 +393,7 @@ test('a trailing tool can follow the final text only with a matching, complete n
     if (fault==='running') command.body.state = 'running'
     if (fault==='working') journal.working = true
     if (fault==='missing') journal.items.splice(3,1)
-    const result = recover({cwd:body.cwd})
+    const result = recover()
     if (fault) await assert.rejects(result,/context|reply/)
     else assert.equal((await result).text,'已完成')
   }
@@ -398,16 +404,16 @@ test('only a verified own success with no assistant at all reports emptyReply',a
   page.entries = page.entries.filter(r=>r.role!=='assistant')
   journal.items = journal.items.filter(r=>r.body.role!=='assistant')
   delete page.state
-  const result = await recover({cwd:body.cwd})
+  const result = await recover()
   assert.equal(result.text,'')
   assert.equal(result.emptyReply,true)
   assert.equal(result.paperChat.lastTurn,digest(JSON.stringify([prompt,''])))
   chat.promptHash = digest('another')
-  await assert.rejects(recover({cwd:body.cwd}), /context/)
+  await assert.rejects(recover(), /context/)
   const unrelated = recovery()
   unrelated.page.emptyReply = true
   unrelated.page.entries.pop()
-  await assert.rejects(unrelated.recover({cwd:body.cwd}), /reply/)
+  await assert.rejects(unrelated.recover(), /reply/)
 })
 
 test('a long continuing turn still checks the previous saved exchange across a page boundary',async()=>{
@@ -421,12 +427,12 @@ test('a long continuing turn still checks the previous saved exchange across a p
     body:{kind:'message',role,blocks:[{type:'text',text}]}}))
   client.handlers['agentSession.history'] = ({direction}) => ({ok:true,page:direction==='tail' ? journal :
     {...journal,items:earlier,hasOlder:false,window:{oldest:{epoch:'e',sequence:1}}}})
-  assert.equal((await recover({cwd:body.cwd})).text,'已完成')
+  assert.equal((await recover()).text,'已完成')
   page.entries.unshift({kind:'message',role:'user',text:'unexpected'})
-  await assert.rejects(recover({cwd:body.cwd}), /context|reply/)
+  await assert.rejects(recover(), /context|reply/)
   page.entries.shift()
   earlier[1].body.blocks[0].text = 'edited'
-  await assert.rejects(recover({cwd:body.cwd}), /context|reply/)
+  await assert.rejects(recover(), /context|reply/)
 })
 
 test('a long native tool run can page back to its own opener, but never across another epoch or answer', async () => {
@@ -455,7 +461,7 @@ test('a long native tool run can page back to its own opener, but never across a
         latestTurn:fault==='turn'?{itemId:'another'}:base.latestTurn,
         items:[message('u1','user',fault==='opener'?'不匹配':prompt)]}}
     }
-    const job = recover({cwd:body.cwd})
+    const job = recover()
     if (fault) await assert.rejects(job,/context|reply/)
     else assert.equal((await job).text,'已完成')
     assert.ok(!client.calls.some(([m])=>m==='agent.send'||m==='agent.launch'))
@@ -467,7 +473,7 @@ test('mark dispatch before sending, distinguish an explicit refusal from a lost 
     const client = fixture()
     const frames = []
     const controller = new AbortController()
-    const control = new WriterControl(client,controller.signal,frame=>frames.push(frame),()=>{})
+    const control = new TurnControl(client,controller.signal,frame=>frames.push(frame),()=>{})
     client.handlers['agent.send'] = () => {
       assert.deepEqual(frames,[{dispatching:true}])
       if (refused) return {status:'refused'}
@@ -498,12 +504,11 @@ test('read-only recovery proves the original receipt and returns only the origin
   assert.deepEqual(await recover({instruction,text}),{...expected,
     startedAt:1740000000000,finishedAt:'2026-01-01T00:00:00Z'})
   await assert.rejects(recover({instruction,text:'different'}),/context/)
-  assert.ok(client.calls.every(([m])=>['bots.list','bots.chats','agent.wait','agent.read'].includes(m)))
+  assert.ok(client.calls.every(([m])=>recoveryReads.has(m)))
 })
 
 test('recovery never uses a stale or foreign reply, incomplete receipt, shared turn, or partial output', async () => {
   for (const mutate of [
-    f => { f.client.handlers['bots.chats'] = ()=>({chats:[{id:'branch',home:true}]}) },
     f => { f.done.requestId = 'other' },
     f => { f.done.orcaSessionId = 'another' },
     f => { f.done.turn = 'shared' },
@@ -518,7 +523,7 @@ test('recovery never uses a stale or foreign reply, incomplete receipt, shared t
     const f = recovery()
     mutate(f)
     await assert.rejects(f.recover(),/turn|pending|context|reply/)
-    assert.ok(f.client.calls.every(([m])=>['bots.list','bots.chats','agent.wait','agent.read'].includes(m)))
+    assert.ok(f.client.calls.every(([m])=>recoveryReads.has(m)))
   }
 })
 

@@ -61,7 +61,9 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     'backend/src/orca/agent-probe.mjs', 'backend/src/orca/agent-registry.mjs',
     'runtime/LICENSE', 'dist/index.html', 'runtime/yy-read/yy-read.exe', 'backend/src/read/orca-bot.cjs',
     'runtime/yy-read/_internal/tzdata/zoneinfo/Asia/Shanghai',
-    'backend/src/write/orca-writer.cjs', 'backend/src/write/orca-workspace.cjs', 'backend/src/write/orca-journal.cjs',
+    'backend/src/write/orca-writer.cjs', 'backend/src/write/orca-recovery.cjs', 'backend/src/write/orca-tools.cjs',
+    'backend/src/orca/orca-workspace.cjs', 'backend/src/orca/orca-journal.cjs', 'backend/src/orca/orca-prompts.cjs',
+    'backend/src/orca/orca-steer.cjs', 'backend/src/orca/orca-switch.cjs', 'backend/src/shared-skills.mjs',
     'backend/src/write-proxy.mjs', 'dist/codemirror-LICENSES.txt',
     'backend/src/skills-proxy.mjs', 'backend/src/orca/skills-agent.mjs',
     'backend/src/yy/skills/yy-note-read/SKILL.md', 'backend/src/yy/diagnostics.mjs',
@@ -169,9 +171,12 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
   assert.deepEqual(await fetch(origin + '/api/read/xiaoshi/live').then(r => r.json()), { connected: false })
   const state = await fetch(origin + '/api/orca/status').then(r => r.json())
   assert.equal(typeof state.available, 'boolean')
-  const pairRoute = await fetch(origin + '/api/orca/pair')
-  assert.equal(pairRoute.status, 405)
-  assert.equal(pairRoute.headers.get('allow'), 'POST')
+  const pairRoutes = ['/api/orca/pair', '/api/orca/switch-and-pair'].map(path => origin + path)
+  for (const url of pairRoutes) {
+    const response = await fetch(url)
+    assert.equal(response.status, 405)
+    assert.equal(response.headers.get('allow'), 'POST')
+  }
   assert.equal('webClientReady' in state, false)
   assert.equal((await fetch(origin + '/agent-web/web-index.html')).status, 404)
   const browser = await chromium.launch({ executablePath: process.env.YY_TEST_CHROMIUM || undefined })
@@ -180,7 +185,7 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     await returningUser(page)
     let settingsRequests = 0
     let pairRequests = 0
-    await page.route(origin + '/api/orca/pair', route => {
+    await page.route(url => pairRoutes.includes(url.origin + url.pathname), route => {
       pairRequests++
       return route.abort()
     })

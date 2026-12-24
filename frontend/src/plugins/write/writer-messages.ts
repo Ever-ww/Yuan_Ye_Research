@@ -12,7 +12,6 @@ export type Message = Partial<TaskChanges> & {
   id?: string
   createdAt?: string | null
   replyTo?: ReplyTarget
-  recoveredText?: string
 }
 
 export function replyPreview(reply: ReplyTarget, cancel?: () => void) {
@@ -107,12 +106,6 @@ export function messageList(transcript: HTMLElement, log: HTMLElement, hooks: {
       } catch { /* Keep the plain answer even if the Markdown parser fails. */ }
     }
     bar.replaceChildren(copyButton(body, '复制', raw))
-    if (meta?.recoveredText) {
-      const details = el('details', 'wa-recovered')
-      const text = el('pre', '', meta.recoveredText)
-      details.append(el('summary', '', '查看找回的原始回复'), copyButton(text, '复制原始回复'), text)
-      body.after(details)
-    }
     const sent = time(meta ? meta.createdAt : new Date().toISOString())
     let fork: HTMLButtonElement | undefined
     if (meta?.id && hooks.supported()) {

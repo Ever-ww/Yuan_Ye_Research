@@ -55,7 +55,7 @@ test('Skills 独立服务经 YY 上传、预览、持久化、删除，拒绝跨
   const { items, directory } = await send(base + 'library')
   assert.equal(directory, settings.YY_SHARED_SKILLS_DATA)
   assert.equal(items.length, 1)
-  assert.equal(items[0].noteEnabled, false)
+  assert.deepEqual(items[0].bindings, [])
   assert.equal(existsSync(settings.YY_WRITE_DATA), false)
   assert.equal(existsSync(settings.YY_NOTE_DATA), false)
 

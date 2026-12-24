@@ -1,4 +1,4 @@
-export type Operation = 'start' | 'stop' | 'restart' | 'download' | 'install' | 'desktop'
+export type Operation = 'start' | 'stop' | 'restart' | 'download' | 'install' | 'desktop' | 'switch-and-pair'
 
 // Starting a shared instance may require discovery, two signature checks and a web readiness wait.
 export const desktopTimeout = 180000
@@ -26,8 +26,7 @@ export interface OrcaStatus {
 // The manager is independent of the workspace panel and can outlive plugin deactivation.
 export const serviceChanged = new EventTarget()
 
-// Only Orca knows the grant. The two v1 flags also meant "dismissed the
-// banner" or "tried the native page", so neither can safely skip this screen.
+// This preference controls the initial view. Only Orca can verify a grant.
 type ConnectionView = 'local' | 'manual' | 'workspace'
 const workspaceKey = 'yy.agent.openWorkspace.v2'
 function initialView(): ConnectionView {

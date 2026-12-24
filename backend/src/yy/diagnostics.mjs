@@ -15,7 +15,7 @@ const sinks = new Map()
 const numbers = new Set(['port', 'workerPid', 'durationMs', 'status', 'requests', 'exitCode', 'count', 'bytes', 'tools', 'images'])
 const flags = new Set(['busy', 'live', 'installed', 'downloaded', 'running', 'available', 'owned', 'aborted', 'dispatched',
   'ok', 'enabled', 'supported', 'stream', 'review', 'frozen', 'headersSent', 'recheck'])
-const operations = new Set('start stop restart install download detect save run retry connect disconnect check create status'.split(' '))
+const operations = new Set('start stop restart install download detect save run retry connect disconnect check create status pair switch-and-pair'.split(' '))
 const rpcMethods = new Set(('bots.list bots.chats bots.agentChoices bots.session.start bots.skillProjects.scan ' +
   'bots.tools.add bots.tools.details bots.tools.list bots.tools.remove automation.create automation.list ' +
   'automation.runNow automation.runs automation.show automation.update aiVault.listSessions agentSession.cancel ' +
@@ -26,7 +26,7 @@ const rpcMethods = new Set(('bots.list bots.chats bots.agentChoices bots.session
 const reasons = new Set(('EADDRINUSE EACCES EPIPE ENOENT EPERM ECONNREFUSED ECONNRESET ETIMEDOUT ENOSPC EIO EBUSY ' +
   'ERR_STREAM_PREMATURE_CLOSE ABORT_ERR UND_ERR_SOCKET UND_ERR_CONNECT_TIMEOUT UND_ERR_HEADERS_TIMEOUT ' +
   'unverified-listener pair-failed access-denied unsupported invalid-executable not-installed not-managed stop-failed ' +
-  'desktop-failed ' +
+  'desktop-failed desktop-close-failed ' +
   'invalid-installer download-failed install-failed start-failed detect-failed missing ambiguous paused unavailable ' +
   'selection images image_model upload no_session command_unavailable command_unknown changed pending transport ' +
   'context agent_timeout agent_failure steer send turn reply invalid busy settings stopped timeout bind ' +
@@ -34,7 +34,7 @@ const reasons = new Set(('EADDRINUSE EACCES EPIPE ENOENT EPERM ECONNREFUSED ECON
 
 // Render only known API vocabulary. IDs, filenames, query strings and even
 // unexpected unescaped text from malformed URLs never reach the sink.
-const segments = new Set(('api yy services health uninstall orca status diagnostics desktop pair download install start stop restart ' +
+const segments = new Set(('api yy services health uninstall orca status diagnostics desktop pair switch-and-pair download install start stop restart ' +
   'read write skills note agent create send commands answer options mcp new disconnect catalog automation activity steer ' +
   'read-notes review sessions session files folders items annotations ask delete highlight metadata pdf live providers ' +
   'clear discover save test settings translate translation-context close xiaoshi projects assistant conversations ' +

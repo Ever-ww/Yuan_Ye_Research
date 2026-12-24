@@ -5,7 +5,6 @@ import math
 import re
 import shutil
 import tempfile
-import threading
 import unicodedata
 import uuid
 from pathlib import Path

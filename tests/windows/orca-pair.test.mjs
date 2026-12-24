@@ -62,11 +62,14 @@ test('本机配对限定调用参数，校验前后实例，拒绝异常结果�
   writeFileSync(join(fixture.path, 'mode'), 'ok')
   // A tab closed while PowerShell verified the target. There must be no CLI call.
   await assert.rejects(pairOrca(() => false), { code: 'pair-failed' })
+  await assert.rejects(pairOrca(() => true, 'invalid'), { code: 'not-managed' })
+  await assert.rejects(pairOrca(() => true, '8102-638921997000000001'), { code: 'not-managed' })
   const modes = ['ok', 'slow', 'error', 'invalid', 'mobile', 'remote', 'unavailable', 'extra', 'changed']
   for (const mode of modes) {
     writeFileSync(join(fixture.path, 'mode'), mode)
     if (mode === 'ok' || mode === 'slow') {
-      assert.equal(await pairOrca(), 'orca://pair?code=fixture')
+      const expected = mode === 'ok' ? '8102-638921997000000000' : undefined
+      assert.equal(await pairOrca(() => true, expected), 'orca://pair?code=fixture')
     } else {
       await assert.rejects(pairOrca(), error => {
         assert.equal(error.code, mode === 'changed' ? 'unverified-listener' : 'pair-failed')

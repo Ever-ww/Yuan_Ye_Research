@@ -13,6 +13,7 @@ const startDetail = (desktop: boolean) => desktop
   : '默认不打开 Orca 窗口。关闭网页后服务继续运行，关闭 YY 启动窗口时服务会停止。'
 type Action = keyof typeof labels
 const progress = {
+  'switch-and-pair': ['正在切换到 Orca 后台', '等待桌面端正常退出并启动本机后台。请在发起切换的页面完成配对。'],
   desktop: ['正在启动 Orca 后台并打开桌面端', '等待本机服务就绪，两个界面将共用同一个 Orca。'],
   start: ['正在启动 Orca 后台', '服务就绪后将自动打开 Orca，复用已保存的配对。'],
   stop: ['正在停止 Orca 后台', '停止后，你可以随时重新启动。'],
@@ -74,6 +75,9 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   workspace.dataset.guide = 'agent-online'
   workspace.hidden = true
   panel.append(workspace)
+  let switching = false
+  let disposed = false
+  let switchFailure = ''
   const disposePairing = mountPairing(workspace, url => {
     if (!frame || workspace.hidden) throw new Error('Orca offline')
     // Only changing the current hash would not re-run Orca's startup logic.
@@ -89,6 +93,20 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
     }
     frame.remove()
     frame = next
+  }, (busy, failure) => {
+    if (disposed) return
+    // The listener briefly disappears. Keep the confirmation and the native
+    // frame mounted so the returned pairing can reach this exact workspace.
+    switching = busy
+    switchFailure = failure || ''
+    if (busy) {
+      window.clearTimeout(timer)
+      request?.abort()
+      request = undefined
+      checkAgain = false
+    } else {
+      checkVisible()
+    }
   })
   let action: Action | undefined
   let request: AbortController | undefined
@@ -114,7 +132,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
     if (detail.textContent !== description) detail.textContent = description
     action = next
     if (failed?.action !== next) failed = undefined
-    const message = failed?.message || error || ''
+    const message = failed?.message || error || switchFailure || ''
     if (errorText.textContent !== message) errorText.textContent = message
     errorBox.hidden = !message
     official.hidden = next !== 'download'
@@ -161,22 +179,22 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
     frame.hidden = false
     failed = undefined
     status.hidden = true
-    panel.dispatchEvent(new CustomEvent('agent:ready', { bubbles:true }))
   }
 
   function render(state: OrcaStatus) {
     if (!state.available && !state.operation) desktopWarning = ''
-    if (state.operation === 'stop' || state.operation === 'restart') {
+    if (state.operation === 'stop' || state.operation === 'restart' || state.operation === 'switch-and-pair') {
       showProgress(state.operation)
     } else if (state.available && desktopWarning && !state.operation) {
       show('Orca 网页服务已就绪', '未能确认桌面窗口已打开。你可以继续使用网页版，稍后从设置中打开桌面端。', undefined, desktopWarning)
       retry.textContent = '继续使用网页版'
     } else if (state.available) {
+      switchFailure = ''
       connect()
     } else if (state.operation) {
       showProgress(state.operation, state.downloadProgress)
     } else if (state.running) {
-      show('等待 Orca 网页服务', '已保留 Orca 桌面窗口。网页服务就绪后，YY 会自动接入，无需退出桌面端。', undefined, state.error)
+      show('等待 Orca 网页服务', '网页服务就绪后可使用已有连接，首次配对请按提示操作。', undefined, state.error)
     } else if (!state.supported) {
       show('未连接到 Orca', '请在本机启动 Orca。自动下载和启动支持 Windows x64 和 ARM64。', undefined, state.error)
     } else if (state.installed) {
@@ -189,7 +207,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   }
 
   async function refresh(submit?: Action) {
-    if (request && !submit) return
+    if (disposed || switching || (request && !submit)) return
     window.clearTimeout(timer)
     request?.abort()
     const current = new AbortController()
@@ -198,6 +216,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
     let delay = 5000
     try {
       if (submit) {
+        switchFailure = ''
         const launchBoth = submit === 'start' && withDesktop.checked
         const operation = launchBoth ? 'desktop' : submit
         desktopWarning = ''
@@ -252,6 +271,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   })
   retry.addEventListener('click', () => {
     failed = undefined
+    switchFailure = ''
     desktopWarning = ''
     void refresh()
   })
@@ -262,6 +282,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   observer.observe(panel)
   void refresh()
   return () => {
+    disposed = true
     if (lifecycle) delete lifecycle.reselect
     disposePairing()
     request?.abort()

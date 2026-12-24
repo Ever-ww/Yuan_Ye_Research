@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { switchHarness, recoverSwitch } from '../../backend/src/write/orca-switch.cjs'
+import { switchHarness, recoverSwitch } from '../../backend/src/orca/orca-switch.cjs'
 import { writer } from '../../backend/src/write/orca-writer.cjs'
-import { WriterControl } from '../../backend/src/write/orca-steer.cjs'
-import { PromptCards } from '../../backend/src/write/orca-prompts.cjs'
+import { TurnControl } from '../../backend/src/orca/orca-steer.cjs'
+import { PromptCards } from '../../backend/src/orca/orca-prompts.cjs'
 import { projectHandlers } from './orca-workspace.cjs'
 
 const id = 'project-branch'
@@ -137,16 +137,16 @@ test('recovering a switched harness checks its journal and transcript without st
   input.previous = null
   await switchHarness(transport,input)
   const call = transport.call.bind(transport)
+  const project = projectHandlers(id)
   const handlers = {
     'bots.list': {bots:[{id:'writer',name:'小编',hostId:'local'}]},
-    'bots.chats': {chats:[{id,home:false}]},
     'agent.read': {orcaSessionId:id,agent:selection.agent,entries:[
       {kind:'message',role:'user',text:prompt},{kind:'message',role:'assistant',text:'Written'},
     ]},
     'agentSession.options': {current:selection},
   }
-  transport.call = async (method,params) => handlers[method] ?? call(method,params)
-  const recover = () => writer(transport,{op:'recover',botId:'writer',paperChat:records[0],selection})
+  transport.call = async (method,params) => handlers[method] ?? project[method]?.(params) ?? call(method,params)
+  const recover = () => writer(transport,{op:'recover',botId:'writer',paperChat:records[0],selection,cwd:process.cwd()})
   assert.equal((await recover()).text,'Written')
   page.epoch = 'replacement'
   await assert.rejects(recover(),/context/)
@@ -243,7 +243,7 @@ test('a provider switch can answer its own prompt on the new fence without enabl
     return {ok:true,value:{itemId:params.itemId,revision:5,resolution:{state:'resolved',answers:params.answers}}}
   }
   const ready = Promise.withResolvers()
-  const control = new WriterControl(transport,controller.signal,frame=>{
+  const control = new TurnControl(transport,controller.signal,frame=>{
     if (frame.prompt) { prompt = frame.prompt;ready.resolve() }
   },()=>{})
   control.prompts = new PromptCards(transport,process.cwd(),id,controller.signal,control.emit)

@@ -12,18 +12,9 @@ from .manuscript import directory, reject_link
 
 
 def init_openings(store):
-    # Before multiple conversations, only one branch could be pending per project.
-    # Keep all existing reservations, including those interrupted before a receipt.
     with store.connect(write=True) as db:
-        legacy = any(col["name"] == "project" and col["pk"]
-                     for col in db.execute("PRAGMA table_info(writer_opening)"))
-        if legacy:
-            db.execute("ALTER TABLE writer_opening RENAME TO writer_opening_old")
         db.execute("""CREATE TABLE IF NOT EXISTS writer_opening (
             project TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, session TEXT PRIMARY KEY)""")
-        if legacy:
-            db.execute("INSERT INTO writer_opening SELECT project,session FROM writer_opening_old")
-            db.execute("DROP TABLE writer_opening_old")
 
 
 @contextmanager
@@ -56,27 +47,13 @@ def history(store, uid, *, readonly=False):
                 return
             db.execute("CREATE TABLE IF NOT EXISTS chats (identity TEXT PRIMARY KEY, state TEXT NOT NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS exchanges (
-                bot TEXT, question TEXT, answer TEXT, files TEXT, revision TEXT,
-                conversation TEXT NOT NULL DEFAULT 'default')""")
-            columns = {col["name"] for col in db.execute("PRAGMA table_info(exchanges)")}
-            if "conversation" not in columns:
-                db.execute("ALTER TABLE exchanges ADD COLUMN conversation TEXT NOT NULL DEFAULT 'default'")
-            if "user_id" not in columns:
-                # Give pre-upgrade messages stable IDs without inventing their times.
-                for column in ("user_id", "assistant_id", "started_at", "answered_at", "reply_to",
-                               "inherited_from", "turn_id", "recovered_text"):
-                    db.execute(f"ALTER TABLE exchanges ADD COLUMN {column} TEXT")
-                db.execute("UPDATE exchanges SET user_id=lower(hex(randomblob(16))), "
-                           "assistant_id=lower(hex(randomblob(16)))")
-                db.execute("CREATE UNIQUE INDEX by_user_message ON exchanges(user_id)")
-                db.execute("CREATE UNIQUE INDEX by_assistant_message ON exchanges(assistant_id)")
-                db.execute("CREATE UNIQUE INDEX by_turn ON exchanges(turn_id) WHERE turn_id IS NOT NULL")
-            if "task_before" not in columns:
-                db.execute("ALTER TABLE exchanges ADD COLUMN task_before TEXT")
-                db.execute("ALTER TABLE exchanges ADD COLUMN counts TEXT")
-            if "changes" not in columns:
-                db.execute("ALTER TABLE exchanges ADD COLUMN changes TEXT")
-                db.execute("ALTER TABLE exchanges ADD COLUMN failed INTEGER NOT NULL DEFAULT 0")
+                bot TEXT NOT NULL, question TEXT, answer TEXT, files TEXT, revision TEXT,
+                conversation TEXT NOT NULL, user_id TEXT NOT NULL, assistant_id TEXT NOT NULL,
+                started_at TEXT, answered_at TEXT, reply_to TEXT, inherited_from TEXT, turn_id TEXT,
+                task_before TEXT, counts TEXT, changes TEXT, failed INTEGER NOT NULL DEFAULT 0)""")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS by_user_message ON exchanges(user_id)")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS by_assistant_message ON exchanges(assistant_id)")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS by_turn ON exchanges(turn_id) WHERE turn_id IS NOT NULL")
             db.execute("CREATE INDEX IF NOT EXISTS by_conversation ON exchanges(bot,conversation)")
             db.execute("""CREATE TABLE IF NOT EXISTS conversations (
                 bot TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, recent INTEGER NOT NULL,
@@ -90,12 +67,7 @@ def _title(instruction):
 
 
 def _default(db, bot):
-    if db.execute("SELECT 1 FROM conversations WHERE bot=? AND id='default'", (bot,)).fetchone():
-        return
-    first = db.execute("""SELECT question FROM exchanges WHERE bot=? AND conversation='default'
-                          ORDER BY rowid LIMIT 1""", (bot,)).fetchone()
-    title = _title(first[0].partition("\n\n补充要求：")[0]) if first else ""
-    db.execute("INSERT INTO conversations VALUES (?,'default',?,0)", (bot, title))
+    db.execute("INSERT INTO conversations VALUES (?,'default','',0) ON CONFLICT(bot,id) DO NOTHING", (bot,))
 
 
 def require_conversation(db, bot, conversation):
@@ -127,7 +99,7 @@ def create_conversation(store, uid, bot, source=None):
 _CONTENT = """FROM exchanges e JOIN exchanges s
               ON s.user_id=COALESCE(e.inherited_from,e.user_id) AND s.bot=e.bot"""
 _FIELDS = """SELECT e.user_id,e.assistant_id,e.reply_to,s.question,s.answer,s.files,s.revision,
-                    s.started_at,s.answered_at,s.recovered_text,s.task_before,s.counts,s.changes,s.failed """
+                    s.started_at,s.answered_at,s.task_before,s.counts,s.changes,s.failed """
 
 
 def require_message(db, bot, conversation, message_id):
@@ -176,7 +148,7 @@ def _reply(db, bot, conversation, message_id):
 
 
 def conversation_context(store, uid, body, *, initial=False):
-    """Resolve only server-owned text. Never forward IDs or recovered raw patches."""
+    """Resolve only server-owned text. Never forward internal message IDs."""
     context = {}
     with history(store, uid) as db:
         bot, cid = body.botId, body.conversationId
@@ -206,7 +178,7 @@ def conversation_context(store, uid, body, *, initial=False):
     return context
 
 
-def _pair(db, bot, conversation, row, before):
+def _pair(db, bot, conversation, row):
     user = {"id": row["user_id"], "role": "user", "text": row["question"], "files": [],
             "createdAt": row["started_at"], "revision": row["revision"]}
     if row["reply_to"]:
@@ -214,21 +186,14 @@ def _pair(db, bot, conversation, row, before):
     files = json.loads(row["files"])
     assistant = {"id": row["assistant_id"], "role": "assistant", "text": row["answer"],
                  "files": files, "createdAt": row["answered_at"], "revision": row["revision"],
-                 "before": row["task_before"] or (before.get(row["revision"]) if files else None)}
+                 "before": row["task_before"]}
     if row["counts"]:
         assistant["counts"] = json.loads(row["counts"])
     if row["changes"]:
         assistant["changes"] = json.loads(row["changes"])
     if row["failed"]:
         assistant["error"] = row["answer"]
-    if row["recovered_text"] is not None:
-        assistant["recoveredText"] = row["recovered_text"]
     return {"userMessage": user, "assistantMessage": assistant}
-
-
-def _before(store, uid):
-    revisions = [item["revision"] for item in store.history(uid, include_hidden=True)]
-    return dict(zip(revisions, revisions[1:]))
 
 
 def list_messages(store, uid, bot, conversation):
@@ -237,43 +202,39 @@ def list_messages(store, uid, bot, conversation):
         rows = db.execute(_FIELDS + _CONTENT +
                           " WHERE e.bot=? AND e.conversation=? ORDER BY e.rowid DESC LIMIT 100",
                           (bot, conversation)).fetchall()
-        before = _before(store, uid) if rows else {}
         result = []
         for row in reversed(rows):
-            pair = _pair(db, bot, conversation, row, before)
+            pair = _pair(db, bot, conversation, row)
             result.extend((pair["userMessage"], pair["assistantMessage"]))
         return result
 
 
 def find_exchange(store, uid, bot, conversation, turn_id):
-    if not turn_id:
-        return None
     with history(store, uid) as db:
         row = db.execute(_FIELDS + ",e.bot,e.conversation " + _CONTENT + " WHERE e.turn_id=?", (turn_id,)).fetchone()
         if not row:
             return None
         if row["bot"] != bot or row["conversation"] != conversation:
             raise HTTPException(409, "此任务属于另一条对话，请重新选择。")
-        pair = _pair(db, bot, conversation, row, _before(store, uid))
+        pair = _pair(db, bot, conversation, row)
         message = pair["assistantMessage"]
         return {**pair, **{k: message[k] for k in (
-            "text", "files", "revision", "before", "counts", "changes", "error", "recoveredText"
+            "text", "files", "revision", "before", "counts", "changes", "error"
         ) if k in message}}
 
 
-def record_exchange(store, uid, body, question, answer, started_at=None, turn_id=None, recovered_text=None,
-                    *, answered_at=None):
+def record_exchange(store, uid, body, question, answer, started_at=None, *, answered_at=None):
     with history(store, uid) as db:
         require_conversation(db, body.botId, body.conversationId)
         user_id, assistant_id = uuid4().hex, uuid4().hex
-        if answered_at is None and recovered_text is None:
+        if answered_at is None:
             answered_at = datetime.now(timezone.utc).isoformat()
         db.execute("""INSERT INTO exchanges (bot,conversation,question,answer,files,revision,user_id,
-                      assistant_id,reply_to,started_at,answered_at,turn_id,recovered_text,task_before,counts,
-                      changes,failed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      assistant_id,reply_to,started_at,answered_at,turn_id,task_before,counts,
+                      changes,failed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (body.botId, body.conversationId, question, answer["text"],
                     json.dumps(answer["files"]), answer["revision"], user_id, assistant_id,
-                    body.replyTo, started_at, answered_at, turn_id, recovered_text, answer.get("before"),
+                    body.replyTo, started_at, answered_at, body.turnId, answer.get("before"),
                     json.dumps(answer["counts"]) if answer.get("counts") else None,
                     json.dumps(answer["changes"], ensure_ascii=False) if answer.get("changes") else None,
                     bool(answer.get("error"))))
@@ -281,4 +242,4 @@ def record_exchange(store, uid, body, question, answer, started_at=None, turn_id
                       recent=(SELECT MAX(recent)+1 FROM conversations WHERE bot=?) WHERE bot=? AND id=?""",
                    (_title(body.instruction), body.botId, body.botId, body.conversationId))
         row = db.execute(_FIELDS + _CONTENT + " WHERE e.user_id=?", (user_id,)).fetchone()
-        return _pair(db, body.botId, body.conversationId, row, _before(store, uid))
+        return _pair(db, body.botId, body.conversationId, row)

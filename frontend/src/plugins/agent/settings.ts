@@ -21,7 +21,7 @@ export function mount(container: HTMLElement) {
       <summary>共享技能 · Orca 工作区</summary>
       <div data-guide="agent-shared-open"></div>
     </details>
-    <section class="command-checks" data-guide="agent-checks" aria-labelledby="commands-title">
+    <section class="command-checks" aria-labelledby="commands-title">
       <header>
         <h3 id="commands-title">Agent 启动命令</h3>
         <button type="button" name="check">
