@@ -12,8 +12,8 @@ import { TaskFailure, writerReply, type TaskChanges } from './writer-stream'
 import { writerDiff } from './writer-diff'
 import { spinner, writerFeedback } from './writer-feedback'
 import { writerPrompts } from './writer-prompt'
-import { canCreate, changeLive, detect, publishLive, publishWriter, setupWriter, showPlug,
-  watchWriter, writerBot, type Live, type Status } from './writer-bot'
+import { changeLive, detect, publishLive, publishWriter, setupWriter, showPlug,
+  watchWriter, type Live, type Status } from './writer-bot'
 import './assistant.css'
 
 type Hooks = {
@@ -170,7 +170,6 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
   })
   const compose = div('wa-compose', replying, quoted, composer.tray, input, options.root, div('wa-actions', composer.tools, cancel, send))
   head.dataset.guide = 'write-bot'
-  create.dataset.guide = 'write-create-bot'
   live.dataset.guide = 'write-live'
   quoted.dataset.guide = 'write-quoted'
   review.dataset.guide = 'write-review'
@@ -210,7 +209,9 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     options.lock(disabled)
     refresh.disabled = disabled
     create.disabled = disabled
-    create.hidden = !status || !canCreate(status)
+    create.hidden = status?.state !== 'missing' && !status?.creationPending
+    if (status?.state === 'missing') create.dataset.guide = 'write-create-bot'
+    else delete create.dataset.guide
     const title = status?.creationPending ? '撤销临时配对' : '创建小编'
     if (create.title !== title) {
       create.title = title
@@ -342,16 +343,16 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
   async function openBot() {
     const seq = ++generation
     view.historyReady = false
-    target = writerBot(status)
+    target = status?.bot
     options.load(target, status?.agents ?? [])
     if (!target) {
       await conversations.load('')
       const {intro, progress, messagesUI} = view
       messagesUI.clear()
       intro.hidden = false
-      intro.replaceChildren(el('strong','','小编尚未就绪'), el('p','',status?.hint || '请先在本机 Orca 创建唯一的「小编」。'))
+      intro.replaceChildren(el('strong','','小编尚未就绪'), el('p','',status?.hint))
       progress.title = status?.hint || ''
-      progress.textContent = status?.reason === 'ambiguous' ? '小编重名' : '未就绪'
+      progress.textContent = status?.label || '未就绪'
       update()
       return
     }
@@ -455,7 +456,7 @@ export function createAssistant(root: HTMLElement, hooks: Hooks) {
     if (status) { Object.assign(status, state); update() }
   }, info => {
     if (turn || switching || checkingBots || signal.aborted) return
-    const next = writerBot(info)
+    const next = info.bot
     if (!next || next.id !== target?.id || !view.historyReady) {
       run(() => reload(info))
       return

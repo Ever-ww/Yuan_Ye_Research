@@ -78,6 +78,7 @@ test('桌面端和网页共用服务，确认有效后才切换并配对，异�
       switching = true
       await switched.promise
       switching = false
+      state = online
       return route.fulfill({ json: { ok: true, pairing: 'orca://pair?code=mockDesktopOffer' } })
     }
     if ('x-yy-confirmation' in headers) errors.push('unexpected switch confirmation')
@@ -106,16 +107,53 @@ test('桌面端和网页共用服务，确认有效后才切换并配对，异�
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await (await next).finished()
   }
+  const pair = ['/api/orca/pair', undefined]
+  const change = button('一键切换到后台')
+  const waitForRecovery = async () => {
+    await heading('等待 Orca 网页服务')
+    await page.clock.fastForward(13000)
+    await heading('Orca 网页服务未就绪')
+    await connect.waitFor()
+    assert.ok(await button('手动配对').isHidden() && await button('使用已有连接').isHidden())
+    assert.ok(await change.isHidden() && await frame.isHidden())
+  }
+  await page.clock.install()
   await page.goto(origin)
   await heading('等待 Orca 网页服务')
   assert.ok(await start.isHidden() && await both.isHidden())
   assert.equal(await button('一键切换到后台').count(), 0)
-  state = online
+  await waitForRecovery()
+  assert.equal(frameLoads, 0)
+  assert.deepEqual(calls, [])
+  invalidResponse = { status: 409, json: { error: '模拟端口无法核实' } }
+  await connect.click()
+  await page.getByText('模拟端口无法核实').waitFor()
+  assert.ok(await change.isHidden())
+  invalidResponse = undefined
+  await connect.click()
+  await change.waitFor()
   await poll()
+  await change.waitFor()
+  await button('取消').click()
+  await heading('Orca 网页服务未就绪')
+  assert.deepEqual(calls.splice(0), [pair, pair])
+  assert.equal(frameLoads, 0)
+  state = online
+  await button('重新检测').click()
+  await heading('本机 Orca 已就绪')
   await connect.waitFor()
   await button('已有配对？').click()
   await button('使用已有连接').click()
   await draft.fill('draft')
+  state = { ...online, available: false }
+  await poll()
+  await waitForRecovery()
+  await page.locator('nav [data-plugin="agent"]').click()
+  state = online
+  await poll()
+  await draft.waitFor()
+  assert.equal(await draft.inputValue(), 'draft')
+  assert.equal(frameLoads, 1)
   state = { ...online, operation: 'desktop' }
   await poll()
   assert.equal(await draft.inputValue(), 'draft')
@@ -126,9 +164,7 @@ test('桌面端和网页共用服务，确认有效后才切换并配对，异�
   await poll()
   assert.deepEqual(calls, [])
   await page.locator('nav [data-plugin="agent"]').click()
-  const change = button('一键切换到后台')
   const field = page.getByLabel('Pairing URL or code')
-  const pair = ['/api/orca/pair', undefined]
   for (const response of [
     { status: 409, json: { code: 'desktop-running', error: '请创建链接' } },
     { status: 409, json: { code: 'desktop-running', confirmId: 'bad-id' } },
@@ -250,6 +286,22 @@ test('桌面端和网页共用服务，确认有效后才切换并配对，异�
   await draft.waitFor()
   assert.equal(await draft.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('pairing')),
     'orca://pair?code=mockDesktopOffer')
+  assert.deepEqual(calls, [pair, switchAndPair])
+  await noLeak()
+  // First visit with a live desktop but no Web listener. Only a confirmed
+  // switch may create the first frame, even with "open workspace" remembered.
+  calls.length = 0
+  state = { ...online, available: false }
+  const previousLoads = frameLoads
+  await page.reload()
+  await waitForRecovery()
+  assert.equal(frameLoads, previousLoads)
+  await connect.click()
+  await change.click()
+  await draft.waitFor()
+  assert.equal(await draft.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('pairing')),
+    'orca://pair?code=mockDesktopOffer')
+  assert.equal(frameLoads, previousLoads + 1)
   assert.deepEqual(calls, [pair, switchAndPair])
   await noLeak()
   assert.deepEqual(errors, [])

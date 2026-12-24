@@ -18,11 +18,13 @@ function offer(changes = {}) {
 
 // All calls, including the local CLI and status checks, stay in memory.
 function fixture({ probe = async () => true, pair = async () => offer(), openDesktop, closeDesktop, start,
+  running = false, inspectDesktop,
   identify = async () => null } = {}) {
   const calls = []
   const service = createOrcaService({
-    probe, detect: async () => ({ installed: true, running: false, supported: true }),
+    probe, detect: async () => ({ installed: true, running, supported: true }),
     identify,
+    inspectDesktop: async options => { calls.push('inspect'); return inspectDesktop(options) },
     closeDesktop: async (...args) => { calls.push('close'); return closeDesktop(...args) },
     stopOwned: async () => { calls.push('release') },
     openDesktop: openDesktop ?? (async () => { calls.push('desktop') }),
@@ -68,9 +70,10 @@ const switchRoute = 'switch-and-pair'
 function sharedDesktop(overrides = {}) {
   let launched = false
   const f = fixture({
-    closeDesktop: async (id, active) => {
+    closeDesktop: async (id, active, options) => {
       assert.equal(id, desktopId)
       assert.equal(active(), true)
+      assert.equal(options.allowIdlePort, false)
     },
     start: async () => { launched = true; return startedId },
     identify: async () => startedId,
@@ -227,6 +230,65 @@ test('网页不可达或工作台已退出时不调用配对命令', async () =>
   await shutdown()
   assert.equal((await request()).status, 503)
   assert.deepEqual(calls, [])
+})
+
+test('仅有桌面窗口时轮询不验签或配对，点击连接只检查窗口，确认后才切换并配对新后台', async () => {
+  let online = false
+  const f = sharedDesktop({
+    probe: async () => online, running: true,
+    inspectDesktop: async options => {
+      assert.deepEqual(options, { allowIdlePort: true })
+      return desktopId
+    },
+    closeDesktop: async (id, active, options) => {
+      assert.equal(id, desktopId)
+      assert.ok(active())
+      assert.deepEqual(options, { allowIdlePort: true })
+    },
+    start: async () => { online = true; return startedId },
+    pair: async (active, id) => {
+      assert.ok(online && active())
+      assert.equal(id, startedId)
+      return offer()
+    },
+  })
+  const state = (await f.request('status', 'GET')).body
+  assert.ok(state.running && !state.available)
+  assert.deepEqual(f.calls, [])
+  const confirmation = await f.prompt()
+  assert.deepEqual(f.calls, ['inspect'])
+  assert.doesNotMatch(JSON.stringify((await f.request('status', 'GET')).body), /confirmId|allowIdlePort|8123-/)
+  assert.deepEqual((await f.request(switchRoute, 'POST', confirmation)).body, { ok: true, pairing: offer() })
+  assert.equal((await f.request(switchRoute, 'POST', confirmation)).status, 409)
+  assert.deepEqual(f.calls, ['inspect', 'close', 'start', 'pair'])
+})
+
+test('桌面端网页不可达，端口或窗口无法核实、确认后实例变化均不启动或配对', async () => {
+  for (const changed of [false, true]) {
+    const reject = () => { throw Object.assign(new Error('private'), { code: 'unverified-listener' }) }
+    const f = sharedDesktop({
+      probe: async () => false, running: true,
+      inspectDesktop: changed ? () => desktopId : reject, closeDesktop: reject,
+    })
+    const result = changed ? await f.request(switchRoute, 'POST', await f.prompt()) : await f.request()
+    assert.equal(result.status, 409)
+    assert.match(result.body.error, /端口/)
+    assert.doesNotMatch(JSON.stringify(result), /private|confirmId|8123-|orca:\/\/pair/)
+    assert.deepEqual(f.calls, changed ? ['inspect', 'close'] : ['inspect'])
+  }
+})
+
+test('网页未就绪，检查桌面端期间 YY 退出时不发放切换确认', async () => {
+  const gate = Promise.withResolvers()
+  const f = sharedDesktop({ probe: async () => false, running: true, inspectDesktop: () => gate.promise })
+  const pending = f.request()
+  await setImmediate()
+  await f.shutdown()
+  gate.resolve(desktopId)
+  const result = await pending
+  assert.equal(result.status, 503)
+  assert.equal(result.body.confirmId, undefined)
+  assert.deepEqual(f.calls, ['inspect'])
 })
 
 test('退出时终止未签发的配对并丢弃迟到的链接', async () => {

@@ -3,7 +3,7 @@ import './style.css'
 import type { PluginLifecycle } from '../contract'
 import { mountPairing } from './pairing'
 import { downloadMeter } from './progress'
-import { connection, desktopTimeout, orcaWeb, returnToLocal, serviceChanged, submitAction, type Operation, type OrcaStatus } from './service'
+import { desktopTimeout, orcaWeb, returnToLocal, serviceChanged, submitAction, type Operation, type OrcaStatus } from './service'
 
 const labels = {
   start: '启动 Orca 后台', download: '下载 Orca', install: '安装 Orca',
@@ -12,6 +12,7 @@ const startDetail = (desktop: boolean) => desktop
   ? '先启动本机后台，再打开桌面窗口。两个界面共用同一个 Orca，退出 YY 时会保留已打开的窗口。'
   : '默认不打开 Orca 窗口。关闭网页后服务继续运行，关闭 YY 启动窗口时服务会停止。'
 type Action = keyof typeof labels
+const desktopGraceMs = 12000
 const progress = {
   'switch-and-pair': ['正在切换到 Orca 后台', '等待桌面端正常退出并启动本机后台。请在发起切换的页面完成配对。'],
   desktop: ['正在启动 Orca 后台并打开桌面端', '等待本机服务就绪，两个界面将共用同一个 Orca。'],
@@ -75,11 +76,12 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   workspace.dataset.guide = 'agent-online'
   workspace.hidden = true
   panel.append(workspace)
-  let switching = false
+  let pollingPaused = false
   let disposed = false
   let switchFailure = ''
-  const disposePairing = mountPairing(workspace, url => {
-    if (!frame || workspace.hidden) throw new Error('Orca offline')
+  let desktopWaitStarted: number | undefined
+  const pairing = mountPairing(workspace, url => {
+    if (workspace.hidden) throw new Error('Orca offline')
     // Only changing the current hash would not re-run Orca's startup logic.
     // Navigate a fresh blank frame without retaining the offer in a DOM attribute.
     const next = createFrame()
@@ -91,13 +93,15 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
       next.remove()
       throw error
     }
-    frame.remove()
+    frame?.remove()
     frame = next
+    desktopWaitStarted = undefined
+    workspace.dataset.guide = 'agent-online'
   }, (busy, failure) => {
     if (disposed) return
     // The listener briefly disappears. Keep the confirmation and the native
     // frame mounted so the returned pairing can reach this exact workspace.
-    switching = busy
+    pollingPaused = busy
     switchFailure = failure || ''
     if (busy) {
       window.clearTimeout(timer)
@@ -107,7 +111,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
     } else {
       checkVisible()
     }
-  })
+  }, onServiceChange)
   let action: Action | undefined
   let request: AbortController | undefined
   let checkAgain = false
@@ -118,11 +122,12 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   if (lifecycle) lifecycle.reselect = () => {
     // The embedded cross-origin client can fall back to its own pairing page.
     // Keep that document alive, including any unsent workspace draft.
-    if (!workspace.hidden && connection.view !== 'local') returnToLocal()
+    if (!workspace.hidden && workspace.dataset.connection !== 'local') returnToLocal()
   }
 
   function show(heading: string, description: string, next?: Action, error?: string) {
     workspace.hidden = true
+    pairing.setWebUnavailable(false)
     meter.root.hidden = true
     status.removeAttribute('data-operation')
     desktopOption.hidden = next !== 'start'
@@ -168,6 +173,8 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   }
 
   function connect() {
+    pairing.setWebUnavailable(false)
+    workspace.dataset.guide = 'agent-online'
     if (frame && !frame.hidden) return
     // Keep the same document across service restarts so Orca can reconnect with the draft intact.
     if (!frame) {
@@ -182,6 +189,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   }
 
   function render(state: OrcaStatus) {
+    if (state.available || !state.running || state.operation) desktopWaitStarted = undefined
     if (!state.available && !state.operation) desktopWarning = ''
     if (state.operation === 'stop' || state.operation === 'restart' || state.operation === 'switch-and-pair') {
       showProgress(state.operation)
@@ -194,7 +202,18 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
     } else if (state.operation) {
       showProgress(state.operation, state.downloadProgress)
     } else if (state.running) {
-      show('等待 Orca 网页服务', '网页服务就绪后可使用已有连接，首次配对请按提示操作。', undefined, state.error)
+      desktopWaitStarted ??= performance.now()
+      if (performance.now() - desktopWaitStarted < desktopGraceMs) {
+        show('等待 Orca 网页服务', '网页服务就绪后可使用已有连接，首次配对请按提示操作。', undefined, state.error)
+      } else {
+        // Keep polling for a late start, but don't load the iframe or issue a
+        // pairing request just because a desktop window exists.
+        status.hidden = true
+        if (frame) frame.hidden = true
+        delete workspace.dataset.guide
+        pairing.setWebUnavailable(true)
+        workspace.hidden = false
+      }
     } else if (!state.supported) {
       show('未连接到 Orca', '请在本机启动 Orca。自动下载和启动支持 Windows x64 和 ARM64。', undefined, state.error)
     } else if (state.installed) {
@@ -207,7 +226,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   }
 
   async function refresh(submit?: Action) {
-    if (disposed || switching || (request && !submit)) return
+    if (disposed || pollingPaused || (request && !submit)) return
     window.clearTimeout(timer)
     request?.abort()
     const current = new AbortController()
@@ -243,7 +262,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
       if (state.operation === 'download') delay = 700
       else if (state.operation) delay = 1500
       else if (state.available) delay = 20000
-      else if (state.running) delay = 1500
+      else if (state.running && workspace.hidden) delay = 1500
     } catch {
       if (!current.signal.aborted) detectionError('无法检测本机 Orca', '请确认 YY 本机服务正在运行，然后重新检测。')
     } finally {
@@ -284,7 +303,7 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
   return () => {
     disposed = true
     if (lifecycle) delete lifecycle.reselect
-    disposePairing()
+    pairing.dispose()
     request?.abort()
     window.clearTimeout(timer)
     document.removeEventListener('visibilitychange', checkVisible)

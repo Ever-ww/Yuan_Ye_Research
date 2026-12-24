@@ -143,6 +143,12 @@ test('插件管理可独立启停 Orca，重启保留草稿，确认只对原实
   for (const name of ['启动', '停止', '重启']) assert.ok(await command(name).isDisabled())
   await close()
   await page.locator('.orca-service').waitFor({ state: 'detached' })
+  state.available = false
+  await open()
+  await status('网页未就绪')
+  await service.getByText(/连接本机 Orca.*切换到后台/).waitFor()
+  for (const name of ['启动', '停止', '重启']) assert.ok(await command(name).isDisabled())
+  await close()
   assert.deepEqual(calls, [
     ['restart', 'one'], ['stop', 'three'], ['stop', 'three'], ['start', undefined],
   ])

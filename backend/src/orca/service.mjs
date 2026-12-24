@@ -5,7 +5,7 @@ import { diagnose } from '../yy/diagnostics.mjs'
 import { inspectAgentCommands } from './agent-diagnostics.mjs'
 import {
   detectOrca, downloadOrca, getOrcaDesktopInfo, identifyOrca, installOrca, openOrcaDesktop, startOrca, stopOrca,
-  stopOwnedOrca, pairOrca, pairTimeouts, closeOrcaDesktop,
+  stopOwnedOrca, pairOrca, pairTimeouts, inspectOrcaDesktop, closeOrcaDesktop,
 } from './windows.mjs'
 
 const actions = { start: startOrca, download: downloadOrca, install: installOrca, stop: stopOrca }
@@ -55,7 +55,7 @@ function validLocalPairing(value) {
 export function createOrcaService({
   probe = probeOrca, detect = detectOrca, commands = actions, identify = identifyOrca,
   desktopInfo = getOrcaDesktopInfo, inspectAgents = inspectAgentCommands, openDesktop = openOrcaDesktop,
-  stopOwned = stopOwnedOrca, pair = pairOrca, closeDesktop = closeOrcaDesktop,
+  stopOwned = stopOwnedOrca, pair = pairOrca, inspectDesktop = inspectOrcaDesktop, closeDesktop = closeOrcaDesktop,
 } = {}) {
   let operation = null
   let displayedInstance
@@ -323,12 +323,20 @@ export function createOrcaService({
       // Never share a pending offer between callers, retry issuance, or store it in status.
       pairing = true
       const active = () => !signal.aborted && !response.destroyed
+      function askToSwitch(instanceId, allowIdlePort = false) {
+        if (response.destroyed) return
+        if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
+        desktopConfirmation = { id: randomUUID(), host, instanceId, allowIdlePort,
+          expires: performance.now() + confirmationLifetime }
+        return reply(response, 409, { code: 'desktop-running',
+          confirmId: desktopConfirmation.id, error: '检测到 Orca 桌面端正在运行。请确认是否切换到后台并配对。' })
+      }
       let stage = switching ? 'close' : 'pair'
       try {
         let expected
         if (switching) {
           if (!active()) return
-          processChange = closeDesktop(confirmation.instanceId, active)
+          processChange = closeDesktop(confirmation.instanceId, active, { allowIdlePort: confirmation.allowIdlePort })
           await processChange
           signal.throwIfAborted()
           if (response.destroyed) return
@@ -343,8 +351,20 @@ export function createOrcaService({
             return reply(response, 409, { error: '未能确认刚启动的 Orca 后台，已取消配对。请重新检测。' })
           }
           stage = 'pair'
-        } else if (!await probe()) {
-          return reply(response, 409, { error: '请先启动本机 Orca，等待网页就绪。' })
+        } else {
+          const state = await scan()
+          signal.throwIfAborted()
+          if (response.destroyed) return
+          if (!state.available) {
+            if (!state.running || !state.supported || !state.installed) {
+              return reply(response, 409, { error: '未检测到可连接的 Orca，请重新检测运行状态。' })
+            }
+            // The desktop may use another port. This only verifies a switch
+            // target. Never run the pairing CLI without the fixed Web host.
+            stage = 'inspect-desktop'
+            const instanceId = await inspectDesktop({ allowIdlePort: true })
+            return askToSwitch(instanceId, true)
+          }
         }
         if (response.destroyed) return
         if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
@@ -360,13 +380,13 @@ export function createOrcaService({
       } catch (cause) {
         if (response.destroyed) return
         if (signal.aborted) return reply(response, 503, { error: 'YY 正在关闭。' })
-        if (!switching && cause?.code === 'desktop-running' && cause.instanceId) {
-          desktopConfirmation = { id: randomUUID(), host, instanceId: cause.instanceId,
-            expires: performance.now() + confirmationLifetime }
-          return reply(response, 409, { code: 'desktop-running',
-            confirmId: desktopConfirmation.id, error: '检测到 Orca 桌面端正在运行。请确认是否切换到后台并配对。' })
+        if (!switching && stage === 'pair' && cause?.code === 'desktop-running' && cause.instanceId) {
+          return askToSwitch(cause.instanceId)
         }
         diagnose('orca', 'pair.error', { action, error: cause }, 'error')
+        if (stage === 'inspect-desktop' && cause?.code === 'unverified-listener') {
+          return reply(response, 409, { error: '无法核实桌面窗口或 6768 端口归属，未关闭窗口。请检查端口占用，或保存工作后自行退出 Orca 再重新检测。' })
+        }
         if (switching && ['not-managed', 'unverified-listener'].includes(cause?.code)) {
           return reply(response, 409, { error: 'Orca 实例或端口状态已变化，已取消配对。请重新检测。' })
         }

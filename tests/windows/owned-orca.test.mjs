@@ -28,8 +28,9 @@ function fixture(t) {
   copyFileSync(new URL('../../backend/src/orca/windows.mjs', import.meta.url), mod)
   // The helper only logs requests in the isolated directory. It never touches real processes.
   writeFileSync(join(dir, 'windows.ps1'), [
-    'param($Action, $Instance)',
-    'Add-Content -LiteralPath (Join-Path $PSScriptRoot "requests") -Value "$Action $Instance" -Encoding ascii',
+    'param($Action, $Instance, [switch]$AllowIdlePort)',
+    '$suffix = if ($AllowIdlePort) { "idle" } else { "" }',
+    'Add-Content -LiteralPath (Join-Path $PSScriptRoot "requests") -Value "$Action $Instance $suffix" -Encoding ascii',
     'if ($Action -eq "pair-target") { exit 18 }',
     'if ($Action -eq "desktop-target") {',
     '  if (Test-Path (Join-Path $PSScriptRoot "unknown")) { exit 18 }',
@@ -76,6 +77,15 @@ test('普通桌面不签发配对、不关闭窗口，激活后台时绑定已�
   await stopOwnedOrca(id)
   assert.deepEqual(calls(), ['pair-target', 'desktop-target', 'pair-target', 'desktop-target',
     'start', 'inspect ' + id, 'desktop ' + id, 'release ' + id])
+})
+
+test('端口空闲选项只传入显式请求的桌面核对和窗口关闭操作', onlyWindows, async t => {
+  const { url, calls } = fixture(t)
+  const { inspectOrcaDesktop, closeOrcaDesktop } = await import(url)
+  assert.equal(await inspectOrcaDesktop({ allowIdlePort: true }), id)
+  await closeOrcaDesktop(id, () => true, { allowIdlePort: true })
+  assert.equal(await inspectOrcaDesktop(), id)
+  assert.deepEqual(calls(), ['desktop-target  idle', 'desktop-close ' + id + ' idle', 'desktop-target'])
 })
 
 test('窗口退出复核期间浏览器离开、进程替换或未确认成功，均不得接着启动或配对', onlyWindows, async t => {

@@ -39,6 +39,29 @@ test('已有 Orca 窗口和后台可以共存，只有确认切换才能请求�
     for (const name of ['noListener', 'serve', 'hidden']) assert.equal(cases[action + '-' + name].code, 18, name)
     assert.equal(cases[action + '-badCompanion'].code, 12)
   }
+  // A failed Web probe allows an idle port only for a verified, visible
+  // desktop. The switch is never accepted for pairing, launch or activation.
+  for (const name of ['idle-pair', 'idle-start', 'idle-desktop']) assert.equal(cases[name].code, 18, name)
+  for (const action of ['idle-target-', 'idle-close-']) {
+    for (const name of ['ok', 'noListener']) {
+      const result = cases[action + name]
+      assert.equal(result.code, 0, action + name)
+      assert.equal(result.signatures, 2, action + name)
+      assert.equal(result.response, action === 'idle-target-' ? instance : instance + '\r\nclosed', action + name)
+    }
+    for (const name of ['occupied', 'multiPort', 'unconfirmed', 'unknownOwner', 'serve', 'hidden',
+      'wrongUser', 'wrongSession', 'profile', 'duplicate', 'hiddenMain']) {
+      assert.equal(cases[action + name].code, 18, action + name)
+    }
+    for (const name of ['untrusted', 'badCompanion']) assert.equal(cases[action + name].code, 12, action + name)
+  }
+  for (const name of ['idle-close-replacedAtClose', 'idle-close-cancelled']) assert.equal(cases[name].code, 16, name)
+  assert.equal(cases['recheck-ok'].code, 0)
+  assert.equal(cases['recheck-ok'].response, instance + '\r\nclosed')
+  for (const name of ['recheck-occupied', 'recheck-multiPort', 'recheck-unconfirmed', 'recheck-unknownOwner', 'close-lostListener']) {
+    assert.equal(cases[name].code, 18, name)
+    assert.equal(cases[name].response, instance, name)
+  }
   for (const name of ['noId', 'desktopReplaced', 'cancelled', 'windowHides']) {
     assert.equal(cases['close-' + name].code, 16, name)
   }
@@ -68,6 +91,7 @@ test('已有 Orca 窗口和后台可以共存，只有确认切换才能请求�
   }
   const activations = ['ok', 'child', 'hidden', 'noListener', 'serve', 'promote'].map(name => 'desktop-' + name)
   const closes = ['ok', 'child', 'wildcard', ...closeIssues].map(name => 'close-' + name)
+  closes.push('idle-close-ok', 'idle-close-noListener', 'recheck-ok')
   for (const [name, result] of Object.entries(cases)) {
     assert.equal(result.closes, Number(closes.includes(name)), name)
     assert.equal(result.kills, 0, name)

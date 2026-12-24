@@ -41,15 +41,34 @@ function fixture(bots = [bot]) {
 }
 
 test('Write only offers the unique, enabled local 小编 without pairing', async () => {
-  const client = fixture([bot, second, { ...bot, hostId: 'remote' }])
+  const client = fixture([bot, second, { ...second, name: '' }, { ...bot, hostId: 'remote' }])
   const { bots } = await writer(client, { op: 'list' })
   assert.deepEqual(bots, [
     { id: 'writer', name: '小编', agent: 'codex', model: 'chosen' },
   ])
   assert.equal(client.calls.length, 4)
-  for (const rows of [[second], [{ ...bot, paused: true }], [{ ...bot, agent: 'absent' }],
-    [bot, { ...bot, id: 'another', paused: true }]]) {
-    assert.deepEqual((await writer(fixture(rows), { op:'list' })).bots, [])
+})
+
+test('Write distinguishes confirmed absence from disabled, paused, duplicate, unavailable and malformed catalogs', async () => {
+  for (const [reason, bots, botsEnabled = true] of [
+    ['missing', [second, { ...bot, hostId: 'remote' }]],
+    ['disabled', [], false], ['disabled', [bot], false],
+    ['paused', [{ ...bot, paused: true }]], ['paused', [{ ...bot, disabled: true }]],
+    ['paused', [{ ...bot, enabled: false }]], ['unavailable', [{ ...bot, agent: 'absent' }]],
+    ['ambiguous', [bot, { ...bot, id: 'another', paused: true }]],
+  ]) {
+    const client = fixture()
+    client.handlers['bots.list'] = () => ({ botsEnabled, bots })
+    assert.deepEqual(await writer(client, { op: 'list' }), { bots: [], agents: [], reason })
+    if (reason !== 'unavailable') assert.deepEqual(client.calls.map(([key]) => key), ['bots.list'])
+    await assert.rejects(writer(client, body), /changed/)
+    assert.ok(!client.calls.some(([key]) => key === 'agent.launch' || key === 'agent.send'))
+  }
+  for (const broken of [{bots: []}, {botsEnabled:true}, {botsEnabled:true, bots:[null]},
+    {botsEnabled:true, bots:[{}]}, {botsEnabled:true, bots:[{name:'小编'}]}]) {
+    const client = fixture()
+    client.handlers['bots.list'] = () => broken
+    await assert.rejects(writer(client, {op:'list'}), /protocol/)
   }
 })
 
@@ -233,10 +252,12 @@ test('Write never silently falls back on invalid choices, rejected changes or re
 })
 
 test('Write refuses changed recipients or ambiguous IDs before creating a session or sending a request', async () => {
-  for (const list of [[second], [{ ...bot, name: 'Renamed' }], [bot, bot], [{ ...bot, launch: {} }]]) {
+  const catalog = ['bots.list', 'preflight.installedAgents', 'settings.getAgentLaunch', 'bots.agentChoices']
+  for (const [list, reads] of [[[second], ['bots.list']], [[{ ...bot, name: 'Renamed' }], ['bots.list']],
+    [[bot, bot], ['bots.list']], [[{ ...bot, launch: {} }], catalog]]) {
     const client = fixture(list)
     await assert.rejects(writer(client, body), /changed/)
-    assert.equal(client.calls.length, 4)
+    assert.deepEqual(client.calls.map(([key]) => key), reads)
   }
 })
 

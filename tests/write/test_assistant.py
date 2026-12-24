@@ -762,6 +762,31 @@ class AssistantTest(Fixture, unittest.IsolatedAsyncioTestCase):
         with self.store.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM writer_opening").fetchone()[0], 0)
 
+    async def test_only_confirmed_missing_writer_prompts_creation(self):
+        for reason, label in (("missing", "创建小编"), ("paused", "暂停"), ("disabled", "Bot 功能已停用"),
+                              ("ambiguous", "多个同名"), ("unavailable", "不可用")):
+            with self.subTest(reason=reason):
+                self.bridge.return_value = {"bots": [], "reason": reason}
+                result = (await self.client.get("/assistant")).json()
+                self.assertEqual(result["reason"], reason)
+                self.assertIn(label, result["hint"])
+                self.assertEqual("创建小编" in result["hint"], reason == "missing")
+                self.assertFalse(result["bots"])
+                self.assertFalse(result["agents"])
+                self.assertFalse(self.writer.bots)
+
+        for malformed in ({"bots": []}, {"bots": [], "reason": "unexpected"}, {"bots": None, "reason": "missing"},
+                          {"bots": [BOT], "reason": "missing"}, HTTPException(503, "无法连接本机 Orca。"),
+                          assistant_transport.BridgeError("timeout")):
+            with self.subTest(response=malformed):
+                self.bridge.side_effect = [malformed]
+                result = (await self.client.get("/assistant")).json()
+                self.assertEqual(result["reason"], "failed")
+                self.assertFalse(result["bots"])
+                self.assertTrue(result["hint"])
+                self.assertNotIn("创建", result["hint"])
+                self.assertNotIn("未重发", result["hint"])
+
     async def test_duplicate_writer_and_arbitrary_options_are_rejected(self):
         invalid = {"agent": "codex", "permissionMode": "auto"}
         endpoint = f"/projects/{self.uid}/assistant"

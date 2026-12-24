@@ -118,7 +118,7 @@ async function assistantFixture(t, ready = false, { routeProjects, buildFeedback
         {id:'other',label:'Other',efforts:[{id:'low',label:'Low'}]},
       ]},{id:'copilot',models:[{id:'second',label:'Second',efforts:[]}]},{id:'gemini',models:[]}],
       connected: false, hint: '', purpose:'论文写作',
-      ...(settings && { reason: ready || creations.length ? '' : 'missing' }),
+      reason: ready || creations.length ? '' : 'missing',
     })
     if (pathname === '/api/write/assistant/options') return json({
       defaultAgent: 'codex', agents:[{id:'codex',models:[],permissions:['ask']}], pendingDisconnect:false,
@@ -473,6 +473,23 @@ test('Write 设置的小编折叠区只检测，显式创建并确认实时连�
   await shot('-unavailable')
   assert.deepEqual(connections.slice(2), [{ method: 'POST', connect: false }])
   await page.unroute('**/api/write/assistant', unavailable)
+  for (const [reason, label, hint] of [
+    ['paused', '已暂停', '请在 Orca 中启用小编。'],
+    ['disabled', 'Bot 已停用', '请在 Orca 中启用 Bot。'],
+    ['ambiguous', '小编重名', '请只保留一个小编。'],
+    ['failed', '检测失败', '请检查 Orca 后重新检测。'],
+  ]) {
+    await page.route('**/api/write/assistant', route => route.fulfill({ json: {
+      bots: [], reason, hint, connected: false, purpose: '论文写作',
+    } }), { times: 1 })
+    await button(details, '重新检测').click()
+    await summary.filter({ hasText: label }).waitFor()
+    await project.locator('.wa-state').filter({ hasText: label }).waitFor()
+    for (const owner of [details, project]) {
+      assert.ok(await button(owner, '创建小编').isHidden())
+      assert.doesNotMatch(await owner.innerText(), /未创建|请先创建/)
+    }
+  }
   await button(details, '重新检测').click()
   await summary.filter({ hasText: 'Orca 原生 Bot' }).waitFor()
   assert.match(await form.innerText(), /Agent Codex · 模型 demo/)
@@ -484,6 +501,76 @@ test('Write 设置的小编折叠区只检测，显式创建并确认实时连�
   await page.evaluate(() => window.disposeSettings())
   await settings.waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
+})
+
+test('小编创建引导只在检测明确缺失时允许创建，重检失败不会沿用旧入口', { timeout: 40000 }, async t => {
+  const {page, btn, errors, creations, messages} = await assistantFixture(t)
+  const state = page.locator('.wa-state')
+  await state.filter({hasText:'未创建'}).waitFor()
+  let result = {reason:'paused', hint:'小编已暂停。'}
+  await page.route('**/api/write/assistant', route => result
+    ? route.fulfill({json:{bots:[], connected:false, purpose:'论文写作', ...result}})
+    : route.fulfill({status:503}))
+  await btn('创建小编').click()
+  const form = page.getByRole('dialog', {name:'创建小编', exact:true})
+  const action = name => form.getByRole('button', {name, exact:true})
+  await action('在 Orca 手动创建').click()
+  const manual = page.getByRole('dialog', {name:'在 Orca 手动创建小编'})
+  await manual.getByRole('button', {name:'重新检测'}).click()
+  await manual.getByText(result.hint).waitFor()
+  assert.doesNotMatch(await manual.innerText(), /选择新建 Bot/)
+  await manual.getByRole('button', {name:'关闭'}).click()
+  await form.getByText(result.hint).waitFor()
+  for (const [next, hint] of [
+    [{reason:'unavailable',hint:'智能体不可用。'}, /智能体不可用/],
+    [{reason:'disabled',hint:'Bot 功能已停用。'}, /Bot 功能已停用/],
+    [{reason:'ambiguous',hint:'请只保留一个小编。'}, /只保留一个/],
+    [null, /无法检测小编/],
+  ]) {
+    result = next
+    await action('重新检测').click()
+    await form.getByText(hint).waitFor()
+    assert.ok(await action('创建').isDisabled())
+    assert.ok(await action('在 Orca 手动创建').isDisabled())
+  }
+  result = {reason:'missing'}
+  await action('重新检测').click()
+  await action('创建').click({trial:true})
+  await action('取消').click()
+  await form.waitFor({state:'detached'})
+  await btn('创建小编').waitFor()
+  for (const [next, label] of [
+    [null, '检测失败'], [{reason:'missing'}, '未创建'], [{hint:''}, '检测失败'],
+    [{reason:'paused',hint:'小编已暂停。',creationPending:true}, '已暂停'],
+  ]) {
+    result = next
+    await btn('重新检测小编').click()
+    await state.filter({hasText:label}).waitFor()
+    assert.equal(await btn('创建小编').isVisible(), label === '未创建')
+  }
+  await btn('撤销临时配对').waitFor()
+  assert.equal(await page.locator('[data-guide="write-create-bot"]').count(), 0)
+  await page.route('**/api/write/assistant/options', route => route.fulfill({json:{
+    defaultAgent:'codex', agents:[{id:'codex',models:[],permissions:[]}], pendingDisconnect:true,
+  }}))
+  let revoked = 0
+  await page.route('**/api/write/assistant/create/disconnect', route => {
+    assert.deepEqual(route.request().postDataJSON(), {confirm:true})
+    revoked++
+    result.creationPending = false
+    return route.fulfill({json:{pendingDisconnect:false}})
+  })
+  await btn('撤销临时配对').click()
+  await action('重试撤销临时配对').waitFor()
+  await action('重新检测').click()
+  await action('重新检测').click({trial:true})
+  await action('重试撤销临时配对').click()
+  await form.getByText('小编已暂停。').waitFor()
+  assert.ok(await action('创建').isDisabled())
+  assert.equal(revoked, 1)
+  await action('取消').click()
+  await btn('撤销临时配对').waitFor({state:'hidden'})
+  assert.deepEqual({errors,creations,messages}, {errors:[],creations:[],messages:[]})
 })
 
 test('小编项目配置、启用技能、显式引用、微调结果及一次性翻译', { timeout: 75000 }, async t => {

@@ -70,6 +70,14 @@ class FinishPrevious(BaseModel):
 
 
 _TERMINAL_FAILURES = {"agent_failure", "agent_timeout", "empty_reply"}
+_BOT_HINTS = {
+    "missing": "请先创建小编，再开始写作。",
+    "ambiguous": "检测到多个同名小编，请在 Orca 中只保留一个名为「小编」的本机 Bot，再重新检测。",
+    "paused": "小编已暂停，请在 Orca 中启用小编，再重新检测。",
+    "disabled": "Orca 的 Bot 功能已停用，请在 Orca 中启用 Bot，再重新检测。",
+    "unavailable": "小编的智能体或模型不可用，请在 Orca 中检查配置，再重新检测。",
+    "failed": "无法读取小编状态，请检查本机 Orca 后重新检测。",
+}
 
 
 def _summary(before, revision, diff):
@@ -216,23 +224,30 @@ class Writer:
         reason = ""
         try:
             data = await bridge("list")
+            if not isinstance(data["bots"], list):
+                raise ValueError
             bots = [Bot.model_validate(item) for item in data["bots"] if item["name"] == "小编"]
-            if len(bots) != 1:
-                reason = "ambiguous" if bots else data.get("reason", "missing")
+            if len(bots) > 1:
+                reason = "ambiguous"
                 bots = []
-                hint = {"ambiguous": "检测到多个同名小编，请在 Orca 中只保留一个名为「小编」的本机 Bot。",
-                        "paused": "请在 Orca 中启用小编，再重新检测。",
-                        "unavailable": "请在 Orca 中检查小编的智能体是否可用。"}.get(
-                            reason, "请先创建小编，再开始写作。")
+            elif not bots:
+                # Only an explicit missing result from Orca permits creation.
+                reason = data.get("reason")
+                if reason not in _BOT_HINTS:
+                    reason = "failed"
+            elif data.get("reason"):
+                raise ValueError
             else:
                 agents = [Agent.model_validate(item) for item in data.get("agents", [])]
         except HTTPException as error:
-            bots, hint = [], error.detail
+            bots, reason = [], "failed"
+            if not isinstance(error, BridgeError):
+                hint = error.detail
         except (KeyError, TypeError, ValueError):
-            bots, hint = [], "无法读取 Bot 列表，请检查本机 Orca。"
+            bots, reason = [], "failed"
         self.bots = {b.id: b for b in bots}
         return {"bots": [b.model_dump(exclude_none=True) for b in bots], "agents": agents if bots else [],
-                "hint": hint, "reason": reason, "purpose": PURPOSE,
+                "hint": hint or _BOT_HINTS.get(reason, ""), "reason": reason, "purpose": PURPOSE,
                 "creationPending": bool(self.creation.pending), **self.live.state()}
 
     async def recover(self, uid, bot, turn):

@@ -4,7 +4,7 @@ const online = (panel: HTMLElement) => !!panel.querySelector('[data-guide="agent
 const setup: TourStep = {
   id:'orca', title:'连接本机 Orca（可选）',
   body:'YY 会检查 Orca。按提示下载、安装或启动后台。首次连接需要你本人确认，配对后此浏览器可在本机执行命令。只想阅读时可以跳过。',
-  target:['agent-start','agent-connect','agent-switch','agent-manual','agent-status'], advance:'agent:paired',
+  target:['agent-start','agent-connect','agent-switch','agent-manual','agent-status'], advance:'agent:pairing-submitted',
   skip:panel => !!panel.querySelector('[data-guide="agent-online"][data-connection="workspace"]:not([hidden])'),
   next:'暂时跳过',
 }

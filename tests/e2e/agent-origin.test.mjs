@@ -18,6 +18,9 @@ test('开发和预览服务隔离旧 Agent 地址，构建排除遗留网页', {
     configFile: fileURLToPath(new URL('../../vite.config.mjs', import.meta.url)),
     root: fixture.path,
     resolve: { alias: { 'pdfjs-dist': fileURLToPath(new URL('../../node_modules/pdfjs-dist', import.meta.url)) } },
+    // The isolated root resolves PDF.js through an absolute alias. Keep the
+    // worker as a URL import instead of prebundling the alias as JavaScript.
+    optimizeDeps: { exclude: ['pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'] },
     build: { outDir: path.join(fixture.path, 'dist') },
     logLevel: 'error',
   }
@@ -59,6 +62,13 @@ test('开发和预览服务隔离旧 Agent 地址，构建排除遗留网页', {
         }
         await page.goto(`http://127.0.0.1:${port}/`)
         assert.equal(await page.title(), 'YY 工作台')
+        const worker = await page.evaluate(async () => {
+          if (typeof window.workerURL !== 'string' || !window.workerURL) return null
+          const response = await fetch(window.workerURL)
+          return { status: response.status, type: response.headers.get('content-type') }
+        })
+        assert.equal(worker?.status, 200, mode + ' PDF worker')
+        assert.match(worker.type, /javascript/i)
         for (const route of ['/web-index.html', '/agent-web/web-index.html', '/public/agent-web/web-index.html']) {
           assert.equal(await page.evaluate(async path => (await fetch(path)).status, route), 404, mode + ' ' + route)
         }

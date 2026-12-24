@@ -108,12 +108,13 @@ export function mountService(container: HTMLElement, onChange?: (state?: OrcaSta
       actionError = '服务状态已变化，操作已取消。'
     }
     const label = !next ? '检测失败' : busy ? progress[busy] : online ? '运行中'
-      : next.running ? '等待连接' : !next.supported ? '不可用' : next.installed ? '已停止' : '未安装'
+      : next.running ? '网页未就绪' : !next.supported ? '不可用' : next.installed ? '已停止' : '未安装'
     if (status.textContent !== label) status.textContent = label
-    status.dataset.state = busy || next?.running && !online ? 'busy' : online ? 'online' : 'offline'
+    status.dataset.state = busy ? 'busy' : online ? 'online' : 'offline'
     start.disabled = !next?.supported || !next.installed || online || next.running || !!busy
     stop.disabled = restart.disabled = !managed
     note.textContent = !next || busy ? '' : online && !managed ? '当前实例仅供连接，YY 无法停止或重启它。'
+      : !online && next.running ? '检测到桌面窗口。请打开 Agent，若网页持续未就绪，可点「连接本机 Orca」检查能否切换到后台。'
       : next.ownedBySession ? '关闭 YY 启动窗口会停止此后台，可能中断任务。请先保存工作。'
       : !start.disabled ? '由此启动的后台会随 YY 启动窗口退出。'
       : !online && next.supported && !next.installed ? '请先在 Agent 中安装 Orca。' : ''
@@ -135,7 +136,7 @@ export function mountService(container: HTMLElement, onChange?: (state?: OrcaSta
       if (!response.ok || typeof next?.available !== 'boolean') {
         render(undefined, next?.error || '无法检测 Orca，稍后将自动重试。')
       } else {
-        const changed = state && (state.operation !== next.operation || state.available !== next.available)
+        const changed = state && (state.operation !== next.operation || state.available !== next.available || state.running !== next.running)
         render(next)
         if (changed) serviceChanged.dispatchEvent(new Event('change'))
       }

@@ -56,6 +56,7 @@ test('本机配对限定调用参数，校验前后实例，拒绝异常结果�
     "if (mode === 'mobile') offer.scope = 'mobile'",
     "if (mode === 'unavailable') offer.available = false",
     "if (mode === 'extra') offer.pairingUrl += '&extra=123'",
+    "if (mode === 'padded') offer.pairingUrl += '='",
     "console.log(JSON.stringify({ok:true,result:offer}))",
   ].join('\n'))
   const { pairOrca } = await import(pathToFileURL(module))
@@ -64,7 +65,7 @@ test('本机配对限定调用参数，校验前后实例，拒绝异常结果�
   await assert.rejects(pairOrca(() => false), { code: 'pair-failed' })
   await assert.rejects(pairOrca(() => true, 'invalid'), { code: 'not-managed' })
   await assert.rejects(pairOrca(() => true, '8102-638921997000000001'), { code: 'not-managed' })
-  const modes = ['ok', 'slow', 'error', 'invalid', 'mobile', 'remote', 'unavailable', 'extra', 'changed']
+  const modes = ['ok', 'slow', 'error', 'invalid', 'mobile', 'remote', 'unavailable', 'extra', 'padded', 'changed']
   for (const mode of modes) {
     writeFileSync(join(fixture.path, 'mode'), mode)
     if (mode === 'ok' || mode === 'slow') {

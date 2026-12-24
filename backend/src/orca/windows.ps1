@@ -2,9 +2,11 @@ param(
     [Parameter(Mandatory)][ValidateSet('detect', 'info', 'desktop', 'start', 'verify', 'install', 'inspect', 'stop', 'release', 'pair-target', 'desktop-target', 'desktop-close')][string]$Action,
     [ValidatePattern('^[1-9][0-9]{0,9}-[0-9]{18,19}$')][string]$Instance,
     [switch]$Receipt,
-    [switch]$AgentInput
+    [switch]$AgentInput,
+    [switch]$AllowIdlePort
 )
 $ErrorActionPreference = 'Stop'
+if ($AllowIdlePort -and $Action -notin 'desktop-target', 'desktop-close') { exit 18 }
 $script:accessDenied = $false
 $serveArgs = @(
     '--serve', '--serve-bind', '127.0.0.1', '--serve-port', '6768',
@@ -170,6 +172,15 @@ function Get-OrcaListeners {
     Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 6768 }
 }
 
+function Test-OrcaDesktopPort($App, [bool]$Desktop) {
+    try { $listeners = @(Get-OrcaListeners) } catch { return $false }
+    # A visible desktop can predate its Web service. Switching it without
+    # a listener requires a separate opt-in after the Web probe failed.
+    if (!$listeners.Count) { return $Desktop -and ($Action -eq 'desktop' -or $AllowIdlePort) }
+    return $listeners.Count -eq 1 -and $listeners[0].OwningProcess -eq $App.Id -and
+        ($Desktop -or $listeners[0].LocalAddress -eq '127.0.0.1')
+}
+
 # Activation reuses Electron's existing single-instance owner. Keep unknown
 # modes, custom profiles and other users outside this integration.
 function Get-OrcaDesktopTarget([string]$Path) {
@@ -190,12 +201,7 @@ function Get-OrcaDesktopTarget([string]$Path) {
     } elseif ($desktop) {
         if ($Instance) { exit 16 }
     } elseif (!(Test-OrcaServeCommand $app)) { exit 18 }
-    # A standard desktop can present a window before its Web service starts.
-    # A pairing fallback or promotion of an existing serve requires the listener.
-    $listeners = @(Get-OrcaListeners)
-    if ($listeners.Count -gt 1 -or ($listeners.Count -and $listeners[0].OwningProcess -ne $app.Id)) { exit 18 }
-    if (!$listeners.Count -and (!$desktop -or $switchTarget)) { exit 18 }
-    if (!$desktop -and $listeners[0].LocalAddress -ne '127.0.0.1') { exit 18 }
+    if (!(Test-OrcaDesktopPort $app $desktop)) { exit 18 }
     if ($app.HasExited) { exit 18 }
     return $app
 }
@@ -206,6 +212,7 @@ function Close-OrcaDesktopWindow($App) {
     [Console]::Out.WriteLine($Instance)
     [Console]::Out.Flush()
     if ([Console]::In.ReadLine() -cne $Instance) { exit 16 }
+    if (!(Test-OrcaDesktopPort $App $true)) { exit 18 }
     $App.Refresh()
     if ($App.HasExited -or [long]$App.MainWindowHandle -eq 0 -or (Get-OrcaInstanceId $App) -ne $Instance) { exit 16 }
     if (!$App.CloseMainWindow() -or !$App.WaitForExit(15000)) { exit 19 }

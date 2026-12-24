@@ -77,7 +77,7 @@ function confirmDesktopClose(child, instance, canProceed) {
   })
 }
 
-async function invoke(action, instance, { timeoutCode = 'pair-check-timeout', canProceed } = {}) {
+async function invoke(action, instance, { timeoutCode = 'pair-check-timeout', canProceed, allowIdlePort } = {}) {
   if (process.platform !== 'win32') throw failure('unsupported')
   const powershell = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   // A PowerShell 7 parent can point Windows PowerShell 5.1 at incompatible
@@ -87,6 +87,7 @@ async function invoke(action, instance, { timeoutCode = 'pair-check-timeout', ca
     const pending = run(powershell, [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper, '-Action', action,
       ...(instance ? ['-Instance', instance] : []),
+      ...(allowIdlePort === true ? ['-AllowIdlePort'] : []),
       ...(action === 'start' ? ['-AgentInput'] : []),
       ...(['verify','install'].includes(action) ? ['-Receipt'] : []),
     ], { ...options, env, timeout: ({ install: 0, release: 50000, 'desktop-close': 50000, 'pair-target': pairCheckMs })[action] ?? 30000 })
@@ -133,9 +134,15 @@ export async function openOrcaDesktop(expected) {
   await invoke('desktop', expected)
 }
 
-export async function closeOrcaDesktop(instanceId, canProceed = () => true) {
+export async function inspectOrcaDesktop({ allowIdlePort = false } = {}) {
+  const instanceId = await invoke('desktop-target', undefined, { allowIdlePort })
+  if (!validInstance.test(instanceId)) throw failure('unverified-listener')
+  return instanceId
+}
+
+export async function closeOrcaDesktop(instanceId, canProceed = () => true, { allowIdlePort = false } = {}) {
   if (typeof instanceId !== 'string' || !validInstance.test(instanceId) || !canProceed()) throw failure('not-managed')
-  const result = await invoke('desktop-close', instanceId, { canProceed })
+  const result = await invoke('desktop-close', instanceId, { canProceed, allowIdlePort })
   if (result.replaceAll('\r\n', '\n') !== instanceId + '\nclosed') throw failure('desktop-close-failed')
 }
 
@@ -156,8 +163,8 @@ export async function pairOrca(canIssue = () => true, expectedInstance) {
     // A regular desktop cannot guarantee a local-only offer. Only identify
     // it here. Closing it requires a separate user-confirmed request.
     if (expectedInstance !== undefined || error.code !== 'unverified-listener' || !canIssue()) throw error
-    const instanceId = await invoke('desktop-target')
-    if (!validInstance.test(instanceId) || !canIssue()) throw error
+    const instanceId = await inspectOrcaDesktop()
+    if (!canIssue()) throw error
     throw Object.assign(failure('desktop-running'), { instanceId })
   }
   if (expectedInstance !== undefined && target.instance !== expectedInstance) throw failure('not-managed')
@@ -175,7 +182,7 @@ export async function pairOrca(canIssue = () => true, expectedInstance) {
     const { ok, result } = JSON.parse(stdout)
     if (ok !== true || result?.available !== true || result.scope !== 'runtime' ||
         result.endpoint !== 'ws://127.0.0.1:6768' || typeof result.pairingUrl !== 'string' ||
-        !/^orca:\/\/pair\?code=[A-Za-z0-9_-]+={0,2}$/.test(result.pairingUrl)) throw failure('pair-failed')
+        !/^orca:\/\/pair\?code=[A-Za-z0-9_-]+$/.test(result.pairingUrl)) throw failure('pair-failed')
     url = result.pairingUrl
   } catch (error) {
     // Never pass through execFile's exception: both output streams may contain credentials.

@@ -61,6 +61,9 @@ function Invoke-CimMethod {
     [pscustomobject]@{ ReturnValue = 0; Sid = $sid }
 }
 function Get-NetTCPConnection {
+    # The interlock reply is buffered. Only the port check after ReadLine
+    # should see the simulated change, even if more checks are added earlier.
+    if ($afterReply -and [Console]::In.Peek() -eq -1) { $scenario = $afterReply }
     if ($scenario -eq 'unconfirmed') { throw 'Unable to inspect port' }
     if ($scenario -in 'occupied', 'multiPort' -or ($scenario -eq 'newListener' -and $mock.window.HasExited)) {
         [pscustomobject]@{ LocalPort = 6768; OwningProcess = 7219; LocalAddress = '127.0.0.1' }
@@ -68,7 +71,8 @@ function Get-NetTCPConnection {
     if ($scenario -eq 'exiting') { $mock.window.HasExited = $true }
     if (!$mock.window.HasExited -and $scenario -notin 'occupied', 'noListener', 'reopened') {
         $address = if ($scenario -eq 'wildcard') { '0.0.0.0' } else { '127.0.0.1' }
-        [pscustomobject]@{ LocalPort = 6768; OwningProcess = 7213; LocalAddress = $address }
+        $owner = if ($scenario -ne 'unknownOwner') { 7213 }
+        [pscustomobject]@{ LocalPort = 6768; OwningProcess = $owner; LocalAddress = $address }
     }
 }
 function Start-Process {
@@ -78,7 +82,7 @@ function Start-Process {
     [pscustomobject]@{ Id = 7222; StartTime = $launchTime.AddSeconds(2) }
 }
 
-function Invoke-Scenario($scenario, $operation) {
+function Invoke-Scenario($scenario, $operation, [switch]$idle, [string]$afterReply) {
     $mock = @{
         closes = 0; kills = 0; waitMs = 0; starts = 0; signatures = 0
         command = '"' + $desktopPath + '" '
@@ -103,8 +107,10 @@ function Invoke-Scenario($scenario, $operation) {
     $mock.window | Add-Member ScriptMethod Kill { $mock.kills++; throw 'Must not kill a desktop' }
     $mock.window | Add-Member ScriptMethod Refresh {
         if ($scenario -eq 'windowHides') { $mock.window.MainWindowHandle = [IntPtr]::Zero }
+        if ($scenario -eq 'replacedAtClose') { $mock.window.StartTime = $launchTime.AddTicks(1) }
     }
     $params = @{ Action = $operation }
+    if ($idle) { $params.AllowIdlePort = $true }
     if ($operation -in 'release', 'stop', 'inspect', 'desktop-close' -or $scenario -in 'promote', 'replaced', 'wrongId', 'desktopSwap') {
         $params.Instance = $instanceId
     }
@@ -167,6 +173,20 @@ foreach ($case in 'ok','child','hidden','serve','noListener','wrongPath','wrongU
     $cases["close-$case"] = Invoke-Scenario $case desktop-close
 }
 $cases['target-badCompanion'] = Invoke-Scenario badCompanion desktop-target
+foreach ($case in 'ok','noListener','occupied','multiPort','unconfirmed','unknownOwner','serve','hidden',
+    'wrongUser','wrongSession','profile','duplicate','hiddenMain','untrusted','badCompanion') {
+    $cases["idle-target-$case"] = Invoke-Scenario $case desktop-target -idle
+    $cases["idle-close-$case"] = Invoke-Scenario $case desktop-close -idle
+}
+foreach ($case in 'ok','occupied','multiPort','unconfirmed','unknownOwner') {
+    $cases["recheck-$case"] = Invoke-Scenario noListener desktop-close -idle -afterReply $case
+}
+$cases['close-lostListener'] = Invoke-Scenario ok desktop-close -afterReply noListener
+$cases['idle-close-replacedAtClose'] = Invoke-Scenario replacedAtClose desktop-close -idle
+$cases['idle-close-cancelled'] = Invoke-Scenario cancelled desktop-close -idle
+$cases['idle-pair'] = Invoke-Scenario serve pair-target -idle
+$cases['idle-start'] = Invoke-Scenario free start -idle
+$cases['idle-desktop'] = Invoke-Scenario ok desktop -idle
 foreach ($case in 'noId','badCompanion','desktopReplaced','cancelled','windowHides','refused','closeThrows','timeout','newListener','newMain') {
     $cases["close-$case"] = Invoke-Scenario $case desktop-close
 }

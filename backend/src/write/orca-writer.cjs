@@ -17,20 +17,25 @@ const valid = value => typeof value === 'string' && value.trim() && value.length
 
 async function candidates(transport, catalog) {
   const { call } = transport
-  const [{ botsEnabled, bots }, installed, launch, choices] = await Promise.all([
-    call('bots.list'), call('preflight.installedAgents', {}),
-    call('settings.getAgentLaunch'), call('bots.agentChoices', {}),
-  ])
-  const local = bots.filter(b => b.name === writerName && b.hostId === 'local')
+  const { botsEnabled, bots } = await call('bots.list')
   const unavailable = reason => ({ bots: [], agents: [], reason })
+  if (botsEnabled === false) return unavailable('disabled')
+  if (botsEnabled !== true || !Array.isArray(bots) || bots.some(b => typeof b?.name !== 'string')) throw Error('protocol')
+  const matches = bots.filter(b => b.name === writerName)
+  if (matches.some(b => !valid(b.hostId))) throw Error('protocol')
+  const local = matches.filter(b => b.hostId === 'local')
   if (local.length > 1) return unavailable('ambiguous')
-  if (!botsEnabled || local[0]?.paused) return unavailable('paused')
   if (!local.length) return unavailable('missing')
+  const [candidate] = local
+  if (candidate.paused || candidate.disabled || candidate.enabled === false) return unavailable('paused')
+  const [installed, launch, choices] = await Promise.all([
+    call('preflight.installedAgents', {}), call('settings.getAgentLaunch'), call('bots.agentChoices', {}),
+  ])
   const enabled = new Set(choices.newChatAgents.filter(({ agent, unavailable }) =>
     !unavailable && !choices.unavailable?.[agent] && installed.agents.includes(agent) &&
     !installed.settings?.disabledTuiAgents?.includes(agent) &&
     !launch.settings.disabledTuiAgents?.includes(agent)).map(a => a.agent))
-  const { id, name, agent, launch: config } = local[0]
+  const { id, name, agent, launch: config } = candidate
   const defaults = launch.settings.agentChoices?.defaults?.[agent]
   const model = config?.model ?? defaults?.model ?? 'default'
   const effort = config?.options?.effort ?? (defaults?.model === model ? defaults?.options?.effort : undefined)

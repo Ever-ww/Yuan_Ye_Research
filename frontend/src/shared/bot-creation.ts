@@ -95,7 +95,7 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
   const host = root.closest('.yy-shell') ?? root.closest('dialog') ?? document.body
   let catalog: Options | undefined
   let busy = false, reviewing = false, pending = false, nativeOpen = false
-  let submitted = false, found = false, checking = false
+  let submitted = false, found = false, checking = false, unavailable = false
   let copyTimer = 0, timer = 0, deadline = Date.now() + 180000
   const selected = () => catalog?.agents.find(a => a.id === agent.value)
   const currentModel = () => selected()?.models.find(m => m.id === model.value)
@@ -122,8 +122,8 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
     cancel.textContent = reviewing ? '返回修改' : '取消'
     refresh.disabled = checking || busy || reviewing
     native.hidden = reviewing || submitted || pending || found
-    native.disabled = busy
-    create.disabled = busy || pending || !selected() || submitted || !purpose.value.trim() ||
+    native.disabled = busy || checking || unavailable
+    create.disabled = busy || checking || unavailable || pending || !selected() || submitted || !purpose.value.trim() ||
       (model.value === custom && !modelId.value.trim())
     create.textContent = busy ? '处理中…' : submitted ? '等待确认' : reviewing ? '连接并创建' : '创建'
   }
@@ -158,7 +158,7 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
       updateAgent(before === agent.value)
       if (pending) say(warning, true)
       else if (!selected()) say('Orca 没有可用的智能体，请在 Orca 中启用后重新检测。', true)
-      else if (!submitted) say('')
+      else if (!submitted && !unavailable) say('')
     } catch (e) {
       if (!signal.aborted) say((e as Error).message + ' 可重新检测或' + bot.manualLabel + '。', true)
     }
@@ -186,23 +186,29 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
     async function detect(manual = false) {
       if (signal.aborted || busy || checking) return
       checking = true
-      if (manual) render()
-      const next = await bot.check()
-      if (signal.aborted) return
-      checking = false
-      if (nativeOpen || reviewing || busy) { schedule(); return }
-      if (next.state === 'ready') {
-        found = true
-        if (!pending) return finish(true)
-        say(warning, true)
-      } else if (manual) {
-        if (next.state === 'unavailable') say(next.hint, true)
-        else if (submitted) say(unknown, true)
-        else await loadChoices()
-      }
-      if (!manual && next.state === 'unavailable' && !submitted && !pending) say(next.hint, true)
       render()
-      schedule()
+      try {
+        const next = await bot.check()
+        if (signal.aborted || nativeOpen || reviewing || busy) return
+        const retry = unavailable && next.state === 'missing'
+        unavailable = next.state === 'unavailable'
+        if (next.state === 'ready') {
+          found = true
+          if (!pending) return finish(true)
+          say(warning, true)
+        } else if (unavailable && !pending) {
+          say(submitted ? next.hint + ' ' + unknown : next.hint, true)
+        } else if (!pending && (manual || retry)) {
+          if (submitted) say(unknown, true)
+          else await loadChoices()
+        }
+      } catch {
+        unavailable = true
+        if (!signal.aborted && !pending) say('无法检测' + name + '，请检查本机 Orca 后重新检测。', true)
+      } finally {
+        checking = false
+        if (!signal.aborted) { render(); schedule() }
+      }
     }
     async function submit() {
       const fields = {
@@ -273,7 +279,7 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
       nativeOpen = false
       if (signal.aborted) return
       if (ready) finish(true)
-      else schedule()
+      else void detect()
     }
     copy.onclick = async () => {
       try {

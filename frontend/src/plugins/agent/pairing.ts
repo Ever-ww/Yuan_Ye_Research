@@ -32,6 +32,7 @@ export function pairingView(id: 'orca-pair-guide' | 'orca-pair-example') {
         <button type="button" class="orca-pair-confirm" aria-describedby="${id}">一键切换到后台</button>
       </div>
       <div class="orca-pair-options">
+        <button type="button" class="orca-pair-recheck" hidden>重新检测</button>
         <button type="button" class="orca-pair-manual">手动配对</button>
         <button type="button" class="orca-pair-existing" aria-expanded="false" aria-controls="${id}-existing">已有配对？</button>
         <button type="button" class="orca-pair-resume" hidden>返回工作区</button>
@@ -54,7 +55,8 @@ export function pairingView(id: 'orca-pair-guide' | 'orca-pair-example') {
 export function mountPairing(
   container: HTMLElement,
   navigate: (url: string) => void,
-  onSwitch: (busy: boolean, failure?: string) => void,
+  pausePolling: (busy: boolean, failure?: string) => void,
+  recheck: () => void,
 ) {
   const view = pairingView('orca-pair-guide')
   const form = manualPairing(handoff)
@@ -64,6 +66,7 @@ export function mountPairing(
   const cancel = button('cancel')
   const confirm = button('confirm')
   const options = view.querySelector<HTMLElement>('.orca-pair-options')!
+  const retry = button('recheck')
   const manual = button('manual')
   const existing = button('existing')
   const resume = button('resume')
@@ -85,6 +88,7 @@ export function mountPairing(
   // put it in the DOM, persist it, or reuse it after a failed switch.
   let confirmId: string | undefined
   let switching = false
+  let webUnavailable = false
   let visited = connection.view === 'workspace'
   remember.checked = visited
 
@@ -94,19 +98,27 @@ export function mountPairing(
   }
 
   function render() {
-    container.dataset.connection = connection.view
-    view.hidden = connection.view !== 'local'
-    form.view.hidden = connection.view !== 'manual'
-    existing.hidden = visited
-    resume.hidden = !visited
-    connect.disabled = manual.disabled = existing.disabled = resume.disabled = open.disabled = remember.disabled = !!pending
+    // Preserve the user's preferred view and any manual input while the Web
+    // entry is missing. Only the local connection flow can recover it.
+    const current = webUnavailable ? 'local' : connection.view
+    container.dataset.connection = current
+    view.hidden = current !== 'local'
+    form.view.hidden = current !== 'manual'
+    retry.hidden = !webUnavailable
+    manual.hidden = webUnavailable
+    existing.hidden = webUnavailable || visited
+    resume.hidden = webUnavailable || !visited
+    retry.disabled = connect.disabled = manual.disabled = existing.disabled = resume.disabled = open.disabled = remember.disabled = !!pending
     switchActions.hidden = !confirmId
     connect.hidden = !!confirmId
     options.hidden = !!confirmId || switching
-    title.textContent = confirmId ? '检测到 Orca 桌面端正在运行' : switching ? '正在切换到 Orca 后台' : initialTitle
+    title.textContent = confirmId ? '检测到 Orca 桌面端正在运行' : switching ? '正在切换到 Orca 后台'
+      : webUnavailable ? 'Orca 网页服务未就绪' : initialTitle
     intro.textContent = confirmId
       ? '切换将关闭桌面端，启动后台并自动完成本机配对。正在运行的任务可能中断，请提前保存工作。'
-      : initialIntro
+      : webUnavailable
+        ? '已检测到桌面窗口，但本机 6768 端口的网页还无法访问。点击连接可检查能否切换到后台，关闭窗口前会请你确认。配对后此浏览器可在本机执行命令。'
+        : initialIntro
     progress.textContent = switching ? '正在等待桌面端退出、启动后台并配对，请稍候。' : initialProgress
     intro.hidden = !!pending
     wait.hidden = !pending
@@ -134,9 +146,11 @@ export function mountPairing(
     const target = new URL(orcaWeb)
     target.hash = new URLSearchParams({ pairing }).toString()
     navigate(target.href)
+    webUnavailable = false
     remember.checked = true
     openWorkspace(true)
-    view.dispatchEvent(new CustomEvent('agent:paired', { bubbles: true }))
+    // Orca alone knows whether the cross-origin workspace accepted the offer.
+    view.dispatchEvent(new CustomEvent('agent:pairing-submitted', { bubbles: true }))
   }
 
   async function authorize(confirmation?: string) {
@@ -146,6 +160,7 @@ export function mountPairing(
     expandExisting(false)
     error.hidden = true
     const controller = pending = new AbortController()
+    const holdStatus = switching || webUnavailable
     const started = performance.now()
     elapsed.textContent = ''
     const timer = window.setInterval(() => {
@@ -154,10 +169,8 @@ export function mountPairing(
     render()
     try {
       const headers: Record<string, string> = { 'X-YY-Action': '1' }
-      if (confirmation) {
-        onSwitch(true)
-        headers['X-YY-Confirmation'] = confirmation
-      }
+      if (holdStatus) pausePolling(true)
+      if (confirmation) headers['X-YY-Confirmation'] = confirmation
       const response = await fetch(switching ? '/api/orca/switch-and-pair' : '/api/orca/pair', {
         method: 'POST', headers, cache: 'no-store', redirect: 'error',
         // Switching also waits for graceful exit, startup and the new listener.
@@ -189,7 +202,7 @@ export function mountPairing(
       pending = undefined
       switching = false
       render()
-      if (confirmation) onSwitch(false, error.hidden ? undefined : error.textContent || undefined)
+      if (holdStatus) pausePolling(false, error.hidden ? undefined : error.textContent || undefined)
       if (confirmId) cancel.focus()
     }
   }
@@ -214,17 +227,28 @@ export function mountPairing(
     void authorize(confirmId)
   }
   manual.onclick = () => showConnection('manual')
+  retry.onclick = recheck
   existing.onclick = () => expandExisting(restore.hidden)
   open.onclick = resume.onclick = () => openWorkspace(remember.checked)
   container.append(view, form.view)
   connection.events.addEventListener('change', changeView)
   render()
-  return () => {
-    connection.events.removeEventListener('change', changeView)
-    confirmId = undefined
-    pending?.abort()
-    form.clear()
-    form.view.remove()
-    view.remove()
+  return {
+    setWebUnavailable(value: boolean) {
+      if (webUnavailable === value) return
+      webUnavailable = value
+      confirmId = undefined
+      error.hidden = true
+      expandExisting(false)
+      render()
+    },
+    dispose() {
+      connection.events.removeEventListener('change', changeView)
+      confirmId = undefined
+      pending?.abort()
+      form.clear()
+      form.view.remove()
+      view.remove()
+    },
   }
 }
