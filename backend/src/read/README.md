@@ -15,16 +15,33 @@
 - **复制与高亮**　选中 PDF 文字并停留 250 毫秒，点击「复制」或「高亮」。高亮旁的下拉箭头可选黄、绿、蓝、粉、紫、橙六色，下一次高亮沿用最近选择。点击已有高亮可换色或取消。标注保存在本机文献库，原 PDF 不变。扫描件需要已有文字层。
 - **高亮管理**　点书签旁的荧光笔，或打开「目录 → 高亮」。可按颜色筛选、搜索原文、复制或移除标注。点击色点旁的页码可换色，点击摘录跳到所在位置。取消高亮会保留对应问答。
 
+## 补全论文信息
+
+文献库右下角的「小记自动补全」默认关闭。首次开启会检查 Note，可直接进入「创建小记」或「小记自动化」。先确认 Note 已启用「Read 新论文摘要」，再回 Read 确认开启。小记会把论文内容发给模型，可能计费。
+
+开关面向整个文献库，保存到当前库的 SQLite，并绑定本次确认的小记。可通过 `GET /api/read/auto-summary` 查看状态，`POST` 提交 `{"enabled":true,"confirm":true}` 开启，改为 `false` 关闭。后端逐篇检查缺少导入事件或早于订阅的 PDF，跳过回收站、不可安全读取的文件、已提交和待核对的记录。关闭后不再追加历史任务，不撤销已提交的任务，不影响新论文订阅。更换小记后需要重新确认。
+
+导入时，Read 从本地 PDF 首页的文字层提取原摘要、年份和期刊或会议名。首次在文献详情查看未解析的旧论文时也会尝试。已有信息保持不变。扫描件、跨页摘要、预印本或来源有歧义时，部分字段可能留空。
+
+单篇用右侧详情或更多菜单的「补全论文信息」。多篇用工具栏「批量补全」，可取消全选后逐篇勾选。浏览文件夹时包含子目录，搜索或筛选后按当前结果处理，不含回收站。点「停止后续」会等待当前操作结束，已提交的小记任务仍会执行。
+
+- **本机解析**　`POST /api/read/items/{id}/complete` 只读本机 PDF，将缺失字段写入 Read。无需 easyScholar 密钥、Orca 或 Note。
+- **查询评级**　勾选框沿用 easyScholar 自动查询偏好。查询时优先使用已保存的发表来源，缺少 DOI 也可以按识别到的会议名查询。未命中时请在详情中核对来源。
+- **请小记整理论文**　默认不勾选。需开启 Note 的「小记自动化 → Read 新论文摘要」，处理时可能产生模型费用。打开弹窗会通过 `GET /api/read/paper-subscription` 检查订阅是否可用。用户确认后，YY 接收 `POST /api/read/items/{id}/summarize` 和 `{"confirm":true}`，由已注册的订阅者处理。小记在 Note 创建笔记，回填仍为空的字段。已有原摘要时，中文摘要单独显示。
+- **任务进度**　`GET /api/read/items/{id}/metadata` 返回文献信息和 `noteState`。等待、分析中、需核对、已完成分别对应 `waiting`、`running`、`blocked`、`done`。需核对时到 Note 查看任务，避免重复提交已派发的请求。
+
 ## 期刊评级
 
 1. 打开「设置 → Read → 文献库 → easyScholar · 期刊评级」，点击[申请 API Key](https://www.easyscholar.cc/console/user/open)。登录后复制开放接口的 SecretKey，粘贴到密钥框。「测试连接」只查询 Nature，需点击「保存」才能保留配置。
 2. 在文献库单击一篇 PDF，在右侧「期刊评级」点击「查询评级」。留空会在本机检查 PDF 元数据和首页，再用 DOI 向 Crossref 查询发表来源。也可填写 DOI，或直接输入期刊、会议名称跳过 Crossref。无法确认来源时请手动填写。点铅笔更正，清空后提交会重新识别 PDF。
 3. 默认手动查询。启用「自动查询期刊评级」后，导入论文或查看文献详情时按需请求，不批量回扫整个文献库。评级查询向 easyScholar 发送密钥和刊名或会议名，识别来源仅向 Crossref 发送 DOI。两者均不接收 PDF。外部请求受账号权限和额度限制。
-4. 列表和网格按设置显示最多三个可用标签。详情保留所有已解析指标，自定义评级单独标明。可按来源、DOI 和指标搜索，按分区筛选或按 IF 降序排列。日期表示查询时间，不能用来推断分区年份。
+4. 在「文献列表标签」选择要显示的指标。默认勾选影响因子 IF、JCR 分区、中科院分区（升级版）和 CCF，高校与自定义评级默认关闭。「更多指标」支持分类浏览和按名称、缩写搜索。除了内置选项，查询过的期刊、会议实际返回的有效评级也会加入选项。尚未识别的字段可在「全部」按原字段名查找。不同论文能查到的指标可能不同。
+5. 预览使用文献库中最近查到评级的文献，没有数据时仅演示标签名称。更改显示选项不会发起新的评级请求。点击「保存」应用选择，全部取消勾选可隐藏列表标签。「恢复默认」后也需保存。已配置时，密钥、自动查询和缓存操作在「管理密钥」中。
+6. 列表和网格按勾选顺序显示当前文献有值的前三项，悬停在 `+N` 上查看其余已选项。详情保留所有已解析指标，自定义评级单独标明。可按来源、DOI 和指标搜索，按分区筛选或按 IF 降序排列。日期表示查询时间，不能用来推断分区年份。
 
 密钥和偏好保存在 Read 数据目录的 `easyscholar.dat`。Windows 使用当前用户的 DPAPI，其他平台使用仅当前用户可读写的本地文件。设置接口不回传密钥。SQLite 的 `paper_publications` 按论文保存 DOI 和发表来源，`publication_ratings` 按规范化刊名或会议名共用结果。有评级时缓存 30 天，空结果缓存 1 天。手动刷新跳过缓存，失败时保留已有评级。
 
-「清除缓存」保留密钥和偏好。「清除配置」移除本机密钥和评级缓存并关闭自动查询。更换密钥时也会清空旧账号的评级缓存。以上操作都保留 PDF、DOI 和发表来源。若要使已发放的密钥失效，请在 easyScholar 账号侧处理。
+「清除缓存」保留密钥、查询偏好、已发现的指标名称和勾选状态。「清除配置」移除本机密钥和评级缓存，关闭自动查询并恢复默认指标。更换密钥或清除配置时也会清空旧账号的评级缓存和额外指标目录（`publication_metric_options`）。以上操作都保留 PDF、DOI 和发表来源。若要使已发放的密钥失效，请在 easyScholar 账号侧处理。
 
 ## 选段笔记
 
@@ -90,9 +107,9 @@ Windows 默认数据目录为 `%LOCALAPPDATA%\YY-Research\Read`。关闭 YY 后�
 | 路由 | 用途 |
 | --- | --- |
 | `GET /api/read/items` | 取得当前索引，包括稳定 ID、目录关系、收藏、回收状态、最近阅读和书签。未删除的 PDF 可附带 `rating` 本地信息，读取索引不触发外部查询 |
-| `GET /api/read/easyscholar/settings` | 返回 `revision`、`configured`、`automatic`、`hiddenMetrics` 和 `cacheCount`。以下评级 POST 均需带当前 `revision`，版本过期时返回 409 |
+| `GET /api/read/easyscholar/settings` | 返回 `revision`、`configured`、`automatic`、`cacheCount`、`selectedMetrics`、`metricOptions`（键名、显示名和分类）及可选的 `ratingPreview`。以下评级 POST 均需带当前 `revision`，版本过期时返回 409 |
 | `POST /api/read/easyscholar/test` | 用可选的 `key` 或已保存密钥查询 Nature，不写入配置和缓存 |
-| `POST /api/read/easyscholar/save` | 保存 `automatic`、可选的 `key` 和 `hiddenMetrics`。已配置时省略密钥可保留原值 |
+| `POST /api/read/easyscholar/save` | 保存 `automatic`、可选的 `key` 和有序指标键列表 `selectedMetrics`。空数组隐藏所有列表标签，省略时使用默认四项。已配置时省略密钥可保留原值 |
 | `POST /api/read/easyscholar/clear-cache`、`POST /api/read/easyscholar/clear` | 分别清除缓存、清除配置和缓存 |
 | `POST /api/read/items/{id}/rating` | 手动传 `publication` 或 `doi`，省略时优先复用已存来源。`refresh: true` 强制刷新。`automatic: true` 要求已开启自动查询且不可指定其他选项 |
 | `POST /api/read/folders` | 以 `{name,parentId}` 创建文件夹，根目录的 parentId 使用 null |

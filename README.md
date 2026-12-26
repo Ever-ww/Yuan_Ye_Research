@@ -12,9 +12,11 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 2. 双击 **`YY-Research.exe`** 打开桌面工作台。无需安装 Node.js、Python、uv 或 Git。
 3. 从「设置 → 入门指南 → 体验完整科研流程」开始。演示使用预设内容，无需账号或 API Key。
 
-点 × 收起到系统托盘，单击托盘图标恢复。保存工作并等待任务完成后，按 `Ctrl+Q` 退出。首次使用 Agent 请在桌面窗口内点击「连接本机 Orca」。[桌面版说明](desktop/README.md) · [排查日志](backend/LOGGING.md)
+首次使用 Agent 请在桌面窗口内点击「连接本机 Orca」。[桌面版说明](desktop/README.md) · [排查日志](backend/LOGGING.md)
 
-**浏览器入口**　同一个 ZIP 内的 `YY-Research-Web.exe` 可单独打开 [网页工作台](http://127.0.0.1:5173/)。使用期间保留启动窗口。桌面与网页共用本机科研资料，分别保存配对和界面偏好。
+**浏览器入口**　同包的 `YY-Research-Web.exe` 可在桌面端启动前或启动后打开[网页工作台](http://127.0.0.1:5173/)。两端共用同一工作台和本机科研资料，分别保存配对和界面偏好。若先开网页版，请保留启动窗口。关闭或刷新网页不会停止后台。
+
+**关闭桌面窗口**　点 × 默认会询问。「收起到托盘」可让任务继续运行。无论哪端先启动，选择「退出并停止后台」都会停止当前工作台管理的全部服务，已连接的网页也会断开。独立运行的 Orca 会保留。勾选「记住我的选择」后，可在托盘右键菜单的「关闭窗口时」中更改。后台忙碌时仍会提示。保存工作后也可按 `Ctrl+Q` 请求退出。
 
 便携包暂未签名。如需校验，请在 PowerShell 运行 `Get-FileHash .\YY-Research-Windows-x64.zip`，将结果与发布页的 `SHA256SUMS.txt` 比对。
 
@@ -26,7 +28,9 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 
 **科研技能广场**　打开 Skills 即可搜索[公共科研技能索引](https://github.com/Ever-ww/Yuan_Ye_Research_Skills)，无需部署采集器或填写个人 Token。想了解目录如何更新，可查看[收录规则](https://github.com/Ever-ww/Yuan_Ye_Research_Skills#收录规则)和[最近采集记录](https://github.com/Ever-ww/Yuan_Ye_Research_Skills/actions/workflows/sync.yml)。
 
-**期刊评级**　在「设置 → Read → 文献库 → easyScholar · 期刊评级」中[申请 API Key](https://www.easyscholar.cc/console/user/open)，粘贴 SecretKey，测试连接并保存。选中文献即可在详情中查询分区、影响因子和会议评级。自动查询默认关闭。详见[查询与缓存](backend/src/read/README.md#期刊评级)。
+**论文信息**　Read 在本机识别 PDF 首页的摘要、年份和发表来源。旧论文可在文献详情点「补全论文信息」，也可用「批量补全」勾选多篇。需要自动整理遗漏论文时，在文献库右下角开启「小记自动补全」（默认关闭）。如果还没有小记，可从这里进入 Note 创建。小记会把论文内容发送给模型，生成中文摘要和笔记，可能产生费用。详见[补全论文信息](backend/src/read/README.md#补全论文信息)。
+
+**期刊评级**　在「设置 → Read → 文献库 → easyScholar · 期刊评级」中[申请 API Key](https://www.easyscholar.cc/console/user/open)，粘贴 SecretKey，测试连接并保存。选中文献即可在详情中查询评级。列表默认显示有数据的 IF、JCR、中科院分区和 CCF，可在「文献列表标签」中按需勾选高校评级、自定义评级及其他指标。自动查询默认关闭。详见[查询与缓存](backend/src/read/README.md#期刊评级)。
 
 **论文编译**　Write 优先使用已安装的 LaTeX。Windows 上若没有编译器，可在初稿或微调模式的 PDF 预览区点击「一键安装 TinyTeX」，或点「编译」按提示安装并继续。便携包不内置 TeX，首次下载需要联网，请预留 2 GB 空间。详见[编译与选区](backend/src/write/README.md#编译与选区)。
 

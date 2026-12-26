@@ -19,6 +19,14 @@ export interface Item {
   abstract: string | null
   bookmarks: number[]
   rating?: Rating
+  inspected?: boolean
+  noteState?: 'waiting' | 'running' | 'blocked' | 'done' | null
+  noteAbstract?: string | null
+}
+
+export type AutoSummary = {
+  enabled: boolean; available: boolean; changed: boolean
+  activePaper?: string; revision?: number; state?: 'idle' | 'waiting' | 'running' | 'blocked'
 }
 
 export interface Provider extends ProviderSummary {
@@ -62,6 +70,15 @@ async function readResult<T>(path: string, response: Response): Promise<T> {
   if (response.ok && result === null && /\/annotations\/(highlight|delete)$/.test(path)) return result as T
   if (path === '/settings' && (response.status === 404 || (response.ok && result == null))) {
     throw new Error('当前 YY 后台尚未支持翻译设置。请保存任务，退出旧版 YY 启动窗口，再从新版目录启动。')
+  }
+  if (path === '/easyscholar/settings' && (response.status === 404 || (response.ok && !result?.revision))) {
+    throw new Error('当前 Read 后台不支持期刊评级。请在「插件 → Read」重启服务后重新读取配置。如果仍无效，请退出旧版 YY 后再启动新版。')
+  }
+  if ((path === '/paper-subscription' || path === '/auto-summary') && response.status === 404) {
+    throw new Error('当前 YY 主服务未加载小记补全功能。请保存工作，退出 YY 后从新版目录重新启动。仍可在本机提取摘要。')
+  }
+  if (response.status === 404 && (path.endsWith('/summarize') || path.endsWith('/complete'))) {
+    throw new Error('补全接口不可用。请确认论文仍在文献库，并从新版目录重启 YY。')
   }
   if (path === '/items' && (response.status === 404 || (response.ok && result == null))) {
     throw new Error('当前 YY 服务没有 Read 接口。请保存任务，退出旧版 YY 启动窗口，再从新版目录启动。')
@@ -164,8 +181,16 @@ export const api = {
   orcaLive: (connect?: boolean) => request<{ connected: boolean; pendingDisconnect?: boolean }>(
     '/orca/live', undefined, connect === undefined ? undefined : { connect }),
   items: (signal?: AbortSignal) => request<Item[]>('/items', signal),
+  autoSummary: (signal: AbortSignal) => request<AutoSummary>('/auto-summary', signal),
+  setAutoSummary: (enabled: boolean, signal: AbortSignal) =>
+    request<{ enabled: boolean }>('/auto-summary', signal, { enabled, confirm: true }),
+  paperSubscription: (signal: AbortSignal) => request<{available: boolean}>('/paper-subscription', signal),
+  complete: (id: string, signal: AbortSignal) =>
+    request<Item>('/items/' + encodeURIComponent(id) + '/complete', signal, {}),
+  summarize: (id: string, signal: AbortSignal) =>
+    request<Pick<Item, 'noteState'>>('/items/' + encodeURIComponent(id) + '/summarize', signal, { confirm: true }),
   metadata: (id: string, signal: AbortSignal) =>
-    request<Pick<Item, 'id' | 'modified' | 'abstract' | 'title' | 'author' | 'year'>>(
+    request<Pick<Item, 'id' | 'modified' | 'abstract' | 'title' | 'author' | 'year' | 'noteState' | 'noteAbstract'>>(
       '/items/' + encodeURIComponent(id) + '/metadata', signal),
   folder: (name: string, parentId: string | null, signal?: AbortSignal) =>
     request<Item>('/folders', signal, { name, parentId }),

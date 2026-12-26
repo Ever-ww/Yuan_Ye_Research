@@ -1,13 +1,13 @@
 import { ChevronRight, ExternalLink, PanelLeft, Network } from 'lucide'
-import { openPlugin } from '../contract'
+import { isPluginEnabled, openPlugin } from '../contract'
 import { agentDestination, orcaLinks } from '../../shared/orca'
 import { botSkillList } from '../../shared/bot-skills'
 import { createBot, detectBot, plug, watchBot, type Catalog } from './bot'
 import { layout, changeLayout, watchLayout } from './layout'
 import { mcpSettings } from './mcp-settings'
-import { automationButton, diarySkillStatus } from './automation'
+import { automationButton, diarySkillStatus, openAutomation } from './automation'
 import { icon } from './split'
-import { noteOrigin } from './service'
+import { ensureNote, noteOrigin } from './service'
 import './settings.css'
 
 export function mount(host: HTMLElement) {
@@ -109,6 +109,7 @@ export function mount(host: HTMLElement) {
     model.textContent = ready ? agentDestination(bot.agent || '', bot.model || '', '小记') +
       (bot.effort ? ' · 思考强度 ' + bot.effort : '') : ''
     info.textContent = bot.pendingDisconnect ? '临时配对尚未撤销，请重试撤销。' :
+      ready && host.dataset.section === 'create-xiaoji' ? '小记已就绪。关闭设置后，可在 Read 文献库开启历史论文自动补全。' :
       ready ? '输入框下方可切换 Harness、模型和思考强度，只影响当前对话。插头控制下一条消息是否流式显示。'
       : bot.state === 'missing' ? '创建小记后会自动加载 NoteDiscovery-markdown，默认订阅 Read 新论文。每日总结需单独开启。' : bot.hint
     create.hidden = bot.state !== 'missing' && !bot.pendingDisconnect
@@ -117,15 +118,16 @@ export function mount(host: HTMLElement) {
     mcp.detect(servicesReady && !open.hidden)
   }
   watchBot(controller.signal, showBot)
-  create.onclick = async () => {
-    if (!catalog) return
+  async function showCreation() {
+    if (!catalog || create.disabled || create.hidden) return
     create.disabled = true
     try { await createBot(root, controller.signal, catalog) }
     finally { create.disabled = false }
   }
+  create.onclick = showCreation
   const unwatch = watchLayout(showLayout)
   window.addEventListener('resize', showLayout, { signal: controller.signal })
-  async function detect() {
+  async function detect(section?: string) {
     servicesReady = false
     mcp.detect(false)
     check.disabled = true
@@ -140,29 +142,38 @@ export function mount(host: HTMLElement) {
       if (!response.ok) throw Error()
       return response.json()
     }
-    const [note, orca] = await Promise.all([
-      get('/api/yy/services/note').catch(() => null),
+    const shortcut = section === 'create-xiaoji' || section === 'xiaoji-automation'
+    const visit = shortcut && isPluginEnabled('note')
+    const [running, orca] = await Promise.all([
+      ensureNote(visit ? controller.signal : signal, visit ? 'visit' : 'check').then(() => true, () => false),
       get('/api/orca/status').catch(() => null),
     ])
-    const running = note?.state === 'running' && note.address === new URL(noteOrigin).host
     if (controller.signal.aborted) return
     library.hidden = !running
     servicesReady = running && orca?.available === true
     if (running) await detectBot()
-    if (!running || orca?.available === false) {
+    if (controller.signal.aborted) return
+    if (!servicesReady) {
       status.classList.remove('ready')
-      status.textContent = !running ? 'Note 未运行' : 'Orca 未运行'
-      info.textContent = '请在插件管理中启动 ' + (!running ? 'Note' : 'Orca') + '，然后重新检测。'
+      status.textContent = !running ? 'Note 未运行' : orca?.available === false ? 'Orca 未运行' : '暂不可用'
+      info.textContent = running && orca?.available !== false ? '暂时无法确认 Orca 状态，请重新检测。' :
+        '请在插件管理中启动 ' + (!running ? 'Note' : 'Orca') + '，然后重新检测。'
       builtin.hidden = open.hidden = model.hidden = true
       create.hidden = !catalog?.pendingDisconnect
     }
     // Keep setup guidance accessible while 小记 is missing or offline.
     automation.hidden = !running
     check.disabled = false
+    // Only follow the original shortcut once. A later manual check must not
+    // reopen a cancelled dialog or create a second Bot after a stale result.
+    if (!visit || !running || !root.closest('dialog[open]')) return
+    if (section === 'xiaoji-automation') openAutomation(controller.signal)
+    if (section === 'create-xiaoji' && servicesReady && catalog?.state === 'missing' && !catalog.pendingDisconnect)
+      void showCreation()
   }
   check.onclick = () => { skills.refresh(); void detect() }
   host.append(root)
   showLayout()
-  void detect()
+  void detect(host.dataset.section)
   return () => { controller.abort(); unwatch(); root.remove() }
 }

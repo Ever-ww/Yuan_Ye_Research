@@ -29,6 +29,7 @@ test('桌面版 ZIP 含两个入口、完整许可与运行环境，卸载清单
   for (const file of [
     'YY-Research.exe', 'YY-Research-Web.exe', 'Uninstall.exe', 'resources.pak', 'locales/zh-CN.pak',
     'icudtl.dat', 'ffmpeg.dll', 'app/runtime/node.exe', 'app/dist/index.html', 'app/scripts/launch-yy.mjs',
+    'app/backend/src/yy/workspace-control.cjs',
     'app/runtime/yy-read/yy-read.exe', 'app/runtime/yy-note/yy-note.exe',
   ]) assert.ok(statSync(join(folder, file)).size > 0, file)
   const pkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
@@ -41,11 +42,12 @@ test('桌面版 ZIP 含两个入口、完整许可与运行环境，卸载清单
   const shell = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'))
   assert.equal(shell.version, pkg.version)
   assert.equal(shell.main, 'main.cjs')
-  for (const file of [shell.main, 'navigation.cjs', 'workspace.cjs'])
+  for (const file of [shell.main, 'navigation.cjs', 'workspace.cjs', 'close-action.cjs'])
     assert.deepEqual(readFileSync(join(app, file)), readFileSync(join(project, 'desktop', file)))
   assert.deepEqual(readFileSync(join(app, 'yy-logo.png')), readFileSync(join(project, 'frontend/src/assets/yy-logo.png')))
   const guide = readFileSync(join(folder, '使用说明.txt'), 'utf8')
   assert.match(guide, /双击 YY-Research\.exe 启动桌面版/)
+  assert.match(guide, /记住我的选择.*关闭窗口时/)
   assert.match(guide, /浏览器版，可双击 YY-Research-Web\.exe/)
   for (const exe of ['YY-Research.exe', 'YY-Research-Web.exe']) {
     assert.deepEqual(readFileSync(join(folder, exe)), readFileSync(join(release, 'YY-Research', exe)))

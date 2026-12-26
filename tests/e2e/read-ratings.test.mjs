@@ -8,7 +8,13 @@ import { createServer } from 'vite'
 import { returningUser } from '../fixtures/returning-user.mjs'
 import { samplePDF } from '../fixtures/sample-pdf.mjs'
 
-test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清除', { timeout: 80000 }, async t => {
+const defaults = ['sciif', 'sci', 'sciUp', 'ccf']
+const standardOptions = [
+  ['sciif','IF'], ['sci','JCR'], ['sciUp','中科院升级版'], ['ccf','CCF'],
+  ['sciif5','五年 IF'], ['jci','JCI'], ['eii','EI'], ['cssci','CSSCI'], ['pku','北大核心'],
+].map(([key, label]) => ({key, label, category:'publication'}))
+
+async function libraryPage(t) {
   const tmp = mkdtempDisposableSync(join(tmpdir(), 'yy-read-ratings-'))
   let browser, vite
   t.after(async () => {
@@ -24,20 +30,110 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
   const page = await browser.newPage({ viewport:{ width:1440, height:880 }, serviceWorkers:'block' })
   await returningUser(page)
   page.setDefaultTimeout(10000)
+  return { page, origin }
+}
+
+test('小记自动补全须显式开启，能从 Read 跳到 Note 创建、配置和返回', { timeout: 50000 }, async t => {
+  const { page, origin } = await libraryPage(t)
+  const writes = [], errors = []
+  let bot = 'missing', papers = true, enabled = false, probes = 0
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/*', route => {
+    const request = route.request()
+    const { pathname, origin:host } = new URL(request.url())
+    if (host !== origin) return route.abort()
+    if (!pathname.startsWith('/api/')) return route.continue()
+    const json = value => route.fulfill({json:value})
+    if (pathname === '/api/read/auto-summary') {
+      if (request.method() === 'POST') {
+        assert.equal(request.headers()['x-yy-action'], '1')
+        const body = request.postDataJSON()
+        writes.push(body)
+        enabled = body.enabled
+      }
+      return json({enabled, available:bot === 'ready' && papers, changed:false})
+    }
+    if (request.method() !== 'GET') { errors.push(pathname); return route.abort() }
+    if (pathname === '/api/note/agent/paper-status') { probes++; return json({bot, papers}) }
+    if (pathname === '/api/read/items') return json([{
+      id:'historical', name:'Historical.pdf', kind:'pdf', parentId:null, deleted:false,
+      modified:'2026-10-05T00:00:00Z', size:111, inspected:true, abstract:'Original abstract',
+    }])
+    if (pathname === '/api/read/providers' || pathname === '/api/read/settings') return json([])
+    return json({available:false})
+  })
+  await page.goto(origin+'/?plugin=read')
+  const control = page.getByRole('switch', {name:'小记自动补全'})
+  const dialog = page.getByRole('dialog', {name:'小记自动补全'})
+  await page.locator('.rl-auto-summary:enabled').waitFor()
+  assert.equal(await control.getAttribute('aria-checked'), 'false')
+  assert.equal(probes, 0)
+  for (const width of [320, 768, 1024, 1440]) {
+    await page.setViewportSize({width, height:780})
+    assert.ok(await control.evaluate(el => el.getBoundingClientRect().right <= innerWidth &&
+      el.getBoundingClientRect().left >= 0 && el.scrollWidth <= el.clientWidth + 1), '开关应完整可见 ' + width)
+  }
+  // The Note settings tests exercise the destination, including its native creation form.
+  await page.evaluate(() => {
+    window.destinations = []
+    document.addEventListener('yy:open-settings', event => {
+      event.stopPropagation()
+      window.destinations.push(event.detail)
+    }, true)
+  })
+  await control.focus()
+  await page.keyboard.press('Space')
+  await dialog.getByRole('button',{name:'去 Note 创建小记'}).click()
+  bot = 'unavailable'
+  await control.click()
+  await dialog.getByText(/小记暂不可用/).waitFor()
+  assert.equal(await dialog.getByText('去 Note 创建小记').count(), 0)
+  await page.keyboard.press('Escape')
+  bot = 'ready'
+  papers = false
+  await control.click()
+  await dialog.getByRole('button',{name:'去 Note 开启订阅'}).click()
+  assert.deepEqual(await page.evaluate(() => window.destinations), [
+    {id:'note',section:'create-xiaoji'}, {id:'note',section:'xiaoji-automation'},
+  ])
+  papers = true
+  await control.click()
+  await dialog.getByText(/可能产生费用/).waitFor()
+  await dialog.getByRole('button',{name:'取消'}).click()
+  assert.deepEqual(writes, [])
+  await control.click()
+  await dialog.getByRole('button',{name:'开启自动补全'}).click()
+  await page.locator('.rl-auto-summary[aria-checked=true]').waitFor()
+  await page.reload()
+  await page.locator('.rl-auto-summary[aria-checked=true]').waitFor()
+  bot = 'unavailable'
+  await control.click()
+  await dialog.getByRole('button',{name:'关闭自动补全'}).click()
+  await page.locator('.rl-auto-summary[aria-checked=false]').waitFor()
+  assert.deepEqual(writes, [{enabled:true, confirm:true},{enabled:false, confirm:true}])
+  assert.deepEqual(errors, [])
+})
+
+test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清除', { timeout: 80000 }, async t => {
+  const { page, origin } = await libraryPage(t)
   const errors = [], calls = []
-  const settings = { configured:false, revision:'0', automatic:false, cacheCount:0 }
+  const initialRead = Promise.withResolvers()
+  let reads = 0, cacheCount = 0
+  const settings = { configured:false, revision:'0', automatic:false, selectedMetrics:defaults }
+  const configuration = () => ({...settings, cacheCount, metricOptions:standardOptions})
   const pdf = samplePDF('Metrics')
   const make = id => ({ id, name:id+'.pdf', kind:'pdf', parentId:null, deleted:false, size:pdf.length,
     title:'Scientific visualization in the classroom', author:'J. Chen', year:'2025', pages:12,
     modified:'2026-10-05T00:00:00Z', abstract:'Sample abstract' })
   const papers = [make('alpha'),make('beta')]
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const r = route.request()
     const { pathname:p, origin:host } = new URL(r.url())
     const json = (value, status = 200) => route.fulfill({json:value, status})
     if (host !== origin) { errors.push('external request'); return route.abort() }
     if (!p.startsWith('/api/')) return route.continue()
+    if (p === '/api/read/auto-summary') return json({enabled:false, available:false, changed:false})
     if (p === '/api/read/providers' || p === '/api/read/settings') return json([])
     if (p === '/api/read/xiaoshi') return json({state:'ready',agent:'codex',model:'demo',revision:'test'})
     if (p === '/api/read/items') return json(papers.map(item => ({ ...item, rating:
@@ -48,7 +144,13 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
       papers.push(paper)
       return json(paper, 201)
     }
-    if (p === '/api/read/easyscholar/settings') return json(settings)
+    if (p === '/api/read/easyscholar/settings') {
+      if (++reads === 1) {
+        await initialRead.promise
+        return json({detail:'Not Found'}, 404)
+      }
+      return json(configuration())
+    }
     if (p.startsWith('/api/read/easyscholar/')) {
       const body = r.postDataJSON()
       assert.equal(r.headers()['x-yy-action'], '1')
@@ -61,14 +163,14 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
         assert.equal(body.key, settings.configured ? undefined : 'demo-secret')
         settings.configured = true
         settings.automatic = body.automatic
-        settings.hiddenMetrics = body.hiddenMetrics
+        settings.selectedMetrics = body.selectedMetrics
       } else {
         for (const paper of papers) delete paper.rating
-        settings.cacheCount = 0
+        cacheCount = 0
         if (p.endsWith('/clear')) settings.configured = settings.automatic = false
       }
       settings.revision = String(Number(settings.revision) + 1)
-      return json(settings)
+      return json(configuration())
     }
     if (p.endsWith('/rating')) {
       const id = p.split('/').at(-2)
@@ -80,7 +182,7 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
       if (!body.automatic && !body.publication && !body.doi) return json({detail:'未识别到 DOI。'}, 422)
       const paper = papers.find(doc => doc.id === id)
       const venue = body.publication || 'Nature'
-      settings.cacheCount++
+      cacheCount++
       paper.rating = { publication:venue, doi:body.doi || '', checked:'2026-12-20T12:00:00Z',
         metrics:[{key:'sci',label:'JCR',value:'Q1'},{key:'sciif',label:'IF',value:'6.5'},
           {key:'ccf',label:'CCF',value:'A'},{key:'pku',label:'北大核心',value:'收录'}] }
@@ -99,7 +201,21 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
   await alpha.click()
   await button('配置 easyScholar').click()
   const key = form.getByLabel('API Key', { exact:true })
-  await key.fill('demo-secret')
+  // A new desktop can reuse the running workspace while its Read worker is still old.
+  await form.getByText('正在读取配置…').waitFor()
+  assert.equal(await key.isEditable(), true)
+  await key.click()
+  await page.keyboard.type('demo-')
+  assert.equal(await button('保存',form).isDisabled(), true)
+  initialRead.resolve()
+  await form.getByText(/当前 Read 后台不支持期刊评级/).waitFor()
+  await page.keyboard.insertText('secret')
+  assert.equal(await key.inputValue(), 'demo-secret')
+  assert.equal(await button('测试连接',form).isDisabled(), true)
+  await button('重新读取配置',form).click()
+  await form.getByRole('checkbox', { name:'自动查询期刊评级' }).waitFor()
+  await page.locator('[data-guide="read.easyscholar"]').getByText('未配置', { exact:true }).waitFor()
+  assert.equal(await key.inputValue(), 'demo-secret')
   assert.equal(await key.getAttribute('type'), 'password')
   assert.equal(await form.getByRole('link').getAttribute('href'),'https://www.easyscholar.cc/console/user/open')
   await button('测试连接',form).click()
@@ -107,6 +223,7 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
   assert.equal(settings.configured,false)
   await button('保存',form).click()
   await form.getByText(/已保存/).waitFor()
+  assert.deepEqual(settings.selectedMetrics, defaults)
   assert.equal(await key.inputValue(),'')
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('demo-secret')),false)
   await close()
@@ -145,6 +262,7 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
   }
   await page.setViewportSize({width:1440,height:880})
   await button('期刊评级设置').click()
+  await button('管理密钥').click()
   await form.getByRole('checkbox', {name:'自动查询期刊评级'}).check()
   await form.getByRole('checkbox', {name:'CCF'}).uncheck()
   await button('保存',form).click()
@@ -158,16 +276,277 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
   await page.getByRole('option',{name:'imported3.pdf'}).getByText('JCR Q1').waitFor()
   assert.deepEqual(calls.filter(c=>c.automatic).map(c=>c.id), ['imported2','imported3'])
   await button('期刊评级设置').click()
+  await button('管理密钥').click()
   await form.getByRole('button',{name:/清除缓存/}).click()
   await button('确认清除',form).click()
   await form.getByText('已清除评级缓存。').waitFor()
-  assert.equal(settings.cacheCount, 0)
+  assert.equal(cacheCount, 0)
   assert.equal(settings.configured, true)
   await button('清除配置',form).click()
   await button('确认清除',form).click()
   await form.getByText(/已清除密钥/).waitFor()
   await close()
   await button('配置 easyScholar').waitFor()
-  assert.equal(await page.locator('.rl-badges').count(),0)
+  // Settings keeps its example labels in the closed dialog; no cached
+  // results should survive in either the library or the details pane.
+  assert.equal(await page.locator('.rl-library .rl-badges').count(), 0)
+  assert.equal(await report.locator('.rl-badges').count(), 0)
   assert.deepEqual(errors,[])
+})
+
+test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表无需查询外部服务', { timeout: 60000 }, async t => {
+  const { page, origin } = await libraryPage(t)
+  const errors = [], saves = []
+  const custom = 'custom:6bbb1a20a27227c2d5ac4dbdf5bb153a'
+  const schools = {fdu:'复旦大学', sjtu:'上海交通大学', zju:'浙江大学', nju:'南京大学', ruc:'中国人民大学',
+    xmu:'厦门大学', swufe:'西南财经大学', xdu:'西安电子科技大学', uibe:'对外经济贸易大学'}
+  const metricOptions = [
+    ...standardOptions,
+    ...Object.entries(schools).map(([key, label]) => ({key, label, category:'school'})),
+    {key:'fieldX2026', label:'fieldX2026', category:'publication'},
+    {key:custom, label:'自定义 · 研究所分区', category:'custom'},
+  ]
+  const metrics = [
+    {key:'ccf', label:'CCF', value:'A'}, {key:'uibe', label:'对外经济贸易大学', value:'B'},
+    {key:'fieldX2026', label:'fieldX2026', value:'12'}, {key:custom, label:'自定义 · 研究所分区', value:'一级'},
+  ]
+  const ratingPreview = {publication:'ICLR', year:'2024', metrics}
+  const settings = {configured:true, revision:'0', automatic:true, selectedMetrics:defaults}
+  const pdf = samplePDF('Conference paper')
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/*', async route => {
+    const req = route.request()
+    const { pathname, origin:host } = new URL(req.url())
+    if (host !== origin) { errors.push('external request'); return route.abort() }
+    if (!pathname.startsWith('/api/')) return route.continue()
+    const json = value => route.fulfill({json:value})
+    const settingsResponse = () => json({...settings, cacheCount:1, metricOptions, ratingPreview})
+    if (pathname === '/api/read/easyscholar/save' && req.method() === 'POST') {
+      const body = req.postDataJSON()
+      assert.equal(req.headers()['x-yy-action'], '1')
+      assert.equal(body.revision, settings.revision)
+      assert.equal(body.key, undefined)
+      assert.equal(body.automatic, true)
+      saves.push(body.selectedMetrics)
+      settings.selectedMetrics = body.selectedMetrics
+      settings.revision = String(saves.length)
+      return settingsResponse()
+    }
+    if (req.method() !== 'GET' || pathname.endsWith('/rating')) {
+      errors.push(pathname)
+      return route.abort()
+    }
+    if (pathname === '/api/read/easyscholar/settings') return settingsResponse()
+    if (pathname === '/api/read/auto-summary') return json({enabled:false, available:false, changed:false})
+    if (pathname === '/api/read/providers' || pathname === '/api/read/settings') return json([])
+    if (pathname === '/api/read/items') return json([{
+      id:'tabr', name:'TabR.pdf', kind:'pdf', parentId:null, deleted:false, size:pdf.length, inspected:true,
+      year:'2024', pages:12, modified:'2026-10-05T00:00:00Z', abstract:'Conference paper abstract.',
+      // The cached result expires while the picker is open. A display-only
+      // save must not schedule a new automatic lookup, even in that case.
+      rating:{...settings, publication:'ICLR', checked:'2026-12-26T00:00:00Z', stale:saves.length > 0, metrics},
+    }])
+    if (pathname.endsWith('/pdf')) return route.fulfill({body:pdf, contentType:'application/pdf'})
+    return json({available:false})
+  })
+  const button = name => page.getByRole('button', {name, exact:true})
+  const form = page.getByRole('form', {name:'easyScholar 配置'})
+  const check = name => form.getByRole('checkbox', {name, exact:true})
+  const tab = name => form.getByRole('tab', {name, exact:true})
+  const search = form.getByRole('searchbox', {name:'搜索指标、学校名称或缩写'})
+  const preview = form.getByRole('group', {name:'列表预览'})
+  const paper = page.getByRole('option', {name:'TabR.pdf'})
+  const details = page.locator('.rl-rating')
+  const common = ['影响因子 IF','JCR 分区','中科院分区','CCF']
+  const save = async () => {
+    await form.getByRole('button', {name:'保存', exact:true}).click()
+    await form.getByText(/已保存/).waitFor()
+    await button('关闭设置').click()
+  }
+  await page.goto(origin+'/?plugin=read')
+  await paper.click()
+  await details.getByText('对外经济贸易大学 B').waitFor()
+  assert.deepEqual(await paper.locator('.rl-badges > *').allTextContents(), ['CCF A'])
+  await button('期刊评级设置').click()
+  await button('管理密钥').waitFor()
+  for (const name of common) assert.ok(await check(name).isChecked())
+  for (const name of ['五年 IF','JCI','EI','CSSCI','对外经济贸易大学']) assert.equal(await check(name).isChecked(), false)
+  assert.equal(await tab('高校评级').getAttribute('aria-selected'), 'true')
+  await preview.getByText('CCF A').waitFor()
+  assert.equal(await preview.getByText('对外经济贸易大学 B').count(), 0)
+  for (const [width, colorScheme] of [[1440,'light'], [768,'dark'], [320,'light']]) {
+    await page.emulateMedia({colorScheme})
+    await page.setViewportSize({width, height:820})
+    assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+      el.getBoundingClientRect().right <= innerWidth + 1), '评级选项不应超出窗口 ' + width)
+    if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/ratings-options-' + width + '.png'})
+  }
+  await page.setViewportSize({width:1440, height:880})
+  await search.fill('fieldX')
+  await form.getByRole('button', { name:'在「全部」查看 1 项结果' }).click()
+  assert.equal(await tab('全部').getAttribute('aria-selected'), 'true')
+  assert.equal(await check('fieldX2026').isChecked(), false)
+  await search.clear()
+  await tab('高校评级').click()
+  await search.fill('UIBE')
+  await search.press('Enter')
+  assert.equal(await check('浙江大学').count(), 0)
+  await check('对外经济贸易大学').check()
+  await preview.getByText('对外经济贸易大学 B').waitFor()
+  await search.fill('浙江')
+  await check('浙江大学').check()
+  await search.press('Escape')
+  assert.equal(await search.inputValue(), '')
+  assert.ok(await check('对外经济贸易大学').isChecked())
+  await form.getByRole('button', {name:'取消', exact:true}).click()
+  await form.waitFor({state:'hidden'})
+  assert.equal(saves.length, 0)
+  await page.locator('[data-guide="read.easyscholar"] summary').click()
+  assert.equal(await check('浙江大学').isChecked(), false)
+  await check('对外经济贸易大学').check()
+  await tab('期刊与会议').click()
+  await check('fieldX2026').check()
+  await tab('期刊与会议').press('End')
+  assert.equal(await tab('自定义').getAttribute('aria-selected'), 'true')
+  await check('自定义 · 研究所分区').check()
+  await tab('全部').click()
+  await search.fill('fieldx')
+  assert.ok(await check('fieldX2026').isChecked())
+  await search.clear()
+  await save()
+  assert.deepEqual(saves[0], [...defaults,'uibe','fieldX2026',custom])
+  await paper.getByText('对外经济贸易大学 B').waitFor()
+  assert.equal(await paper.getByText('+1', {exact:true}).getAttribute('title'), '自定义 · 研究所分区 一级')
+  await details.getByText('自定义 · 研究所分区 一级').waitFor()
+  await button('期刊评级设置').click()
+  await check('对外经济贸易大学').waitFor()
+  assert.ok(await check('对外经济贸易大学').isChecked())
+  await button('恢复默认').click()
+  assert.equal(await check('对外经济贸易大学').isChecked(), false)
+  assert.equal(await preview.getByText('对外经济贸易大学 B').count(), 0)
+  await save()
+  assert.deepEqual(saves[1], defaults)
+  await paper.getByText('对外经济贸易大学 B').waitFor({state:'hidden'})
+  assert.deepEqual(await paper.locator('.rl-badges > *').allTextContents(), ['CCF A'])
+  await details.getByText('对外经济贸易大学 B').waitFor()
+  await button('期刊评级设置').click()
+  for (const name of common) await check(name).uncheck()
+  await preview.getByText('不显示评级标签').waitFor()
+  await save()
+  assert.deepEqual(saves[2], [])
+  await paper.locator('.rl-badges').waitFor({state:'detached'})
+  await details.getByText('CCF A').waitFor()
+  await page.waitForTimeout(500) // Allow the 400 ms automatic lookup timer to fire.
+  assert.deepEqual(errors, [])
+})
+
+test('Read 旧论文自动补全首页，批量操作按勾选派单并同步未选中行', { timeout: 45000 }, async t => {
+  const { page, origin } = await libraryPage(t)
+  const pdf = samplePDF('Abstract')
+  const errors = [], scans = [], lookups = [], submissions = []
+  let hostReady = false
+  const papers = ['archived', 'pending'].map(id => ({
+    id, name:id+'.pdf', kind:'pdf', parentId:null, deleted:false, size:pdf.length,
+    title:null, author:null, year:null, pages:1, inspected:false, noteState:null,
+    modified:'2026-10-05T00:00:00Z', abstract:null,
+    rating:{configured:true, revision:'42', automatic:true, selectedMetrics:defaults},
+  }))
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/*', async route => {
+    const req = route.request()
+    const { pathname, origin:host } = new URL(req.url())
+    const json = value => route.fulfill({json:value})
+    if (host !== origin) { errors.push('external request'); return route.abort() }
+    if (!pathname.startsWith('/api/')) return route.continue()
+    if (pathname === '/api/read/auto-summary') return json({enabled:false, available:hostReady, changed:false})
+    if (pathname === '/api/read/items') return json(papers)
+    if (pathname === '/api/read/paper-subscription') return hostReady ? json({available:true})
+      : route.fulfill({status:404,json:{detail:'Not Found'}})
+    if (pathname === '/api/read/providers' || pathname === '/api/read/settings') return json([])
+    const paper = papers.find(it => it.id === pathname.split('/').at(-2))
+    if (!paper) return json({available:false})
+    const { id } = paper
+    if (pathname.endsWith('/pdf')) return route.fulfill({body:pdf, contentType:'application/pdf'})
+    if (pathname.endsWith('/metadata')) {
+      const {title, author, year, abstract, modified, noteState, noteAbstract} = paper
+      return json({id, title, author, year, abstract, modified, noteState, noteAbstract})
+    }
+    assert.equal(req.method(), 'POST')
+    assert.equal(req.headers()['x-yy-action'], '1')
+    if (pathname.endsWith('/complete')) {
+      scans.push(id)
+      paper.inspected = true
+      if (id === 'archived') {
+        paper.abstract = 'Original English abstract.'
+        paper.year = '2024'
+        paper.rating.publication = 'ICLR'
+      }
+      return json(paper)
+    }
+    if (pathname.endsWith('/rating')) {
+      lookups.push(id)
+      assert.equal(paper.inspected, true)
+      return json(Object.assign(paper.rating, {checked:'2026-12-26T00:00:00Z',
+        metrics:[{key:'ccf',label:'CCF',value:'A'}]}))
+    }
+    if (pathname.endsWith('/summarize')) {
+      assert.deepEqual(req.postDataJSON(), { confirm:true })
+      submissions.push(id)
+      paper.noteState = 'waiting'
+      return json({noteState:paper.noteState})
+    }
+    return json({available:false})
+  })
+  const button = (name, scope = page) => scope.getByRole('button',{name,exact:true})
+  const dialog = page.getByRole('dialog',{name:'补全论文信息'})
+  const archived = page.getByRole('option',{name:'archived.pdf'})
+  const pending = page.getByRole('option',{name:'pending.pdf'})
+  await page.setViewportSize({width:960,height:760})
+  await page.goto(origin+'/?plugin=read')
+  await archived.click()
+  await archived.getByText('ICLR · 2024').waitFor()
+  await archived.getByText('CCF A').waitFor()
+  await archived.getByText('摘要 · Original English abstract.', {exact:true}).waitFor()
+  assert.equal(await page.locator('.rl-details').isVisible(),false)
+  await button('显示详情').click()
+  await page.locator('.rl-details .rl-abstract').getByText('Original English abstract.',{exact:true}).waitFor()
+  await button('收起详情').click()
+  await page.setViewportSize({width:1440,height:880})
+  await button('显示详情').click()
+  assert.ok(await archived.locator('.rl-venue-name').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await page.getByText('Original English abstract.',{exact:true}).waitFor()
+  assert.deepEqual(scans, ['archived'])
+  assert.deepEqual(submissions, [])
+  if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/paper-completion.png'})
+  await button('补全论文信息').click()
+  const note = dialog.getByRole('checkbox',{name:'请小记整理论文'})
+  await dialog.getByText(/主服务未加载小记补全功能/).waitFor()
+  assert.equal(await note.isDisabled(),true)
+  assert.equal(await note.isChecked(),false)
+  await button('取消',dialog).click()
+  hostReady = true
+  await button('批量补全').click()
+  await dialog.getByLabel('archived.pdf').uncheck()
+  await dialog.getByLabel('查询 easyScholar 期刊评级').uncheck()
+  await dialog.getByText(/可能产生费用/).waitFor()
+  await note.check()
+  if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/paper-batch.png'})
+  await button('开始补全',dialog).click()
+  await dialog.getByText(/已检查 1 \/ 1 篇/).waitFor()
+  await button('关闭',dialog).click()
+  await pending.getByText('等待小记').waitFor()
+  papers[1].noteState = 'running'
+  await pending.getByText('小记分析中').waitFor()
+  papers[1].noteState = 'done'
+  papers[1].abstract = 'Another original abstract.'
+  papers[1].noteAbstract = '小记补全的摘要'
+  await pending.getByText('小记分析中').waitFor({state:'hidden'})
+  await pending.click()
+  await page.getByText('小记已整理').waitFor()
+  await page.getByText('小记补全的摘要',{exact:true}).waitFor()
+  await page.getByText('Another original abstract.',{exact:true}).waitFor()
+  assert.deepEqual(scans, ['archived','pending'])
+  assert.deepEqual(lookups, ['archived'])
+  assert.deepEqual(submissions, ['pending'])
+  assert.deepEqual(errors, [])
 })

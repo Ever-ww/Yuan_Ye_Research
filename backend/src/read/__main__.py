@@ -7,19 +7,20 @@ from worker_server import run_worker
 from .api import create_app
 
 
-def _notify_import():
+def _notify(event: str):
     # The first stdout line is reserved for the worker's ready handshake.
-    # Only a committed upload can send this wake-up. The host reads the
-    # durable cursor after restarts, so a closed pipe never fails the upload.
+    # Wake the host only after commit. The durable cursor survives restarts.
     try:
-        sys.stdout.write('{"event":"read.paper.created"}\n')
+        sys.stdout.write('{"event":"read.paper.' + event + '"}\n')
         sys.stdout.flush()
     except (OSError, ValueError):
         pass
 
 
 def main():
-    run_worker("read", lambda root, token: create_app(root, token, paper_created=_notify_import))
+    run_worker("read", lambda root, token: create_app(
+        root, token, paper_created=lambda: _notify("created"), paper_restored=lambda: _notify("restored"),
+    ))
 
 
 if __name__ == "__main__":

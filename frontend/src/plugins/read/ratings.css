@@ -17,7 +17,7 @@
 .rl-badges { display: flex; flex-wrap: wrap; gap: 5px; line-height: 1.45; font-size: 12px; }
 .rl-badges > span {
   color: var(--rl-blue); background: color-mix(in srgb, var(--rl-blue) 10%, var(--workspace));
-  border-radius: 4px; padding: 2px 6px; max-width: 100%; font-weight: 500;
+  border-radius: 4px; padding: 2px 6px; max-width: 100%; font-weight: 500; overflow-wrap: anywhere;
 }
 .rl-badges > [data-metric="sciif"] {
   color: light-dark(#126653, #82dfc4); background: light-dark(#e5f5ef, #153d34);
@@ -25,12 +25,29 @@
 .rl-badges > [data-metric="ccf"] {
   color: light-dark(#80520e, #ffd18b); background: light-dark(#fdf2dc, #473622);
 }
-.rl-name .rl-badges { flex-wrap: nowrap; margin-top: 3px; }
-.rl-name .rl-badges > span { flex: none; text-overflow: ellipsis; overflow: hidden; }
-.rl-name .rl-caption { min-width: 0; }
+.rl-name .rl-badges { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.rl-name .rl-badges > span { min-width: 0; text-overflow: ellipsis; overflow: hidden; }
+.rl-badges .rl-more-metrics { flex: none; color: var(--secondary); background: var(--hover); }
+.rl-name .rl-caption { min-width: 0; flex: 1; overflow: hidden; }
 .rl-caption > span:first-child { display: block; overflow: hidden; text-overflow: ellipsis; }
 .rl-name .rl-badges:empty { display: none; }
-.rl-name:has(.rl-badges:not(:empty)) { padding-block: 7px; }
+.rl-name:has(.rl-publication, .rl-summary-preview) { padding-block: 7px; }
+.rl-summary-preview {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rl-publication { display: flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 12px; margin-top: 3px; }
+.rl-venue-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rl-venue-name:not(:last-child) { max-width: 43%; }
+.rl-note-state { flex: none; color: var(--rl-blue); font-size: 12px; }
+.rl-complete { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 14px; }
+.rl-complete > span { font-size: 12px; color: var(--secondary); }
+.rl-library .rl-complete button { color: var(--rl-blue); border: 1px solid var(--rl-border); padding: 5px 9px; gap: 6px; }
 .rl-library .rl-rating [hidden], .rl-library .rl-rating-filter[hidden] { display: none; }
 @container rl-main (max-width: 580px) {
   .rl-rating-filter { width: 96px; padding-inline: 4px; }

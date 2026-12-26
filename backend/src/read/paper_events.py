@@ -1,7 +1,8 @@
 """Committed PDF imports and guarded metadata updates for the local YY host."""
 
 import sqlite3
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,6 +23,53 @@ class Enrichment(BaseModel):
     title: Text | None = None
     author: Text | None = None
     year: str | None = Field(None, pattern=r"^[0-9]{4}$")
+
+
+class Subscriber(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    since: int | None = Field(ge=0, le=MAX_SEQUENCE)
+    botId: str = Field(min_length=1, max_length=256)
+
+
+class BackfillSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    enabled: bool
+    botId: str | None = Field(None, min_length=1, max_length=256)
+
+
+class Progress(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    paperId: Id
+    state: Literal["waiting", "running", "blocked", "done"]
+
+
+def _progress(db, uid, state):
+    db.execute("""INSERT INTO paper_processing(paper_id, note_state) VALUES (?,?)
+                  ON CONFLICT(paper_id) DO UPDATE SET note_state=excluded.note_state
+                  WHERE paper_processing.note_state IS NOT 'done'""", (uid, state))
+
+
+def _backfill_bot(db: sqlite3.Connection) -> str | None:
+    row = db.execute("SELECT bot_id FROM paper_backfill WHERE singleton=1").fetchone()
+    return row["bot_id"] if row else None
+
+
+def _historical(created: str | None, since: int | None) -> bool:
+    if created is None:
+        return True
+    if since is None:
+        return False
+    return round(datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp() * 1000) < since
+
+
+def _submit_historical(db: sqlite3.Connection, uid: str, bot_id: str):
+    # The consumer may already have passed the old event. Issue a fresh sequence
+    # and bind it to the selected Bot exactly as for an explicit single-paper request.
+    db.execute("DELETE FROM paper_outbox WHERE paper_id=?", (uid,))
+    db.execute("INSERT INTO paper_outbox(paper_id, created) VALUES (?, ?)", (uid, now()))
+    db.execute("""INSERT INTO paper_processing(paper_id, manual_bot, note_state) VALUES (?, ?, 'waiting')
+                  ON CONFLICT(paper_id) DO UPDATE SET manual_bot=excluded.manual_bot,
+                  note_state=excluded.note_state""", (uid, bot_id))
 
 
 def _library_id(db: sqlite3.Connection) -> str:
@@ -47,10 +95,90 @@ def paper_routes(library: Library) -> APIRouter:
             db.execute("BEGIN")
             latest = db.execute("SELECT IFNULL(MAX(seq), 0) FROM paper_outbox").fetchone()[0]
             events = db.execute(
-                "SELECT seq, paper_id AS paperId, created FROM paper_outbox WHERE seq>? ORDER BY seq LIMIT ?",
+                """SELECT seq, o.paper_id AS paperId, created, manual_bot FROM paper_outbox o
+                   LEFT JOIN paper_processing USING (paper_id) WHERE seq>? ORDER BY seq LIMIT ?""",
                 (after, limit),
             )
-            return {"libraryId": _library_id(db), "latest": latest, "events": [dict(row) for row in events]}
+            result = []
+            for row in events:
+                event = dict(row)
+                bot = event.pop("manual_bot")
+                if bot:
+                    event.update(manual=True, botId=bot)
+                result.append(event)
+            return {"libraryId": _library_id(db), "latest": latest, "events": result}
+
+    @router.get("/_yy/papers/backfill")
+    def backfill_status():
+        with library.connect() as db:
+            bot = _backfill_bot(db)
+            return {"enabled": bot is not None, "botId": bot}
+
+    @router.post("/_yy/papers/backfill")
+    def set_backfill(body: BackfillSetting):
+        with library.connect(write=True) as db:
+            if body.enabled:
+                if not body.botId:
+                    raise HTTPException(422, "请先创建并连接小记。")
+                db.execute("""INSERT INTO paper_backfill(singleton, bot_id) VALUES (1, ?)
+                              ON CONFLICT(singleton) DO UPDATE SET bot_id=excluded.bot_id""", (body.botId,))
+            else:
+                db.execute("DELETE FROM paper_backfill WHERE singleton=1")
+            return {"enabled": body.enabled, "botId": body.botId if body.enabled else None}
+
+    @router.post("/_yy/papers/backfill/next")
+    def backfill_next(body: Subscriber):
+        # Check consent under the same lock as selection and dispatch. Turning
+        # off this setting stops subsequent submissions without cancelling work.
+        with library.connect(write=True) as db:
+            if _backfill_bot(db) != body.botId:
+                return {"queued": False}
+            candidates = db.execute("""
+                SELECT i.id, o.created FROM items i
+                LEFT JOIN paper_processing p ON p.paper_id=i.id
+                LEFT JOIN paper_outbox o ON o.paper_id=i.id
+                WHERE i.kind='pdf' AND i.trashId IS NULL
+                  AND p.note_state IS NULL AND p.manual_bot IS NULL
+                ORDER BY i.rowid""")
+            for row in candidates:
+                if not _historical(row["created"], body.since):
+                    continue
+                try:
+                    library.paper_source(db, row["id"])
+                except (HTTPException, OSError, RuntimeError):
+                    # A missing or replaced file must not starve valid papers.
+                    continue
+                _submit_historical(db, row["id"], body.botId)
+                return {"queued": True}
+            return {"queued": False}
+
+    @router.post("/_yy/papers/request/{uid}")
+    def enqueue(uid: Id, body: Subscriber):
+        with library.connect(write=True) as db:
+            library.paper_source(db, uid)
+            row = db.execute("""SELECT o.created,p.note_state,p.manual_bot FROM items i
+                                LEFT JOIN paper_processing p ON p.paper_id=i.id
+                                LEFT JOIN paper_outbox o ON o.paper_id=i.id WHERE i.id=?""", (uid,)).fetchone()
+            if row["note_state"] in ("done", "running", "blocked"):
+                return {"noteState": row["note_state"]}
+            # Only replace an import that predates this subscription. An eligible
+            # import already belongs to the normal queue, including while offline.
+            if row["manual_bot"] and row["manual_bot"] != body.botId:
+                raise HTTPException(409, "论文已交给其他小记，请先核对原任务。")
+            if _historical(row["created"], body.since):
+                _submit_historical(db, uid, body.botId)
+            else:
+                _progress(db, uid, "waiting")
+            return {"noteState": "waiting"}
+
+    @router.post("/_yy/papers/{library_id}/{seq}/progress")
+    def progress(library_id: Id, seq: Sequence, body: Progress):
+        with library.connect(write=True) as db:
+            uid = _paper_id(db, library_id, seq)
+            if uid != body.paperId:
+                raise HTTPException(409, "论文与任务不匹配。")
+            _progress(db, uid, body.state)
+            return {"ok": True}
 
     @router.get("/_yy/papers/{library_id}/{seq}")
     def source(library_id: Id, seq: Sequence):
@@ -77,12 +205,22 @@ def paper_routes(library: Library) -> APIRouter:
             if changes:
                 assignments = ", ".join(f"{key}=?" for key in changes)
                 db.execute(f"UPDATE items SET {assignments}, modified=? WHERE id=?", (*changes.values(), now(), uid))
+            # Keep the original abstract and a separate summary when both exist.
+            # Store once, even if the host later replays a completed event.
+            if body.abstract and (entry["abstract"] or "").strip() and entry["abstract"] != body.abstract:
+                db.execute("""INSERT INTO paper_processing(paper_id,note_abstract) VALUES(?,?)
+                              ON CONFLICT(paper_id) DO UPDATE SET note_abstract=excluded.note_abstract
+                              WHERE note_state IS NOT 'done' AND note_abstract IS NULL""", (uid, body.abstract))
+            _progress(db, uid, "done")
             return {"paperId": uid, "updated": list(changes)}
 
     @router.get("/api/read/items/{uid}/metadata")
     def metadata(uid: Id):
         with library.connect() as db:
             entry = library.require_pdf(db, uid)
-            return {key: entry[key] for key in ("id", "modified", *FIELDS)}
+            status = db.execute("SELECT note_state,note_abstract FROM paper_processing WHERE paper_id=?", (uid,)).fetchone()
+            return {**{key: entry[key] for key in ("id", "modified", *FIELDS)},
+                    "noteState": status["note_state"] if status else None,
+                    "noteAbstract": status["note_abstract"] if status else None}
 
     return router

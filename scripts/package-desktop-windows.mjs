@@ -40,7 +40,7 @@ export async function packageDesktop({ root, folder, copy }) {
   const source = join(root, 'desktop')
   const logo = join(app, 'yy-logo.png')
   copy(join(root, 'frontend/src/assets/yy-logo.png'), logo)
-  for (const name of ['main.cjs', 'navigation.cjs', 'workspace.cjs']) copy(join(source, name), join(app, name))
+  for (const name of ['main.cjs', 'navigation.cjs', 'workspace.cjs', 'close-action.cjs']) copy(join(source, name), join(app, name))
   writeFileSync(join(app, 'package.json'), JSON.stringify({
     name: 'yy-research-desktop', productName: 'YY-Research', version: pkg.version, main: 'main.cjs',
   }, null, 2) + '\n')

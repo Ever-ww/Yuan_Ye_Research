@@ -201,6 +201,7 @@ test('Read 手写笔记支持保存与删除、停用重试、并发冲突、保
         if (path === '/api/read/xiaoshi') return json({state:'missing',hint:'未创建'})
         if (path === '/api/read/xiaoshi/live') return json({connected:false})
         if (path === '/api/read/items') return json([item])
+        if (path === '/api/read/auto-summary') return json({enabled:false,available:false,changed:false})
         if (path === resource + '/pdf') return route.fulfill({contentType:'application/pdf', body:pdf})
         if (path === resource + '/annotations') return json([])
       }

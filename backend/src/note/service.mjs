@@ -74,7 +74,7 @@ export function createNoteService(events) {
   return createPythonService('note', null, launch, {
     matches: route => /^\/api\/note\/agent(?:\/|$)/.test(route) || readNotes.test(route),
     allowDelete: route => readNotes.test(route),
-    onDemand: route => readNotes.test(route),
+    onDemand: route => readNotes.test(route) || route === '/api/note/agent/paper-status',
     limit: route => route === '/api/note/agent/send' ? 6 * 1024 * 1024 : readNotes.test(route) ? 256 * 1024 : 128 * 1024,
     busy: () => !!(agent?.busy() || automation?.busy()),
     async started(current) {

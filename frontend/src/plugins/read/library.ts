@@ -1,12 +1,14 @@
 import {
   ArrowLeft, BookOpen, ChevronDown, ChevronRight, ChevronsLeft, Clock3, Ellipsis,
-  FileText, Folder, FolderInput, FolderOpen, FolderPlus, Layers, LayoutGrid,
+  FileText, FileSearch, Folder, FolderInput, FolderOpen, FolderPlus, Layers, LayoutGrid,
   List, PanelLeftOpen, PanelRight, Pencil, RotateCcw, Search, Star, Trash2, Upload, X,
   createElement,
 } from 'lucide'
 import { api, type Item } from './api'
-import { badges, createRatingPanel } from './rating-panel'
-import { impact, metricName, updateRatingFilter, type Rating } from './ratings'
+import { createRatingPanel } from './rating-panel'
+import { paperCompletion } from './paper-completion'
+import { autoSummary } from './auto-summary'
+import { badges, defaultMetrics, impact, metricName, updateRatingFilter, type Rating } from './ratings'
 import { thumbnail } from './reader'
 import './library.css'
 
@@ -104,6 +106,11 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   listing.setAttribute('aria-label', '文献列表')
   const empty = element('div', 'rl-empty')
   const footer = element('div', 'rl-footer')
+  const count = element('span')
+  const auto = autoSummary(root, signal, () => items, () => {
+    if (!busy && libraryVisible) void refresh(true)
+  })
+  footer.append(count, auto.control)
   const info = element('aside', 'rl-details')
   const menu = element('div', 'rl-menu')
   menu.setAttribute('role', 'menu')
@@ -127,7 +134,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   }
 
   const showNav = button('展开文献目录', PanelLeftOpen, () => setNav(true), 'rl-icon rl-open-nav')
-  const showDetails = button('显示详情', PanelRight, () => setDetails(true), 'rl-icon rl-open-details')
+  const showDetails = button('显示详情', PanelRight, () => setDetails(true), 'rl-open-details')
   const hideDetails = button('收起详情', X, () => setDetails(false), 'rl-icon')
   const navHeader = element('div', 'rl-header')
   navHeader.append(element('h2', '', '文献库'), button('收起文献目录', ChevronsLeft, () => setNav(false), 'rl-icon'))
@@ -163,7 +170,15 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   filter.setAttribute('aria-label', '按期刊评级筛选或排序')
   filter.onchange = () => { listing.scrollTop = 0; render() }
   const ratings = createRatingPanel(signal, get, publishRating, refresh)
-  tools.append(uploadButton, folderButton, removeButton, restoreButton, filter, views)
+  const completion = paperCompletion(root, signal, get, ratings, publishMetadata)
+  const batch = button('批量补全', FileSearch, () => completion.open(batchPapers()))
+  function batchPapers() {
+    const candidates = location === 'all' && !search.value.trim() && !filter.value
+      ? items.filter(item => !directory || ancestors(parent(item)).some(folder => folder.id === directory))
+      : matchingItems()
+    return candidates.filter(item => item.kind === 'pdf' && !item.deleted)
+  }
+  tools.append(uploadButton, folderButton, batch, removeButton, restoreButton, filter, views)
   const headings = element('div', 'rl-headings')
   for (const title of ['文献名称', '大小', '修改时间']) headings.append(element('span', '', title))
   main.append(header, tools, message, headings, listing, empty, footer)
@@ -254,6 +269,53 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     return result
   }
 
+  function captionInfo(item: Item, caption: Element) {
+    caption.querySelector('.rl-publication')?.remove()
+    caption.querySelector('.rl-summary-preview')?.remove()
+    const data = item.rating
+    const line = element('span', 'rl-publication')
+    if (data?.publication) {
+      const venue = element('span', 'rl-venue-name', [data.publication, item.year].filter(Boolean).join(' · '))
+      venue.title = venue.textContent!
+      line.append(venue)
+    }
+    if (data?.metrics?.length) {
+      const list = badges(data, data.selectedMetrics ?? defaultMetrics)
+      if (list.childElementCount) line.append(list)
+    }
+    if (!item.deleted && item.noteState && item.noteState !== 'done') {
+      const status = element('span', 'rl-note-state', item.noteState === 'waiting' ? '等待小记' :
+        item.noteState === 'running' ? '小记分析中' : '小记待核对')
+      status.title = completion.status(item)
+      line.append(status)
+    }
+    if (line.childElementCount) caption.append(line)
+    const summary = item.noteAbstract || item.abstract
+    if (summary && !item.deleted) {
+      const prefix = item.noteAbstract ? '小记摘要 · ' : '摘要 · '
+      const text = summary.slice(0, 160).replace(/\s+/g, ' ').trim()
+      caption.append(element('span', 'rl-summary-preview', prefix + text + (summary.length > 160 ? '…' : '')))
+    }
+  }
+
+  function publishMetadata(item: Item) {
+    trackTask(item)
+    if (filter.value || search.value.trim()) {
+      render()
+      changed(items)
+      return
+    }
+    const caption = listing.querySelector(`[data-id="${CSS.escape(item.id)}"] .rl-caption`)
+    if (caption) captionInfo(item, caption)
+    updateFilters()
+    if (selection === item.id && !info.hidden) {
+      const scroll = info.querySelector('.rl-info')?.scrollTop ?? 0
+      displayDetails()
+      info.querySelector('.rl-info')?.scrollTo(0, scroll)
+    }
+    changed(items)
+  }
+
   function publishRating(id: string, data: Rating) {
     const venueKey = (name?: string) => name?.normalize('NFKC').toLowerCase()
     for (const item of items) {
@@ -264,8 +326,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
       } else continue
       // Preserve focus and the double-click target while a background request finishes.
       const caption = listing.querySelector(`[data-id="${CSS.escape(item.id)}"] .rl-caption`)
-      caption?.querySelector('.rl-badges')?.remove()
-      if (data.metrics?.length) caption?.append(badges(data, true))
+      if (caption) captionInfo(item, caption)
     }
     updateFilters()
     if (filter.value || search.value.trim()) render()
@@ -311,7 +372,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     const name = element('span', `rl-name rl-${item.kind}`)
     const caption = element('span', 'rl-caption')
     caption.append(element('span', '', item.name))
-    if (item.rating?.metrics?.length) caption.append(badges(item.rating, true))
+    if (item.kind === 'pdf') captionInfo(item, caption)
     name.append(icon(item.kind === 'pdf' ? FileText : Folder), caption)
     if (item.favorite) name.append(icon(Star))
     const more = element('span', 'rl-more')
@@ -343,10 +404,12 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   function updateActions() {
     const trash = location === 'trash'
     uploadButton.hidden = folderButton.hidden = removeButton.hidden = trash
+    batch.hidden = trash
+    batch.disabled = !loaded || busy || !batchPapers().length
     restoreButton.hidden = !trash
     folderButton.disabled = rootFolder.disabled = uploadButton.disabled = !loaded || busy
     removeButton.disabled = restoreButton.disabled = !selection || busy
-    footer.textContent = `${listing.childElementCount} 项` + (selection ? '　·　已选中 1 项' : '')
+    count.textContent = `${listing.childElementCount} 项` + (selection ? '　·　已选中 1 项' : '')
   }
 
   function switchView(asGrid: boolean) {
@@ -381,26 +444,65 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     displayDetails()
   }
 
-  // An import can finish analysis while the library remains open. Refresh
-  // only the selected document, and never rebuild the list during a click.
+  // Keep a batch visible without reloading the library. Poll a few pending
+  // rows at a time, rotating the queue so a slow paper cannot starve others.
+  const tracking = new Set<string>()
+  const recentImports = new Map<string, number>()
+  let progressTimer = 0
+  function trackTask(item: Item) {
+    if (item.noteState || item.deleted || (recentImports.get(item.id) ?? 0) <= Date.now()) recentImports.delete(item.id)
+    if (!item.deleted && (item.noteState === 'waiting' || item.noteState === 'running' ||
+        recentImports.has(item.id))) tracking.add(item.id)
+    else tracking.delete(item.id)
+    scheduleProgress()
+  }
+  function scheduleProgress() {
+    if (progressTimer || !tracking.size || signal.aborted || document.hidden || !root.getClientRects().length) return
+    progressTimer = window.setTimeout(async () => {
+      const ids = Array.from(tracking).slice(0, 4)
+      if (!document.hidden && root.getClientRects().length) await Promise.all(ids.map(async id => {
+        tracking.delete(id)
+        const item = get(id)
+        if (!item || item.deleted) return
+        try {
+          const next = await api.metadata(id, signal)
+          if (signal.aborted || get(id) !== item || next.id !== id) return
+          if (next.noteState && next.noteState !== item.noteState) {
+            Object.assign(item, next)
+            publishMetadata(item)
+          } else trackTask(item)
+        } catch { /* Don't wake a stopped worker. A refresh resumes tracking. */ }
+      }))
+      progressTimer = 0
+      scheduleProgress()
+    }, 3000)
+  }
+
+  // Watch an individual paper even if the automatic subscription hasn't
+  // picked it up yet. Active tasks are already covered by the batch monitor.
   let metadataRequest: AbortController | undefined
-  let detailsVisible = false
+  let libraryVisible = false
+  let wasVisible = false
   let metadataTimer = 0
   function watchMetadata() {
+    scheduleProgress()
     metadataRequest?.abort()
     window.clearTimeout(metadataTimer)
     const item = get(selection)
-    if (signal.aborted || !detailsVisible || info.hidden || document.hidden ||
-        item?.kind !== 'pdf' || item.deleted || item.abstract) return
+    completion.observe(libraryVisible && !document.hidden && item?.kind === 'pdf' ? item : undefined)
+    if (signal.aborted || !libraryVisible || document.hidden ||
+        item?.kind !== 'pdf' || item.deleted || item.noteState === 'done' || tracking.has(item.id) ||
+        (item.abstract && !item.noteState && item.title && item.author && item.year)) return
     const controller = metadataRequest = new AbortController()
     let delay = 1500
     const read = async () => {
       try {
         const next = await api.metadata(item.id, controller.signal)
         if (controller.signal.aborted || next.id !== item.id || item !== get(selection)) return
-        if (next.abstract || next.title !== item.title || next.author !== item.author || next.year !== item.year) {
+        if (next.abstract !== item.abstract || next.title !== item.title || next.author !== item.author ||
+            next.year !== item.year || next.noteState !== item.noteState || next.noteAbstract !== item.noteAbstract) {
           Object.assign(item, next)
-          displayDetails()
+          publishMetadata(item)
           return
         }
         delay = Math.min(delay * 2, 30000)
@@ -409,19 +511,27 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     }
     metadataTimer = window.setTimeout(read, delay)
   }
-  const detailsObserver = new IntersectionObserver(([entry]) => {
-    detailsVisible = entry.isIntersecting
-    ratings.visibility(detailsVisible)
+  // A narrow desktop window hides the details pane, but the selected row
+  // still needs metadata. Re-read it after returning from the tray or a PDF.
+  function visibility() {
+    const visible = !document.hidden && !!root.getClientRects().length
+    if (visible === libraryVisible) return
+    libraryVisible = visible
+    auto.visibility(visible)
+    ratings.visibility(visible)
     watchMetadata()
-  })
-  detailsObserver.observe(info)
-  document.addEventListener('visibilitychange', watchMetadata, { signal })
+    if (visible && wasVisible && loaded && !busy) void refresh(true)
+    if (visible) wasVisible = true
+  }
+  const libraryObserver = new IntersectionObserver(visibility)
+  libraryObserver.observe(root)
+  document.addEventListener('visibilitychange', visibility, { signal })
 
   // Keep the grid geometry stable between the two clicks of a double-click.
   function displayDetails() {
     const item = get(selection)
     info.hidden = collapsed || listing.hidden
-    ratings.select(!info.hidden && item?.kind === 'pdf' && !item.deleted ? item.id : '')
+    ratings.select(item?.kind === 'pdf' && !item.deleted ? item.id : '')
     watchMetadata()
     showDetails.hidden = !item
     if (info.hidden || item?.deleted || item?.id !== cover?.id) {
@@ -470,8 +580,16 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
       field('页数', item.pages ? `${item.pages} 页` : null)
       field('大小', size(item.size))
       body.append(summary)
-      if (!item.deleted) body.append(ratings.section)
-      body.append(element('h3', '', '摘要'), element('p', 'rl-abstract', item.abstract || '暂无'))
+      if (!item.deleted) {
+        const actions = element('div', 'rl-complete')
+        actions.append(button('补全论文信息', FileSearch, () => completion.open([item], true)))
+        const status = completion.status(item)
+        if (status) actions.append(element('span', '', status))
+        body.append(actions, ratings.section)
+      }
+      if (item.noteAbstract) body.append(element('h3', '', '小记摘要'), element('p', 'rl-abstract', item.noteAbstract))
+      body.append(element('h3', '', item.noteAbstract ? '原摘要' : '摘要'), element('p', 'rl-abstract', item.abstract ||
+        (item.inspected && !item.deleted ? '未提取到摘要，可在「补全论文信息」中请小记整理。' : '暂无')))
     } else {
       body.append(icon(Folder), element('h2', '', item.name))
       const count = children.get(item.id)?.filter(child => child.deleted === item.deleted).length ?? 0
@@ -496,6 +614,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     if (item.deleted) entry('恢复', RotateCcw, () => restore(item))
     else {
       entry('打开', FolderOpen, () => activate(item)).append(element('span', '', 'Enter'))
+      if (item.kind === 'pdf') entry('补全论文信息', FileSearch, () => completion.open([item], true))
       entry('重命名', Pencil, () => edit('rename', item))
       entry('移动到', FolderInput, () => edit('move', item))
       entry('删除', Trash2, () => edit('delete', item), 'rl-danger')
@@ -527,7 +646,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     message.append(button('关闭提示', X, () => { message.hidden = true }, 'rl-icon'))
   }
 
-  async function refresh() {
+  async function refresh(quiet = false) {
     const generation = ++version
     if (unavailable) {
       message.hidden = true
@@ -536,6 +655,10 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     try {
       const entries = await api.items(signal)
       if (generation !== version || signal.aborted) return
+      if (!loaded) auto.ready()
+      if (quiet && entries.length === items.length &&
+        entries.every(entry => JSON.stringify(entry) === JSON.stringify(get(entry.id)))) return
+      const scroll = quiet ? info.querySelector('.rl-info')?.scrollTop : undefined
       items = [...entries].sort((a, b) => Number(a.kind === 'pdf') - Number(b.kind === 'pdf') || names.compare(a.name, b.name))
       byId = new Map(items.map(item => [item.id, item]))
       children.clear()
@@ -547,7 +670,10 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
       loaded = true
       unavailable = false
       message.hidden = true
+      tracking.clear()
+      for (const item of items) if (item.noteState || recentImports.has(item.id)) trackTask(item)
       render()
+      if (scroll) info.querySelector('.rl-info')?.scrollTo(0, scroll)
       changed(items)
     } catch (error) {
       if (generation !== version || signal.aborted) return
@@ -664,7 +790,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     void mutate(async () => {
       for (const [index, file] of files.entries()) {
         if (signal.aborted) return
-        footer.textContent = `正在上传 ${index + 1} / ${files.length}　${file.name}`
+        count.textContent = `正在上传 ${index + 1} / ${files.length}　${file.name}`
         try {
           if (file.size > 100 * 1024 ** 2) throw new Error('单个文件不能超过 100 MiB')
           const item = await api.upload(file, target, signal)
@@ -680,6 +806,13 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     }).then(() => {
       if (signal.aborted) return
       if (errors.length) notify(errors.join('；'))
+      for (const id of imported) {
+        const item = get(id)
+        if (item) {
+          recentImports.set(id, Date.now() + 60000)
+          trackTask(item)
+        }
+      }
       void ratings.schedule(imported)
       if (errors.length < files.length) root.dispatchEvent(new CustomEvent('read:imported', {bubbles:true}))
     })
@@ -719,8 +852,9 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     refresh,
     destroy() {
       lifetime.abort()
-      detailsObserver.disconnect()
+      libraryObserver.disconnect()
       metadataRequest?.abort()
+      window.clearTimeout(progressTimer)
       window.clearTimeout(metadataTimer)
       preview?.abort()
       dialog.close()

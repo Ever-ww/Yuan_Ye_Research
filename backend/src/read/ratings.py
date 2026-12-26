@@ -6,12 +6,12 @@ import secrets
 import threading
 import unicodedata
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import easyscholar, publication
+from . import easyscholar, publication, paper_extract
 from .library import Library, now
 from .provider_config import read_settings, write_settings
 
@@ -27,7 +27,8 @@ class Credentials(Revision):
 
 class Preferences(Credentials):
     automatic: bool
-    hiddenMetrics: list[Literal["sci", "sciif", "ccf", "sciUp", "other"]] = Field(default_factory=list, max_length=5)
+    selectedMetrics: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(
+        default_factory=lambda: list(easyscholar.DEFAULT_METRICS))
 
 
 class Query(Revision):
@@ -41,6 +42,10 @@ def _venue(value: str) -> str:
     if len(value) > 256 or re.search(r"[\x00-\x1f\x7f]", value):
         raise HTTPException(422, "请检查期刊或会议名称。")
     return " ".join(value.split())
+
+
+def venue_key_for(name: str) -> str:
+    return unicodedata.normalize("NFKC", name).casefold()
 
 
 def _cache(row) -> dict:
@@ -65,6 +70,32 @@ def _lookup(key: str, venue: str) -> list:
         raise HTTPException(502, str(exc)) from None
 
 
+def _catalog(db):
+    options = easyscholar.KNOWN_METRICS.copy()
+    for key, label in db.execute("SELECT metric_key, label FROM publication_metric_options ORDER BY label, metric_key"):
+        options.setdefault(key, label)
+    return options
+
+
+def _preview(db):
+    # Show an example from the current library without returning any document
+    # identity or sending another request to the provider.
+    row = db.execute("""
+        SELECT p.publication, i.year, r.checked, r.metrics FROM paper_publications p
+        JOIN items i ON p.paper_id=i.id
+        JOIN publication_ratings r ON r.venue_key=p.venue_key
+        WHERE i.kind='pdf' AND i.trashId IS NULL AND r.metrics <> '[]'
+        ORDER BY r.checked DESC, i.modified DESC LIMIT 1
+    """).fetchone()
+    metrics = _cache(row).get("metrics")
+    if not metrics:
+        return None
+    result = {"publication": row["publication"], "metrics": metrics}
+    if row["year"]:
+        result["year"] = row["year"]
+    return result
+
+
 class Ratings:
     def __init__(self, library: Library):
         self.library = library
@@ -77,20 +108,21 @@ class Ratings:
         self.revision = secrets.token_hex(16)
         self.secret = ""
         self.automatic = False
-        self.hidden: list[str] = []
+        self.selected = list(easyscholar.DEFAULT_METRICS)
         try:
             record = read_settings(self.path)
-            fields = Preferences(**record, revision=self.revision)
+            fields = Preferences(revision=self.revision, key=record.get("key"), automatic=record.get("automatic"),
+                                 selectedMetrics=record.get("selectedMetrics", self.selected))
             self.secret = fields.key or ""
             self.automatic = bool(self.secret) and fields.automatic
-            self.hidden = fields.hiddenMetrics
+            self.selected = fields.selectedMetrics
         except (OSError, TypeError, ValueError):
             # No inherited account on missing or unreadable credentials.
             pass
 
     def state(self):
         return {"revision": self.revision, "configured": bool(self.secret), "automatic": self.automatic,
-                "hiddenMetrics": self.hidden}
+                "selectedMetrics": self.selected}
 
     def check(self, body: Revision):
         if body.revision != self.revision:
@@ -108,8 +140,14 @@ class Ratings:
 
     def settings(self):
         with self.lock, self.library.connect() as db:
-            count = db.execute("SELECT count(*) FROM publication_ratings").fetchone()[0]
-            return {**self.state(), "cacheCount": count}
+            options = _catalog(db) if self.secret else easyscholar.KNOWN_METRICS
+            result = {**self.state(), "cacheCount": 0,
+                      "metricOptions": [easyscholar.metric_option(k, v) for k, v in options.items()]}
+            if self.secret:
+                result["cacheCount"] = db.execute("SELECT count(*) FROM publication_ratings").fetchone()[0]
+                if preview := _preview(db):
+                    result["ratingPreview"] = preview
+            return result
 
     def configure(self, body: Revision, action: str):
         with self.lock:
@@ -117,38 +155,60 @@ class Ratings:
             key, automatic = self.secret, self.automatic
             if isinstance(body, Preferences):
                 key, automatic = self.credentials(body), body.automatic
+                selected = list(dict.fromkeys(body.selectedMetrics))
+                with self.library.connect() as db:
+                    allowed = _catalog(db) if self.secret else easyscholar.KNOWN_METRICS
+                if any(metric not in allowed for metric in selected):
+                    raise HTTPException(422, "评级选项已变化，请重新打开设置。")
+                if key != self.secret:
+                    selected = [metric for metric in selected if metric in easyscholar.KNOWN_METRICS]
             elif action == "clear":
                 key, automatic = "", False
             if key != self.secret or action in ("clear-cache", "clear"):
                 with self.library.connect(write=True) as db:
                     db.execute("DELETE FROM publication_ratings")
+                    if key != self.secret or action == "clear":
+                        db.execute("DELETE FROM publication_metric_options")
             if isinstance(body, Preferences):
-                write_settings(self.path, {"key": key, "automatic": automatic, "hiddenMetrics": body.hiddenMetrics})
-                self.hidden = body.hiddenMetrics
+                write_settings(self.path, {"key": key, "automatic": automatic, "selectedMetrics": selected})
+                self.selected = selected
             elif action == "clear":
                 self.path.unlink(missing_ok=True)
-                self.hidden = []
+                self.selected = list(easyscholar.DEFAULT_METRICS)
             self.secret, self.automatic = key, automatic
             self.revision = secrets.token_hex(16)
             return self.settings()
 
     def items(self):
-        entries = self.library.items()
+        return self._annotate(self.library.items())
+
+    def describe(self, entry: dict):
+        return self._annotate([entry], entry["id"])[0] if entry["kind"] == "pdf" else entry
+
+    def _annotate(self, entries, uid=None):
         # One join for the library, no outbound requests, including on startup.
         with self.lock, self.library.connect() as db:
-            rows = {r["paper_id"]: r for r in db.execute("""
-                SELECT p.*, r.checked, r.metrics FROM paper_publications p
-                LEFT JOIN publication_ratings r USING (venue_key)
-            """)}
+            rows = {r["id"]: r for r in db.execute("""
+                SELECT i.id, s.inspected, s.note_state, s.note_abstract, p.*, r.checked, r.metrics FROM items i
+                LEFT JOIN paper_processing s ON i.id=s.paper_id
+                LEFT JOIN paper_publications p ON i.id=p.paper_id
+                LEFT JOIN publication_ratings r ON r.venue_key=p.venue_key
+                WHERE i.kind='pdf' AND i.trashId IS NULL
+            """ + (" AND i.id=?" if uid else ""), (uid,) if uid else ())}
             parsed = {}
             for item in entries:
                 if item["kind"] != "pdf" or item["deleted"]:
                     continue
                 row = rows.get(item["id"])
-                if not row and not self.secret:
+                if not row:
+                    continue
+                item["inspected"] = bool(row["inspected"])
+                item["noteState"] = row["note_state"]
+                item["noteAbstract"] = row["note_abstract"]
+                if not row["publication"] and not self.secret:
                     continue
                 info = self.state()
-                if row:
+                if row["publication"]:
                     info.update(doi=row["doi"], publication=row["publication"])
                     if self.secret:
                         key = row["venue_key"]
@@ -157,6 +217,28 @@ class Ratings:
                         info.update(parsed[key])
                 item["rating"] = info
         return entries
+
+    def complete(self, uid: str):
+        """Read the library copy locally. No publication request or Bot dispatch here."""
+        with self.papers[hash(uid) % len(self.papers)]:
+            with self.library.connect() as db:
+                _, path = self.library.paper_source(db, uid)
+            fields = paper_extract.extract_front_page(path)
+            venue = _venue(fields.get("publication", ""))
+            with self.library.connect(write=True) as db:
+                entry = self.library.require_pdf(db, uid)
+                changes = {k: fields[k] for k in ("abstract", "year", "title", "author")
+                           if fields.get(k) and not (entry[k] or "").strip()}
+                if changes:
+                    columns = ", ".join(f"{k}=?" for k in changes)
+                    db.execute(f"UPDATE items SET {columns} WHERE id=?", (*changes.values(), uid))
+                    entry.update(changes)
+                if venue:
+                    db.execute("INSERT OR IGNORE INTO paper_publications VALUES (?, '', ?, ?)",
+                               (uid, venue, venue_key_for(venue)))
+                db.execute("""INSERT INTO paper_processing(paper_id,inspected) VALUES (?,1)
+                              ON CONFLICT(paper_id) DO UPDATE SET inspected=1""", (uid,))
+            return self.describe(entry)
 
     def query(self, uid: str, body: Query):
         if body.automatic and (body.refresh or body.publication or body.doi):
@@ -176,7 +258,10 @@ class Ratings:
             if not venue:
                 doi = doi or publication.extract_doi(path)
                 if not doi:
-                    raise HTTPException(422, "未识别到 DOI，请填写期刊、会议名称或 DOI。")
+                    venue = _venue(paper_extract.extract_front_page(path).get("publication", ""))
+                if not doi and not venue:
+                    raise HTTPException(422, "未识别到发表来源，请填写期刊、会议名称或 DOI。")
+            if not venue:
                 self.credentials(body)
                 try:
                     venue = _venue(publication.resolve_publication(doi))
@@ -184,7 +269,7 @@ class Ratings:
                     raise HTTPException(422, str(exc)) from None
                 if not venue:
                     raise HTTPException(422, "未找到发表来源，请手动填写期刊或会议名称。")
-            venue_key = unicodedata.normalize("NFKC", venue).casefold()
+            venue_key = venue_key_for(venue)
             # Coalesce queries for different papers in the same journal.
             with self.venues[hash(venue_key) % len(self.venues)]:
                 key = self.credentials(body)
@@ -205,17 +290,24 @@ class Ratings:
                     if fetch:
                         db.execute("INSERT OR REPLACE INTO publication_ratings VALUES (?, ?, ?)",
                                    (venue_key, json.dumps(cached["metrics"], ensure_ascii=False), cached["checked"]))
+                        # Persist the dynamic dictionary separately from values.
+                        # Cache expiry and clearing must not erase user choices.
+                        db.executemany("""
+                            INSERT INTO publication_metric_options VALUES (?, ?)
+                            ON CONFLICT(metric_key) DO UPDATE SET label=excluded.label
+                        """, ((m["key"], m["label"]) for m in cached["metrics"]
+                              if m["key"] not in easyscholar.KNOWN_METRICS))
                     db.execute("INSERT OR REPLACE INTO paper_publications VALUES (?, ?, ?, ?)",
                                (uid, doi, venue, venue_key))
                     return {**self.state(), "publication": venue, "doi": doi, **cached, "fromCache": not fetch}
 
 
-def rating_routes(library: Library) -> APIRouter:
-    service = Ratings(library)
+def rating_routes(service: Ratings) -> APIRouter:
     router = APIRouter(prefix="/api/read")
     router.add_api_route("/items", service.items, methods=["GET"])
     router.add_api_route("/easyscholar/settings", service.settings, methods=["GET"])
     router.add_api_route("/items/{uid}/rating", service.query, methods=["POST"])
+    router.add_api_route("/items/{uid}/complete", service.complete, methods=["POST"])
 
     @router.post("/easyscholar/save")
     def save(body: Preferences):

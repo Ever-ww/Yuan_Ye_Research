@@ -230,6 +230,11 @@ export async function createNoteAutomations({ events, data, getPort, getTranspor
   }
   return {
     activity, change, refreshBot,
+    async paperStatus() {
+      await recovery
+      const session = await detect()
+      return { bot: session.state, papers: config.papers }
+    },
     async diaryActive() {
       if (!config.enabled || closed || saving) return false
       const session = await detect()

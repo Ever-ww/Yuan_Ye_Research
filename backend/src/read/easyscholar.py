@@ -1,7 +1,9 @@
 """Read's client for easyScholar's publication rank API. No persistent state or URL logging."""
 
+import hashlib
 import json
 import math
+import re
 import threading
 import time
 from email.utils import parsedate_to_datetime
@@ -20,21 +22,34 @@ _LIMITED = "easyScholar 请求过于频繁或额度不足，请稍后重试。"
 _TIMEOUT = "查询 easyScholar 超时，请稍后重试。"
 _AUTH = "easyScholar 拒绝了请求，请检查 API Key、账号权限或稍后重试。"
 
-# Preserve the API field names (including case) and put common library badges first.
-# A publication's date and the date of this lookup do not tell us the ranking year.
-_LABELS = {
+# These names seed the picker before the first lookup. They are not a whitelist.
+DEFAULT_METRICS = ("sciif", "sci", "sciUp", "ccf")
+_PUBLICATIONS = {
     "sci": "JCR", "sciif": "IF", "ccf": "CCF", "sciUp": "中科院升级版",
     "ssci": "SSCI", "sciBase": "中科院基础版", "sciif5": "五年 IF", "jci": "JCI",
     "sciwarn": "中科院预警", "eii": "EI", "ahci": "AHCI", "pku": "北大核心",
     "cssci": "CSSCI", "cscd": "CSCD", "zhongguokejihexin": "中国科技核心",
     "ajg": "AJG", "fms": "FMS", "utd24": "UTD24", "ft50": "FT50",
+}
+_SCHOOLS = {
     "fdu": "复旦大学", "sjtu": "上海交通大学", "xmu": "厦门大学", "ruc": "中国人民大学",
     "swufe": "西南财经大学", "swjtu": "西南交通大学", "uibe": "对外经济贸易大学",
     "xdu": "西安电子科技大学", "sdufe": "山东财经大学", "nju": "南京大学",
     "cqu": "重庆大学", "hhu": "河海大学", "xju": "新疆大学", "cug": "中国地质大学",
     "scu": "四川大学", "cju": "长江大学", "zju": "浙江大学", "cufe": "中央财经大学",
 }
+KNOWN_METRICS = {**_PUBLICATIONS, **_SCHOOLS}
 _LEVELS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def metric_option(key: str, label: str) -> dict:
+    if key.startswith("custom:"):
+        category = "custom"
+    elif key in _SCHOOLS or re.search(r"大学|学院|\b(?:university|college)\b", label, re.I):
+        category = "school"
+    else:
+        category = "publication"
+    return {"key": key, "label": label, "category": category}
 
 
 class EasyScholarError(Exception):
@@ -103,12 +118,26 @@ def _text(raw, secret):
     return value
 
 
+def _official_key(raw, secret):
+    if not isinstance(raw, str):
+        return ""
+    key = _text(raw, secret)
+    if not key or key.casefold().startswith("custom:"):
+        return ""
+    # Do not persist opaque credentials or object metadata as new badges.
+    normalized = re.sub(r"[\W_]", "", key.casefold())
+    if normalized in ("", "constructor", "proto", "prototype", "private", "password",
+                      "token", "accesstoken", "apikey", "secret", "secretkey", "authorization"):
+        return ""
+    return key
+
+
 def _custom_ranks(custom, secret):
     # The rank array holds "dataset UUID&&&level", not the labels themselves.
     info, ranks = custom.get("rankInfo"), custom.get("rank")
     if not isinstance(info, list) or not isinstance(ranks, list):
         return
-    definitions = {str(row["uuid"]): row for row in info if isinstance(row, dict) and row.get("uuid")}
+    definitions = {uid: row for row in info if isinstance(row, dict) and (uid := _text(row.get("uuid"), secret))}
     seen = set()
     for rank in ranks:
         if not isinstance(rank, str):
@@ -119,13 +148,14 @@ def _custom_ranks(custom, secret):
         if not 1 <= int(level) <= len(_LEVELS):
             continue
         row = definitions[uid]
-        name = _text(row.get("abbName"), secret)
+        name = _text(row.get("abbName") or row.get("name") or row.get("fullName"), secret)
         value = _text(row.get(_LEVELS[int(level) - 1] + "RankText"), secret)
         if name and value:
             seen.add(uid)
-            yield {"key": f"custom:{len(seen)}", "label": f"自定义 · {name}", "value": value}
-            if len(seen) >= 20:
-                return
+            # UUIDs identify datasets across venues, unlike array positions or
+            # editable display names. Do not expose the upstream identifier.
+            code = hashlib.sha256(uid.encode()).hexdigest()[:32]
+            yield {"key": f"custom:{code}", "label": f"自定义 · {name}", "value": value}
 
 
 def _parse(payload, secret, retry_after=None):
@@ -143,13 +173,20 @@ def _parse(payload, secret, retry_after=None):
     official = data.get("officialRank") or {}
     if not isinstance(official, dict):
         raise EasyScholarError(_INVALID)
-    fields = official.get("all") or official.get("select") or {}
-    if not isinstance(fields, dict):
-        raise EasyScholarError(_INVALID)
-    items = [
-        {"key": key, "label": label, "value": value}
-        for key, label in _LABELS.items() if (value := _text(fields.get(key), secret))
-    ]
+    fields = {}
+    for source in ("all", "select"):
+        values = official.get(source) or {}
+        if not isinstance(values, dict):
+            if fields:
+                continue
+            raise EasyScholarError(_INVALID)
+        for raw, raw_value in values.items():
+            if (key := _official_key(raw, secret)) and (value := _text(raw_value, secret)):
+                fields.setdefault(key, value)
+    # Retain the provider's case-sensitive key when no local translation exists.
+    items = [{"key": key, "label": label, "value": fields.pop(key)}
+             for key, label in KNOWN_METRICS.items() if key in fields]
+    items.extend({"key": key, "label": key, "value": value} for key, value in fields.items())
     if isinstance(data.get("customRank"), dict):
         items.extend(_custom_ranks(data["customRank"], secret))
     return items

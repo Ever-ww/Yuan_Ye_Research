@@ -1,16 +1,12 @@
-import { createPythonService } from './python-proxy.mjs'
-import { diagnose, traceHeaders } from './yy/diagnostics.mjs'
+import { createPythonService, workerJSON } from './python-proxy.mjs'
+import { diagnose } from './yy/diagnostics.mjs'
 
 function paperProvider(worker) {
   async function request(path, body) {
     const { port, token } = await worker.ready
-    const response = await fetch('http://127.0.0.1:' + port + '/_yy/papers' + path, {
-      headers: { 'x-yy-read-token': token, 'x-yy-control': '1', 'content-type': 'application/json', ...traceHeaders() },
-      ...(body && { method: 'POST', body: JSON.stringify(body) }),
-      redirect: 'error', signal: AbortSignal.timeout(10000),
+    return workerJSON(port, '/_yy/papers' + path, {
+      headers: { 'x-yy-read-token': token, 'x-yy-control': '1' }, body,
     })
-    if (!response.ok) throw Object.assign(Error('Read 暂未提供此事件。'), { status: response.status })
-    return response.json()
   }
   function eventPath(id, seq) {
     if (!/^[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(seq) || seq < 1) throw Error('Invalid paper event')
@@ -20,16 +16,78 @@ function paperProvider(worker) {
     list: after => request('?after=' + (Number.isSafeInteger(after) ? after : 0) + '&limit=20'),
     get: (id, seq) => request(eventPath(id, seq)),
     update: (id, seq, metadata) => request(eventPath(id, seq), metadata),
+    progress: (id, seq, body) => request(eventPath(id, seq) + '/progress', body),
+    enqueue: (uid, { since, botId }) => request('/request/' + uid, { since: since ?? null, botId }),
+    backfill: settings => request('/backfill', settings),
+    nextHistorical: ({ since, botId }) => request('/backfill/next', { since: since ?? null, botId }),
   }
 }
 
 export function createReadService(events) {
+  const summary = /^\/api\/read\/items\/([a-f0-9]{32})\/summarize$/
+  const availability = '/api/read/paper-subscription'
+  const automatic = '/api/read/auto-summary'
   return createPythonService('read', path => path === '/api/read/files' ? 101 * 1024 * 1024 : 256 * 1024, undefined, {
+    matches: path => path === availability || path === automatic || summary.test(path),
+    limit: 128,
+    async handle(req, res) {
+      function send(code, data) {
+        res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        res.end(JSON.stringify(data))
+      }
+      const path = req.url.split('?')[0]
+      if (path === availability) {
+        if (req.method !== 'GET') return send(405, {detail:'只支持查询订阅状态。'})
+        return send(200, {available: !!events?.provider('read.paper.subscriber') && !!events?.provider('read.paper.created')})
+      }
+      const provider = events?.provider('read.paper.created')
+      if (path === automatic && req.method === 'GET') {
+        try {
+          const saved = await provider.backfill()
+          const target = events.provider('read.paper.subscriber')
+          return send(200, {
+            enabled: saved.enabled, available: !!target,
+            changed: !!target && saved.enabled && saved.botId !== target.botId,
+            ...events.provider('read.paper.activity')?.(),
+          })
+        } catch { return send(503, {detail:'暂时无法读取小记自动补全设置。'}) }
+      }
+      if (req.method !== 'POST') return send(405, {detail:'请确认后提交。'})
+      let body
+      try {
+        let raw = ''
+        for await (const chunk of req) raw += chunk
+        body = JSON.parse(raw)
+      } catch { return send(422, {detail:'无法读取确认信息。'}) }
+      const target = events?.provider('read.paper.subscriber')
+      if (path === automatic) {
+        if (body?.confirm !== true || typeof body.enabled !== 'boolean' || Object.keys(body).length !== 2)
+          return send(422, {detail:'请确认自动补全设置。'})
+        if (!provider || (body.enabled && !target))
+          return send(409, {detail:'请先在 Note 创建小记并开启「Read 新论文摘要」。'})
+        try {
+          const saved = await provider.backfill({ enabled: body.enabled, botId: body.enabled ? target.botId : null })
+          if (saved.enabled) events.publish('read.paper.created')
+          return send(200, { enabled: saved.enabled })
+        } catch { return send(503, {detail:'未能确认自动补全设置，请重新检查。'}) }
+      }
+      if (body?.confirm !== true || Object.keys(body).length !== 1)
+        return send(422, {detail:'请确认将论文交给小记。'})
+      if (!target || !provider)
+        return send(409, {detail:'请启动 Note，并在「小记自动化」中确认已开启 Read 新论文摘要。'})
+      try {
+        const result = await provider.enqueue(summary.exec(path)[1], target)
+        if (result.noteState === 'waiting') events.publish('read.paper.created')
+        send(200, result)
+      } catch (error) {
+        send(error.status === 404 ? 404 : 409, {detail:'未能确认提交，请检查论文和小记任务状态。'})
+      }
+    },
     started(worker) {
       if (!events) return
       worker.listen(line => {
-        if (line !== '{"event":"read.paper.created"}') return
-        diagnose('read', 'paper.created')
+        if (line === '{"event":"read.paper.created"}') diagnose('read', 'paper.created')
+        else if (line !== '{"event":"read.paper.restored"}') return
         events.publish('read.paper.created')
       })
       return events.provide('read.paper.created', paperProvider(worker))

@@ -8,6 +8,7 @@ import sirv from 'sirv'
 import { createWorkspaceMiddleware } from '../backend/src/workspace.mjs'
 import { observeInstallations } from '../backend/src/yy/installation.mjs'
 import { diagnose, flushLogs } from '../backend/src/yy/diagnostics.mjs'
+import control from '../backend/src/yy/workspace-control.cjs'
 
 const host = '127.0.0.1'
 const port = Number(process.env.YY_PORT || 5173)
@@ -15,15 +16,18 @@ const origin = 'http://' + host + ':' + port
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const desktop = process.env.YY_DESKTOP_CHILD === '1'
 
-async function isWorkspaceRunning() {
+async function existingWorkspace() {
   try {
     const response = await fetch(origin + '/api/yy/health', {
       redirect: 'error', signal: AbortSignal.timeout(2500),
     })
     const data = await response.json()
-    return response.ok && data.app === 'yy-research' && data.version === 1
+    if (!response.ok || data.app !== 'yy-research' || data.version !== 1) return
+    const instance = response.headers.get('x-yy-instance')
+    if (desktop && !await control.workspaceControl(port, instance).verify()) return
+    return { type: 'ready', owned: false, instance }
   } catch {
-    return false
+    // A port match or HTTP response alone never authorizes desktop shutdown.
   }
 }
 
@@ -39,8 +43,8 @@ function openWorkspace() {
 const server = createServer()
 let middleware
 let exiting = false
-async function shutdown() {
-  if (exiting) return
+async function closeWorkspace() {
+  if (exiting) return 1
   exiting = true
   const closed = new Promise(resolve => server.close(resolve))
   server.closeAllConnections()
@@ -56,8 +60,13 @@ async function shutdown() {
   }
   await closed
   await flushLogs()
+  return code
+}
+
+async function shutdown() {
+  if (exiting) return
   // An independent install wizard or download may still have pipes open.
-  process.exit(code)
+  process.exit(await closeWorkspace())
 }
 
 async function start() {
@@ -71,9 +80,10 @@ async function start() {
     await once(server, 'listening')
   } catch (error) {
     if (error.code !== 'EADDRINUSE') throw error
-    if (await isWorkspaceRunning()) {
+    const existing = await existingWorkspace()
+    if (existing) {
       diagnose('host', 'workspace.reused', { port })
-      return { type: 'ready', owned: false }
+      return existing
     }
     diagnose('host', 'workspace.listen.error', { error, port }, 'error')
     console.error('端口 ' + port + ' 已被其他程序占用。')
@@ -83,6 +93,7 @@ async function start() {
   // Only the process that bound the port creates or shuts down local services.
   const serve = sirv(dist, { dev: true, etag: true, extensions: [] })
   middleware = createWorkspaceMiddleware({ exit: shutdown })
+  control.exposeWorkspace(server, middleware, closeWorkspace, code => process.exit(code))
   server.on('request', (request, response) => {
     if (![host + ':' + port, 'localhost:' + port].includes(request.headers.host)) {
       response.writeHead(403).end()
@@ -103,8 +114,15 @@ if (desktop) {
   // The parent can disappear while Node is loading modules or probing a busy port.
   if (!process.connected) process.exit(0)
   process.once('disconnect', shutdown)
-  process.on('message', message => {
+  process.on('message', async message => {
     if (message?.type === 'shutdown') void shutdown()
+    if (message?.type === 'check-close' && Number.isSafeInteger(message.id)) {
+      let status = 'ERROR'
+      try { if (!exiting && middleware) status = await middleware.closeStatus() } catch {}
+      if (process.connected && !exiting) {
+        process.send({ type: 'close-status', id: message.id, status }, () => {})
+      }
+    }
   })
 }
 

@@ -52,6 +52,7 @@ test('小释气泡四边和角落拖动缩放、回到默认尺寸、窄屏限�
       if (path === '/api/read/xiaoshi') return json({ state: 'ready', model: 'demo', revision: 'r1', hint: '', paperContext: true })
       if (path === '/api/read/xiaoshi/live') return json({ connected: true })
       if (path === '/api/read/items') return json([item])
+      if (path === '/api/read/auto-summary') return json({ enabled: false, available: false, changed: false })
       if (path === '/api/read/items/sample/pdf') return route.fulfill({ contentType: 'application/pdf', body: pdf })
       if (path === '/api/read/items/sample/annotations') return json(groups)
       if (path === '/api/note/read-notes/sample') return json({items:[]})

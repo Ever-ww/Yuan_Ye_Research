@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import os
@@ -120,6 +121,7 @@ class PaperEvents(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(details["title"], "Original title")
         self.assertEqual(details["author"], "本人")
         self.assertEqual(details["abstract"], "研究概要")
+        self.assertIsNone(details["noteAbstract"])
         self.assertEqual(details["year"], "2026")
         self.assertNotIn("path", details)
         await client.patch(url, json={"deleted": True})
@@ -128,6 +130,117 @@ class PaperEvents(unittest.IsolatedAsyncioTestCase):
         await client.patch(url, json={"deleted": False})
         self.assertEqual((await client.get("/_yy/papers", headers=self.auth)).json(), journal)
         self.assertEqual(self.events, [uid])
+
+    async def test_keep_original_and_note_summary_when_both_exist(self):
+        uid = (await self.upload())["id"]
+        with sqlite3.connect(self.root / "library.sqlite3") as db:
+            db.execute("UPDATE items SET abstract='Original abstract.' WHERE id=?", (uid,))
+        events = (await self.client.get("/_yy/papers", headers=self.auth)).json()
+        source = "/_yy/papers/" + events["libraryId"] + "/1"
+        for text in ("小记的中文摘要", "意外重放"):
+            response = await self.client.post(source, headers=self.auth, json={"paperId": uid, "abstract": text})
+            self.assertEqual(response.status_code, 200)
+        for item in ((await self.client.get("/api/read/items/" + uid + "/metadata")).json(),
+                     (await self.client.get("/api/read/items")).json()[0]):
+            self.assertEqual(item["noteState"], "done")
+            self.assertEqual(item["abstract"], "Original abstract.")
+            self.assertEqual(item["noteAbstract"], "小记的中文摘要")
+
+    async def test_manual_event_for_pre_subscription_upload_and_terminal_state(self):
+        doc = await self.upload()
+        uid, c = doc["id"], self.client
+        with sqlite3.connect(self.root / "library.sqlite3") as db:
+            db.execute("UPDATE paper_outbox SET created='2020-01-01T00:00:00.000Z'")
+        db.close()
+        request = "/_yy/papers/request/" + uid
+        subscriber = {"since": 1704067200000, "botId": "test-bot"}
+        self.assertEqual((await c.post(request, json=subscriber)).status_code, 403)
+        for _ in range(2):
+            queued = await c.post(request, json=subscriber, headers=self.auth)
+            self.assertEqual(queued.json(), {"noteState": "waiting"})
+        journal = (await c.get("/_yy/papers", headers=self.auth)).json()
+        event, = journal["events"]
+        self.assertEqual((event["seq"], event["botId"], event["manual"]), (2, "test-bot", True))
+        progress = "/_yy/papers/" + journal["libraryId"] + "/2/progress"
+        for state in ["running", "blocked", "done", "waiting"]:
+            res = await c.post(progress, headers=self.auth, json={"paperId": uid, "state": state})
+            self.assertEqual(res.status_code, 200)
+            current = (await c.get("/api/read/items/" + uid + "/metadata")).json()
+            self.assertEqual(current["noteState"], "done" if state == "waiting" else state)
+        self.assertEqual((await c.post(request, json=subscriber, headers=self.auth)).json(), {"noteState": "done"})
+        self.assertNotIn("test-bot", (await c.get("/api/read/items")).text)
+
+    async def test_auto_backfill_is_private_persisted_opt_in_and_pulls_one_at_a_time(self):
+        first = (await self.upload("first.pdf"))["id"]
+        second = (await self.upload("second.pdf"))["id"]
+        fresh = (await self.upload("fresh.pdf"))["id"]
+        with sqlite3.connect(self.root / "library.sqlite3") as db:
+            # Missing legacy event, import before the subscription, import at its boundary.
+            db.execute("DELETE FROM paper_outbox WHERE paper_id=?", (first,))
+            db.execute("UPDATE items SET abstract='English abstract' WHERE id=?", (first,))
+            db.execute("UPDATE paper_outbox SET created='2023-12-31T23:59:59.999Z' WHERE paper_id=?", (second,))
+            db.execute("UPDATE paper_outbox SET created='2024-01-01T00:00:00.000Z' WHERE paper_id=?", (fresh,))
+        db.close()
+        url = "/_yy/papers/backfill"
+        on = {"enabled": True, "botId": "my-bot"}
+        off = {"enabled": False, "botId": None}
+        body = {"since": 1704067200000, "botId": "my-bot"}
+        client = self.client
+        self.assertEqual((await client.get(url)).status_code, 403)
+        self.assertEqual((await client.post(url, json=on)).status_code, 403)
+        self.assertEqual((await client.post(url + "/next", json=body)).status_code, 403)
+        self.assertEqual((await client.get(url, headers=self.auth)).json(), off)
+        for invalid in [dict(on, enabled="true"), dict(on, botId=None), dict(on, botId=" "), dict(on, path="x")]:
+            self.assertEqual((await client.post(url, headers=self.auth, json=invalid)).status_code, 422)
+
+        async def pull(expected, **overrides):
+            result = await client.post(url + "/next", headers=self.auth, json={**body, **overrides})
+            self.assertEqual(result.json(), {"queued": expected})
+
+        await pull(False)
+        self.assertEqual((await client.post(url, headers=self.auth, json=on)).json(), on)
+        client = self.start()
+        self.assertEqual((await client.get(url, headers=self.auth)).json(), on)
+        await pull(False, botId="replacement")
+        await pull(True)
+        journal = (await client.get("/_yy/papers?after=3", headers=self.auth)).json()
+        self.assertEqual([r["paperId"] for r in journal["events"]], [first])
+        record = (await client.get("/api/read/items/" + first + "/metadata")).json()
+        self.assertEqual((record["noteState"], record["abstract"]), ("waiting", "English abstract"))
+        self.assertEqual((await client.post(url, headers=self.auth, json=off)).json(), off)
+        await pull(False)
+        await client.post(url, headers=self.auth, json=on)
+        await pull(False, since=None)
+        await pull(True)
+        await pull(False)
+        events = (await client.get("/_yy/papers", headers=self.auth)).json()["events"]
+        self.assertEqual([(r["seq"], r["paperId"], r.get("botId")) for r in events],
+                         [(3, fresh, None), (4, first, "my-bot"), (5, second, "my-bot")])
+        self.assertNotIn("my-bot", (await client.get("/api/read/items")).text)
+
+    async def test_backfill_skips_invalid_sources_trash_and_reserved_papers(self):
+        client = self.client
+        ids = {}
+        for name in ["missing", "linked", "trashed", "manual", "waiting", "running", "blocked", "done", "ready"]:
+            ids[name] = (await self.upload(name + ".pdf"))["id"]
+        files = self.root / "files"
+        (files / (ids["missing"] + ".pdf")).unlink()
+        os.link(files / (ids["linked"] + ".pdf"), self.root / "other.pdf")
+        await client.patch("/api/read/items/" + ids["trashed"], json={"deleted": True})
+        with sqlite3.connect(self.root / "library.sqlite3") as db:
+            db.execute("DELETE FROM paper_outbox")
+            db.execute("UPDATE paper_processing SET manual_bot='prior' WHERE paper_id=?", (ids["manual"],))
+            for state in ("waiting", "running", "blocked", "done"):
+                db.execute("UPDATE paper_processing SET note_state=? WHERE paper_id=?", (state, ids[state]))
+        db.close()
+        url = "/_yy/papers/backfill"
+        await client.post(url, headers=self.auth, json={"enabled": True, "botId": "my-bot"})
+        body = {"since": None, "botId": "my-bot"}
+        responses = await asyncio.gather(*[
+            client.post(url + "/next", headers=self.auth, json=body) for _ in range(2)])
+        self.assertEqual(sorted(res.json()["queued"] for res in responses), [False, True])
+        events = (await client.get("/_yy/papers", headers=self.auth)).json()["events"]
+        self.assertEqual([r["paperId"] for r in events], [ids["ready"]])
 
     def test_worker_wakes_after_handshake_without_exposing_document(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("YY_READ_")}

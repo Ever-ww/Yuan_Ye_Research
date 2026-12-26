@@ -18,6 +18,7 @@ from pypdf import PdfWriter
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "src"))
 from read.api import create_app  # noqa: E402
 from read.easyscholar import EasyScholarError  # noqa: E402
+from read.provider_config import write_settings  # noqa: E402
 from read.publication import PublicationError  # noqa: E402
 
 
@@ -25,6 +26,7 @@ KEY = "fixture-easyscholar-key"
 OTHER_KEY = "different-test-account"
 DOI = "10.1234/yy-test"
 BADGES = [{"key": "sci", "label": "JCR", "value": "Q1"}]
+DEFAULTS = ["sciif", "sci", "sciUp", "ccf"]
 
 
 class RatingsAPI(unittest.IsolatedAsyncioTestCase):
@@ -101,7 +103,9 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         await self.change("test", 409)
         await self.change("save", 409, automatic=True)
         await self.change("save", 422, key=KEY, automatic=1)
-        await self.change("save", 422, key=KEY, automatic=True, hiddenMetrics=["invalid"])
+        await self.change("save", 422, key=KEY, automatic=True, selectedMetrics=["invalid"])
+        await self.change("save", 422, key=KEY, automatic=True, selectedMetrics=[KEY])
+        await self.change("save", 422, key=KEY, automatic=True, selectedMetrics=[1])
         await self.change("save", 422, key=KEY, automatic=True, url="https://example.org")
         await self.change("test", 422, key=KEY + " invalid")
         await self.query(uid, 422, key=KEY)
@@ -128,7 +132,7 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         await self.change("save", 409, revision=stale, key=OTHER_KEY, automatic=True)
         await self.query(uid, 409, revision=stale)
         await self.query(uid, 409, automatic=True)
-        await self.change("save", automatic=True, hiddenMetrics=["sciif", "ccf"])
+        await self.change("save", automatic=True, selectedMetrics=["sciif", "ccf"])
         self.lookup.assert_not_called()
         self.crossref.assert_not_called()
         await self.query(uid, automatic=True)
@@ -140,8 +144,8 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.revision, stale)
         await self.change("clear", 409, revision=stale)
         self.assertTrue((await self.settings())["automatic"])
-        self.assertEqual((await self.settings())["hiddenMetrics"], ["sciif", "ccf"])
-        self.assertEqual((await self.ratings())[uid]["hiddenMetrics"], ["sciif", "ccf"])
+        self.assertEqual((await self.settings())["selectedMetrics"], ["sciif", "ccf"])
+        self.assertEqual((await self.ratings())[uid]["selectedMetrics"], ["sciif", "ccf"])
         self.assertTrue((await self.query(uid, automatic=True))["fromCache"])
         self.lookup.assert_called_once()
         await self.change("test")
@@ -165,6 +169,116 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((saved["doi"], saved["publication"]), (DOI, "Nature"))
         self.assertNotIn("metrics", saved)
         await self.query(uid, 409)
+
+    async def test_default_metrics_and_independent_account_fields(self):
+        fresh = await self.settings()
+        self.assertFalse(fresh["configured"])
+        self.assertNotIn("ratingPreview", fresh)
+        self.assertEqual(fresh["selectedMetrics"], DEFAULTS)
+        options = {row["key"]: row for row in fresh["metricOptions"]}
+        for key in (*DEFAULTS, "sciif5", "jci", "eii", "cssci"):
+            self.assertEqual(options[key]["category"], "publication")
+        self.assertEqual(options["uibe"], {"key": "uibe", "label": "对外经济贸易大学", "category": "school"})
+        self.assertNotIn("uibe", fresh["selectedMetrics"])
+        # Settings for unrelated UI options must not invalidate the saved credential.
+        write_settings(self.credentials, {"key": KEY, "automatic": True, "unrelated": ["x"]})
+        await self.start()
+        stored = await self.settings()
+        self.assertTrue(stored["configured"] and stored["automatic"])
+        self.assertEqual(stored["selectedMetrics"], DEFAULTS)
+        self.lookup.assert_not_called()
+
+    async def test_dynamic_catalog_selections_preview_and_cache_isolation(self):
+        await self.change("save", key=KEY, automatic=False)
+        with patch("read.paper_extract.extract_front_page", return_value={"year": "2024"}):
+            first, second = await self.paper(), await self.paper("b.pdf")
+        custom = "custom:" + "c" * 32
+        one = [
+            {"key": "ccf", "label": "CCF", "value": "A"},
+            {"key": "uibe", "label": "对外经济贸易大学", "value": "B"},
+            {"key": "新大学", "label": "新大学", "value": "A+"},
+            {"key": "newIndex", "label": "newIndex", "value": "0"},
+        ]
+        two = [{"key": custom, "label": "自定义 · 目录", "value": "A"}]
+        self.lookup.return_value = one
+        yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        with patch("read.ratings.now", return_value=yesterday):
+            result = await self.query(first, publication="ICLR")
+        self.assertEqual(result["selectedMetrics"], DEFAULTS)
+        self.assertNotIn("metricOptions", result)
+        self.assertEqual(result["metrics"], one)
+        self.lookup.return_value = two
+        await self.query(second, publication="Other")
+        settings = await self.settings()
+        self.assertEqual(settings["ratingPreview"], {"publication": "Other", "year": "2024", "metrics": two})
+        options = {row["key"]: row for row in settings["metricOptions"]}
+        self.assertEqual(options[custom]["category"], "custom")
+        self.assertEqual(options["新大学"]["category"], "school")
+        self.assertEqual(options["newIndex"]["category"], "publication")
+        self.assertEqual(settings["selectedMetrics"], DEFAULTS)
+        self.lookup.return_value = []
+        third = await self.paper("empty.pdf")
+        await self.query(third, publication="No data")
+        self.assertEqual((await self.settings())["ratingPreview"], settings["ratingPreview"])
+        await self.request("PATCH", f"items/{second}", json={"deleted": True})
+        self.assertEqual((await self.settings())["ratingPreview"],
+                         {"publication": "ICLR", "year": "2024", "metrics": one})
+        selected = ["uibe", "newIndex", custom]
+        saved = await self.change("save", automatic=False, selectedMetrics=[*selected, "uibe"])
+        self.assertEqual(saved["selectedMetrics"], selected)
+        await self.start()
+        restored = (await self.ratings())[first]
+        self.assertEqual(restored["selectedMetrics"], selected)
+        self.assertNotIn("metricOptions", restored)
+        self.assertEqual(restored["metrics"], one)
+        self.assertTrue((await self.query(first))["fromCache"])
+        cleared = await self.change("clear-cache")
+        self.assertNotIn("ratingPreview", cleared)
+        self.assertEqual(cleared["metricOptions"], settings["metricOptions"])
+        self.assertEqual(cleared["selectedMetrics"], selected)
+        await self.change("save", automatic=False, selectedMetrics=[])
+        await self.start()
+        self.assertEqual((await self.settings())["selectedMetrics"], [])
+        switched = await self.change("save", key=OTHER_KEY, automatic=False, selectedMetrics=selected)
+        self.assertEqual(switched["selectedMetrics"], ["uibe"])
+        self.assertTrue({custom, "newIndex", "新大学"}.isdisjoint(row["key"] for row in switched["metricOptions"]))
+        await self.change("save", 422, automatic=False, selectedMetrics=[custom])
+        self.assertEqual((await self.change("clear"))["selectedMetrics"], DEFAULTS)
+        self.assertEqual(self.lookup.call_count, 3)
+        self.crossref.assert_not_called()
+
+    async def test_local_complete_on_import_and_old_pdf_works_offline(self):
+        fields = {"year": "2024", "publication": "ICLR", "abstract": "Original paper abstract."}
+        with patch("read.paper_extract.extract_front_page", return_value=fields):
+            uid = await self.paper()
+            active = (await self.request("GET", "items"))[0]
+            self.assertEqual(active["abstract"], fields["abstract"])
+            self.assertEqual(active["year"], "2024")
+            self.assertEqual(active["rating"]["publication"], "ICLR")
+            self.assertTrue(active["inspected"])
+            other = await self.paper("archived.pdf")
+            with sqlite3.connect(self.root / "library.sqlite3") as db:
+                db.execute("DELETE FROM paper_outbox WHERE paper_id=?", (other,))
+                db.execute("DELETE FROM paper_processing WHERE paper_id=?", (other,))
+                db.execute("DELETE FROM paper_publications WHERE paper_id=?", (other,))
+                db.execute("UPDATE items SET abstract=NULL,year='2021' WHERE id=?", (other,))
+            db.close()
+            replay = await self.request("POST", f"items/{other}/complete", json={})
+            self.assertEqual(replay["year"], "2021")
+            self.assertEqual(replay["abstract"], fields["abstract"])
+            self.assertEqual(replay["rating"]["publication"], "ICLR")
+            self.assertEqual(replay["noteState"], None)
+            await self.change("save", key=KEY, automatic=True)
+            self.lookup.assert_not_called()
+            await self.query(uid, automatic=True)
+            self.assertTrue((await self.query(other, automatic=True))["fromCache"])
+            self.lookup.assert_called_once_with(KEY, "ICLR")
+            self.crossref.assert_not_called()
+            await self.query(other, publication="Edited venue")
+            replay = await self.request("POST", f"items/{other}/complete", json={})
+            self.assertEqual(replay["rating"]["publication"], "Edited venue")
+            await self.request("PATCH", f"items/{uid}", json={"deleted": True})
+            await self.request("POST", f"items/{uid}/complete", 404, json={})
 
     async def test_auto_guard_and_doi_matching(self):
         await self.change("save", key=KEY, automatic=True)

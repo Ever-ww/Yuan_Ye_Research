@@ -63,14 +63,56 @@ class EasyScholarClient(unittest.TestCase):
         self.assertEqual(parse_qs(url.query), {"secretKey": [SECRET], "publicationName": [VENUE]})
         self.assertEqual(request.timeout, 10)
         self.assertTrue(self.transport.return_value.closed)
+        self.assertRegex(tags[-1]["key"], r"^custom:[0-9a-f]{32}$")
         self.assertEqual(tags, [
             {"key": "sci", "label": "JCR", "value": "Q1"},
             {"key": "sciif", "label": "IF", "value": "8.90"},
             {"key": "ccf", "label": "CCF", "value": "A"},
             {"key": "sciUp", "label": "中科院升级版", "value": "计算机科学2区"},
             {"key": "jci", "label": "JCI", "value": "0"},
-            {"key": "custom:1", "label": "自定义 · CCF", "value": "B"},
+            {"key": tags[-1]["key"], "label": "自定义 · CCF", "value": "B"},
         ])
+
+    def test_unknown_official_fields_are_selectable_but_secrets_and_unsafe_keys_are_not(self):
+        result = client._parse({"code": 200, "data": {"officialRank": {
+            "all": {
+                "uibe": "B", "newRank_2026": "A", "新大学": "1", "empty": " ", "bad": False,
+                "apiKey": "invalid", "secretKey": "invalid", "lang": SECRET, "__proto__": "invalid",
+                "constructor": "invalid", "custom:1": "invalid", "<html>": "bad", "link": "https://test",
+                "key-" + SECRET: "invalid", quote_plus(SECRET): "invalid", "x" * 81: "invalid",
+            },
+            "select": {"uibe": "C", "new-rank": 0, "newRank_2026": "wrong"},
+        }}}, SECRET)
+        self.assertEqual(result, [
+            {"key": "uibe", "label": "对外经济贸易大学", "value": "B"},
+            {"key": "newRank_2026", "label": "newRank_2026", "value": "A"},
+            {"key": "新大学", "label": "新大学", "value": "1"},
+            {"key": "new-rank", "label": "new-rank", "value": "0"},
+        ])
+
+    def test_all_custom_ranks_have_stable_keys_independent_of_name_order_and_count(self):
+        info = [{"uuid": f"user-{i}", "abbName": "校内分级", "oneRankText": f"等级 {i}"} for i in range(30)]
+        ranks = [f"user-{i}&&&1" for i in range(30)]
+        info.extend([
+            {"uuid": "q", "abbName": SECRET, "oneRankText": "bad"},
+            {"uuid": "r", "abbName": "大学", "oneRankText": quote_plus(SECRET)},
+            {"uuid": SECRET, "abbName": "大学", "oneRankText": "bad"},
+        ])
+        ranks.extend(["q&&&1", "r&&&1", SECRET + "&&&1"])
+
+        def parse():
+            return client._parse({"code": 200, "data": {"customRank": {
+                "rankInfo": info, "rank": ranks,
+            }}}, SECRET)
+
+        original = parse()
+        self.assertEqual(len(original), 30)
+        self.assertEqual(len({m["key"] for m in original}), 30)
+        self.assertNotIn("user-", str(original))
+        info[0]["abbName"] = "校内目录"
+        ranks.reverse()
+        self.assertEqual([row["key"] for row in original], [row["key"] for row in reversed(parse())])
+        self.assertEqual(parse()[-1]["label"], "自定义 · 校内目录")
 
     def test_empty_match_partial_results_and_no_echo(self):
         for data in (None, {}, {"officialRank": None}, {"officialRank": {"all": {}}},

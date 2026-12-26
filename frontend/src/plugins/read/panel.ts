@@ -26,6 +26,7 @@ function icon(node: IconNode) {
 
 export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
   if (lifecycle) lifecycle.resumed = () => {
+    void library.refresh()
     catalog.refreshIfStale(true)
     void refreshLive()
     void liveQuestions.refreshLive()

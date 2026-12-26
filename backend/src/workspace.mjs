@@ -95,6 +95,8 @@ export function createWorkspaceMiddleware({ services, exit, wizard } = {}) {
     await flushLogs()
     if (failed) throw new Error('部分后台服务未能确认已退出，请检查运行状态。')
   }
+  // Desktop-only preflight. Reuse the plugin checks without starting a cleanup.
+  middleware.closeStatus = () => preparing ? 'BUSY' : check()
   middleware.shutdown = uninstall => (closing ??= shutdown(uninstall))
   return middleware
 }

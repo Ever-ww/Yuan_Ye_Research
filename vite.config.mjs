@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import { copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineConfig } from 'vite'
@@ -6,6 +7,7 @@ import { createWorkspaceMiddleware } from './backend/src/workspace.mjs'
 import { installFontNotices } from './scripts/font-audit.mjs'
 import { installFrontendLicenses, verifyDistFrontendLicenses } from './scripts/frontend-licenses.mjs'
 
+const control = createRequire(import.meta.url)('./backend/src/yy/workspace-control.cjs')
 const local = { host: '127.0.0.1', port: 5173, strictPort: true }
 // Serve only the runtime's auxiliary resources. The matching worker is a Vite URL import.
 const pdfRoot = fileURLToPath(new URL('./node_modules/pdfjs-dist/', import.meta.url))
@@ -63,6 +65,11 @@ function registerWorkspace(server) {
     else server.httpServer?.close()
   }})
   server.middlewares.use(workspace)
+  if (server.httpServer) control.exposeWorkspace(server.httpServer, workspace, async () => {
+    await server.close()
+    await workspace.shutdown()
+    return 0
+  })
   server.httpServer?.once('close', () => {
     workspace.shutdown().catch(error => server.config.logger.error(error.message))
   })

@@ -114,6 +114,7 @@ test('插件开关联动独立后台，保护原页面和共享 Orca', {
         ])
         if (url.pathname === '/api/read/xiaoshi') return json({state: 'missing', hint: ''})
         if (url.pathname === '/api/read/items') return json([])
+        if (url.pathname === '/api/read/auto-summary') return json({enabled: false, available: false, changed: false})
         if (url.pathname === '/api/note/agent') return json({messages: [], busy: false})
         if (url.pathname === '/api/note/agent/catalog') return json({state:'missing', models:[], agents:[]})
         if (url.pathname === '/api/write/projects') return json([project])

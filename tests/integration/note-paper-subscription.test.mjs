@@ -29,10 +29,11 @@ async function inboxFixture(t) {
   const libraryId = 'f'.repeat(32)
   const papers = []
   const state = {
-    botId: 'bot-A', listeners: 0, sent: [], updated: [], data, store, libraryId,
-    upload(offset) {
+    botId: 'bot-A', listeners: 0, sent: [], updated: [], progress: [], data, store, libraryId,
+    subscriber: () => events.provider('read.paper.subscriber'),
+    upload(offset, fields) {
       const seq = papers.length + 1
-      const entry = { seq, paperId: String(seq).padStart(32, '0'), created: new Date(epoch + offset).toISOString() }
+      const entry = { seq, paperId: String(seq).padStart(32, '0'), created: new Date(epoch + offset).toISOString(), ...fields }
       papers.push(entry)
       events.publish(topic)
       return entry
@@ -48,6 +49,10 @@ async function inboxFixture(t) {
     list: async after => ({ libraryId, latest: papers.length, events: papers.slice(after) }),
     get: async (_, seq) => ({ ...papers[seq - 1], name: seq + '.pdf', path: join(data, seq + '.pdf') }),
     update: async (_, seq, result) => { state.updated.push(seq); return result },
+    progress: async (book, seq, status) => {
+      state.progress.push({ book, seq, ...status })
+      if (state.failProgress) throw Error('progress')
+    },
   })
   const subscription = createPaperSubscription({
     events, data, getPort: () => 0,
@@ -65,6 +70,7 @@ async function inboxFixture(t) {
       const path = JSON.parse(prompt.match(/^唯一输出：(.+)$/m)[1])
       const id = prompt.match(/read_id: "([a-f0-9]{32})"/)[1]
       state.sent.push([Number(id), thread.botId])
+      if (state.lostAck) throw Error('transport')
       await writeFile(path, id, { flag: 'wx' })
     },
     readNote: async (_, path) => ({ content: body, frontmatter: {
@@ -88,8 +94,10 @@ test('订阅随小记建立和释放，忽略创建之前、关闭期间、上�
   f.upload(-1)
   f.subscription.enable(true, epoch)
   assert.equal(f.listeners, 0)
+  assert.equal(f.subscriber(), undefined)
   f.upload(0)
   await f.enable(new Date(epoch).toISOString())
+  assert.deepEqual(f.subscriber(), { since: epoch, botId: 'bot-A' })
   assert.deepEqual(f.sent, [[2, 'bot-A']])
   await f.enable()
   assert.equal(f.listeners, 1)
@@ -102,6 +110,7 @@ test('订阅随小记建立和释放，忽略创建之前、关闭期间、上�
   assert.equal(waiting.botId, 'bot-A')
   f.subscription.enable(false)
   assert.equal(f.listeners, 0)
+  assert.equal(f.subscriber(), undefined)
   f.paused = false
   f.upload(2)
   await f.enable(epoch + 3)
@@ -111,6 +120,74 @@ test('订阅随小记建立和释放，忽略创建之前、关闭期间、上�
   assert.deepEqual(f.updated, [2, 5])
   await f.subscription.close()
   assert.equal(f.listeners, 0)
+  assert.equal(f.subscriber(), undefined)
+})
+
+test('旧论文按手动提交时间和指定小记消费，自动与手动任务都向 Read 回报进度', async t => {
+  const f = await inboxFixture(t)
+  const { paperId } = f.upload(-2)
+  await f.enable()
+  f.upload(-1, { manual: true, botId: 'bot-A' })
+  f.upload(1, { manual: true, botId: 'bot-B' })
+  f.upload(2, { manual: true })
+  const manual = f.upload(3, { manual: true, botId: 'bot-A', paperId })
+  const auto = f.upload(4)
+  await f.settle()
+  assert.deepEqual(f.sent, [[1, 'bot-A'], [6, 'bot-A']])
+  assert.deepEqual(f.updated, [manual.seq, auto.seq])
+  assert.equal(f.progress.length, 6)
+  for (const { seq, paperId } of [manual, auto]) {
+    assert.deepEqual(f.progress.filter(row => row.seq === seq),
+      ['waiting', 'running', 'done'].map(state => ({ book: f.libraryId, seq, paperId, state })))
+  }
+})
+
+test('手动任务暂停后等待原小记，重新启用或替换小记均不接手过期任务', async t => {
+  const f = await inboxFixture(t)
+  await f.enable()
+  f.offline = true
+  f.upload(1, { manual: true, botId: 'bot-A' })
+  await f.settle()
+  assert.equal(f.progress.at(-1).state, 'waiting')
+  f.subscription.enable(false)
+  f.offline = false
+  await f.enable(epoch + 2)
+  f.before = () => { f.botId = 'bot-B' }
+  f.upload(3, { manual: true, botId: 'bot-A' })
+  await f.settle()
+  await f.enable(epoch + 2)
+  assert.deepEqual(f.subscriber(), { since: epoch + 2, botId: 'bot-B' })
+  assert.deepEqual(f.sent, [])
+  assert.deepEqual((await f.store.read()).libraries[f.libraryId].waiting, [])
+})
+
+test('手动任务丢失回执标为待核对，重试只读回文件，进度上报失败也不重复派发', async t => {
+  const f = await inboxFixture(t)
+  await f.enable()
+  f.lostAck = true
+  const { paperId } = f.upload(1, { manual: true, botId: 'bot-A' })
+  await f.settle()
+  assert.deepEqual(f.progress.map(row => row.state), ['waiting', 'running', 'blocked'])
+  await f.subscription.retry()
+  assert.equal(f.subscription.current().state, 'blocked')
+  const [waiting] = (await f.store.read()).libraries[f.libraryId].waiting
+  assert.equal(waiting.dispatched, true)
+  // Re-enabling the same Bot advances the subscription window. A task already
+  // sent must still be reconcilable without dispatching it a second time.
+  f.subscription.enable(false)
+  await f.enable(epoch + 2)
+  assert.equal(f.subscription.current().state, 'blocked')
+  await writeFile(join(f.data, '论文', waiting.name), paperId, { flag: 'wx' })
+  f.lostAck = false
+  f.failProgress = true
+  await f.subscription.retry()
+  assert.equal(f.progress.at(-1).state, 'done')
+  f.upload(2, { manual: true, botId: 'bot-A' })
+  await f.settle()
+  await f.subscription.retry()
+  assert.equal(f.subscription.current().state, 'idle')
+  assert.deepEqual(f.sent, [[1, 'bot-A'], [2, 'bot-A']])
+  assert.deepEqual(f.updated, [1, 2])
 })
 
 test('旧版未记录日期的等待项回查 Read，只有订阅后且未派发的任务可补收', async t => {
@@ -204,10 +281,11 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
   const origin = 'http://127.0.0.1:' + server.address().port
   const headers = { origin, 'x-yy-action': '1' }
-  async function api(url, init) {
+  async function api(url, init, expected) {
     const result = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30000), ...init })
     const json = await result.json()
-    assert.ok(result.ok, JSON.stringify(json))
+    if (expected === undefined) assert.ok(result.ok, JSON.stringify(json))
+    else assert.equal(result.status, expected, JSON.stringify(json))
     return json
   }
   async function control(service, action) {
@@ -223,9 +301,18 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
     return api(origin + '/api/read/files', { method: 'POST', headers, body: form })
   }
   const metadata = id => api(origin + '/api/read/items/' + id + '/metadata')
+  const summarize = (id, expected = 200, body = { confirm: true }, source = origin) =>
+    api(origin + '/api/read/items/' + id + '/summarize', {
+      method: 'POST', headers: { ...headers, origin: source, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }, expected)
+  const trash = (id, deleted) => api(origin + '/api/read/items/' + id, {
+    method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ deleted }),
+  })
   let note = await control('note', 'start')
   await control('read', 'start')
   const seen = []
+  let pause
   const subscribe = () => createPaperSubscription({
     events, data,
     getPort: () => Number(new URL(note).port),
@@ -241,6 +328,7 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
       const input = JSON.parse(prompt.match(/^输入：(.+)$/m)[1])
       const id = prompt.match(/read_id: "([a-f0-9]{32})"/)[1]
       seen.push({ id, target, input })
+      await pause?.promise
       assert.equal(vault, data)
       assert.equal(dirname(target), join(await realpath(data), '论文'))
       assert.equal(basename(input.path), id + '.pdf')
@@ -277,6 +365,7 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   assert.equal(filled.author, '作者甲')
   assert.equal(filled.year, '2026')
   assert.equal(filled.abstract, summary)
+  assert.equal(filled.noteState, 'done')
 
   // The pending event survives both services and the subscriber restarting.
   await subscription.close()
@@ -295,4 +384,104 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   await subscription.retry()
   assert.equal(subscription.current().completed, 1)
   assert.equal(seen.length, 2)
+
+  // This PDF predates the new subscription. Only an explicit request may
+  // enqueue it. Hold the native turn open while Read checks its progress.
+  await subscription.close()
+  const old = await upload('历史论文.pdf')
+  const availability = () => api(origin + '/api/read/paper-subscription')
+  assert.deepEqual(await availability(), { available:false })
+  await summarize(old.id, 409)
+  const since = Date.now() + 1
+  await t.waitFor(() => assert.ok(Date.now() >= since))
+  subscription = subscribe()
+  subscription.enable(true, since, 'test')
+  await settled()
+  assert.deepEqual(await availability(), { available:true })
+  assert.equal(seen.length, 2)
+  assert.equal((await metadata(old.id)).abstract, null)
+  await summarize(old.id, 422, { confirm: false })
+  await summarize(old.id, 422, { confirm: true, botId: 'other' })
+  await summarize(old.id, 403, { confirm: true }, 'https://example.org')
+  pause = Promise.withResolvers()
+  try {
+    assert.equal((await summarize(old.id)).noteState, 'waiting')
+    await t.waitFor(() => assert.equal(seen.length, 3), { timeout: 15000 })
+    assert.equal((await metadata(old.id)).noteState, 'running')
+    assert.equal((await summarize(old.id)).noteState, 'running')
+    await trash(old.id, true)
+  } finally {
+    pause.resolve()
+  }
+  await settled()
+  assert.equal(subscription.current().state, 'blocked')
+  await trash(old.id, false)
+  assert.equal((await metadata(old.id)).noteState, 'blocked')
+  assert.equal((await summarize(old.id)).noteState, 'blocked')
+  // A blocked task must neither delay the next upload nor retry itself.
+  const next = await upload('后续论文.pdf')
+  await t.waitFor(() => assert.equal(seen.length, 4), { timeout: 15000 })
+  await settled()
+  assert.equal((await metadata(next.id)).noteState, 'done')
+  assert.equal((await metadata(old.id)).abstract, null)
+  await subscription.retry()
+  const completed = await metadata(old.id)
+  assert.equal(completed.noteState, 'done')
+  assert.equal(completed.abstract, summary)
+  assert.equal(completed.title, 'Original PDF title')
+  await subscription.retry()
+  assert.deepEqual(seen.map(call => call.id), [first.id, second.id, old.id, next.id])
+
+  // Backfill only after explicit consent, one paper at a time. Keep the first
+  // turn open so disabling the setting races a real, in-flight task.
+  await subscription.close()
+  const backlog = [await upload('早期论文一.pdf'), await upload('早期论文二.pdf')]
+  const restored = await upload('历史回收站.pdf')
+  await trash(restored.id, true)
+  const auto = (enabled, expected = 200, extra = {}) =>
+    api(origin + '/api/read/auto-summary', enabled === undefined ? undefined : {
+      method: 'POST', headers: { ...headers, 'content-type':'application/json' },
+      body: JSON.stringify({enabled, confirm:true, ...extra}),
+    }, expected)
+  assert.equal((await auto()).enabled, false)
+  await auto(true, 409)
+  const boundary = Date.now() + 1
+  await t.waitFor(() => assert.ok(Date.now() >= boundary))
+  subscription = subscribe()
+  subscription.enable(true, boundary, 'test')
+  await settled()
+  await auto(true, 422, {confirm:false})
+  await auto(true, 422, {botId:'other'})
+  assert.equal(seen.length, 4)
+  pause = Promise.withResolvers()
+  try {
+    assert.deepEqual(await auto(true), {enabled:true})
+    await t.waitFor(() => assert.equal(seen.length, 5), {timeout:15000})
+    const state = await auto()
+    assert.equal(state.activePaper, backlog[0].id)
+    assert.equal(state.enabled, true)
+    assert.equal('botId' in state, false)
+    await auto(false)
+  } finally { pause.resolve() }
+  await settled()
+  assert.equal((await metadata(backlog[0].id)).noteState, 'done')
+  assert.equal((await metadata(backlog[1].id)).noteState, null)
+  assert.equal(seen.length, 5)
+  await auto(true)
+  await settled()
+  assert.equal((await metadata(backlog[1].id)).noteState, 'done')
+  assert.equal((await metadata(backlog[1].id)).abstract, summary)
+  await subscription.close()
+  subscription = subscribe()
+  subscription.enable(true, boundary, 'test')
+  await settled()
+  assert.equal((await auto()).enabled, true)
+  assert.deepEqual(seen.slice(4).map(item => item.id), backlog.map(item => item.id))
+  await trash(restored.id, false)
+  await t.waitFor(() => assert.equal(seen.at(-1).id, restored.id), {timeout:15000})
+  await settled()
+  assert.equal((await metadata(restored.id)).noteState, 'done')
+  await subscription.close()
+  await auto(false)
+  assert.equal((await auto()).enabled, false)
 })

@@ -21,7 +21,7 @@ from yy.service_lifecycle import ServiceLifecycle
 from .annotations import AnnotationStore, Ask, DeleteAnswers, Highlight, ResetChat
 from .library import Library
 from .paper_events import paper_routes
-from .ratings import rating_routes
+from .ratings import Ratings, rating_routes
 from .orca_translate import Xiaoshi, Xiaoyi
 from .provider_config import ProviderStore, Settings, configure, providers
 from .translation import Selection, discover, guarded, translate
@@ -110,7 +110,8 @@ def _stream_translation(selection, provider, xiaoyi, contexts):
     return _stream_frames(run, "翻译服务连接中断，未取得完整译文。")
 
 
-def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | None = None) -> FastAPI:
+def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | None = None,
+               paper_restored: Callable[[], None] | None = None) -> FastAPI:
     if not token or not root.is_absolute():
         raise RuntimeError("Read requires a private token and absolute data directory")
     library = Library(root)
@@ -131,7 +132,8 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.add_middleware(ServiceLifecycle, owners=(xiaoyi, xiaoshi))
     app.include_router(paper_routes(library))
-    app.include_router(rating_routes(library))
+    ratings = Ratings(library)
+    app.include_router(rating_routes(ratings))
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
@@ -160,6 +162,11 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
     @app.post("/api/read/files", status_code=201)
     def new_file(file: UploadFile, parentId: str | None = None):
         paper = library.create(file.filename or "", parentId, file)
+        try:
+            paper = ratings.complete(paper["id"])
+        except Exception as exc:
+            # The upload already committed. Optional extraction can be retried in the library.
+            log_event("read", "paper.metadata.unavailable", level="warn", error=exc)
         if paper_created:
             paper_created()
         return paper
@@ -170,7 +177,12 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
         if (not updates or any(v is None and k != "parentId" for k, v in updates.items())
                 or body.recent is False):
             raise HTTPException(422, "请检查文献修改项。")
-        return library.update(uid, updates)
+        updated = ratings.describe(library.update(uid, updates))
+        if updates.get("deleted") is False and paper_restored:
+            # Wake the subscriber after restoring a PDF or a whole folder.
+            # The restore itself never creates an import event.
+            paper_restored()
+        return updated
 
     @app.get("/api/read/items/{uid}/pdf")
     def pdf(uid: str):

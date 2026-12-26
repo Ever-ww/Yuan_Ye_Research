@@ -62,6 +62,7 @@ async function reader(t, allowUpload = false, library = []) {
         if (path === '/api/read/providers') return json([{id:'google',name:'Google 翻译',models:[],kind:'engine',configured:true}])
         if (path === '/api/read/xiaoshi') return json({state:'ready',agent:'codex',model:'example',revision:'test'})
         if (path === '/api/read/items') return json(uploads.length ? [paper] : library)
+        if (path === '/api/read/auto-summary') return json({enabled:false,available:false,changed:false})
         if (uploads.length && path === resource + '/pdf') return route.fulfill({contentType:'application/pdf',body:sample})
         if (uploads.length && path === resource + '/annotations') return json([])
         if (uploads.length && path === '/api/note/read-notes/' + paper.id) return json({items:[]})

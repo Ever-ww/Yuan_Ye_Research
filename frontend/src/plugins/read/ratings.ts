@@ -1,8 +1,18 @@
+import './ratings.css'
+
+export interface MetricOption {
+  key: string
+  label: string
+  category: 'school' | 'publication' | 'custom'
+}
+
 export interface RatingSettings {
   revision: string
   configured: boolean
   automatic: boolean
-  hiddenMetrics?: string[]
+  selectedMetrics: string[]
+  metricOptions: MetricOption[]
+  ratingPreview?: { publication: string; year?: string; metrics: Metric[] }
   cacheCount: number
 }
 
@@ -13,7 +23,7 @@ export interface Metric {
   year?: string
 }
 
-export interface Rating extends Omit<RatingSettings, 'cacheCount'> {
+export interface Rating extends Pick<RatingSettings, 'revision' | 'configured' | 'automatic' | 'selectedMetrics'> {
   doi?: string
   publication?: string
   metrics?: Metric[]
@@ -23,10 +33,36 @@ export interface Rating extends Omit<RatingSettings, 'cacheCount'> {
 }
 
 export const ratingChanges = new EventTarget()
-export const listMetrics = new Map([
-  ['sci', 'JCR 分区'], ['sciif', '影响因子'], ['ccf', 'CCF'],
-  ['sciUp', '中科院升级版'], ['other', '其他评级'],
-])
+export const defaultMetrics = ['sciif', 'sci', 'sciUp', 'ccf']
+
+// A missing selection means full details. An empty selection intentionally
+// shows no badges in the library or the settings preview.
+export function badges(data: Pick<Rating, 'publication' | 'metrics'>, selection?: string[]) {
+  const group = document.createElement('span')
+  group.className = 'rl-badges'
+  const all = data.metrics ?? []
+  let fields = all
+  if (selection) {
+    const byKey = new Map(all.map(field => [field.key, field]))
+    fields = selection.map(key => byKey.get(key)).filter((field): field is Metric => !!field)
+  }
+  for (const field of selection ? fields.slice(0, 3) : fields) {
+    const badge = document.createElement('span')
+    if (['sci', 'sciif', 'ccf'].includes(field.key)) badge.dataset.metric = field.key
+    badge.textContent = [field.label, field.value, field.year].filter(Boolean).join(' ')
+    badge.title = [data.publication, badge.textContent, 'easyScholar'].filter(Boolean).join(' · ')
+    group.append(badge)
+  }
+  if (selection && fields.length > 3) {
+    const rest = document.createElement('span')
+    rest.className = 'rl-more-metrics'
+    rest.textContent = '+' + (fields.length - 3)
+    rest.title = fields.slice(3).map(metricName).join('\n')
+    rest.setAttribute('aria-label', '更多指标 ' + rest.title)
+    group.append(rest)
+  }
+  return group
+}
 
 export function metricName(metric: Metric) {
   return metric.label + ' ' + metric.value

@@ -1,8 +1,7 @@
 import { Pencil, RefreshCw, Settings2, createElement } from 'lucide'
 import { openPluginSettings } from '../contract'
 import { request, type Item } from './api'
-import { listMetrics, ratingChanges, type Rating } from './ratings'
-import './ratings.css'
+import { badges, ratingChanges, type Rating } from './ratings'
 
 function action(label: string, glyph: typeof Pencil) {
   const button = document.createElement('button')
@@ -12,21 +11,6 @@ function action(label: string, glyph: typeof Pencil) {
   button.title = label
   button.append(createElement(glyph, { 'aria-hidden': 'true' }))
   return button
-}
-
-export function badges(data: Rating, compact = false) {
-  const group = document.createElement('span')
-  group.className = 'rl-badges'
-  for (const field of data.metrics ?? []) {
-    if (compact && data.hiddenMetrics?.includes(listMetrics.has(field.key) ? field.key : 'other')) continue
-    const badge = document.createElement('span')
-    if (['sci', 'sciif', 'ccf'].includes(field.key)) badge.dataset.metric = field.key
-    badge.textContent = [field.label, field.value, field.year].filter(Boolean).join(' ')
-    badge.title = [data.publication, badge.textContent, 'easyScholar'].join(' · ')
-    group.append(badge)
-    if (compact && group.childElementCount === 3) break
-  }
-  return group
 }
 
 export function createRatingPanel(
@@ -52,7 +36,7 @@ export function createRatingPanel(
     <div class="rl-source"></div>
     <form>
       <input type="text" maxlength="512" placeholder="期刊、会议名称或 DOI（可选）" aria-label="期刊、会议名称或 DOI" autocomplete="off">
-      <small>留空时从 PDF 识别 DOI。仅向 Crossref 发送 DOI，向 easyScholar 发送刊名或会议名。</small>
+      <small>留空时从 PDF 识别发表来源。仅向 Crossref 发送 DOI，向 easyScholar 发送刊名或会议名。</small>
       <div><button type="button">取消</button><button class="rl-primary" type="submit">查询评级</button></div>
     </form>
     <p role="status"></p>
@@ -62,6 +46,12 @@ export function createRatingPanel(
   const reload = action('刷新期刊评级', RefreshCw)
   const settings = action('期刊评级设置', Settings2)
   header.append(edit, reload, settings)
+  const lookup = document.createElement('button')
+  lookup.type = 'button'
+  lookup.className = 'rl-configure'
+  lookup.textContent = '查询评级'
+  lookup.onclick = () => void query(selected, {})
+  section.append(lookup)
   const configure = section.querySelector<HTMLButtonElement>('.rl-configure')!
   const venue = section.querySelector<HTMLElement>('.rl-venue')!
   const metrics = section.querySelector<HTMLElement>('.rl-metrics')!
@@ -79,7 +69,9 @@ export function createRatingPanel(
     const error = errors.get(selected)
     settings.hidden = !configured
     configure.hidden = configured
-    edit.hidden = reload.hidden = !configured || !data?.publication || editing
+    edit.hidden = !configured || !data?.publication || editing
+    reload.hidden = edit.hidden || !data?.checked
+    lookup.hidden = edit.hidden || !!data?.checked || busy
     edit.disabled = reload.disabled = input.disabled = cancel.disabled = submit.disabled = busy
     form.hidden = !configured || (!!data?.publication && !editing)
     cancel.hidden = !editing
@@ -138,7 +130,7 @@ export function createRatingPanel(
 
   function auto() {
     window.clearTimeout(timer)
-    if (!visible || !selected || document.hidden || !get(selected)?.rating?.automatic) return
+    if (!visible || !selected || document.hidden || !get(selected)?.rating?.automatic || get(selected)?.inspected === false) return
     timer = window.setTimeout(() => {
       if (!editing && !input.value && document.activeElement !== input) void schedule([selected])
     }, 400)
@@ -164,14 +156,24 @@ export function createRatingPanel(
     pending.clear()
     errors.clear()
     attempted.clear()
-    // A deliberate cache clear shouldn't generate a new automatic lookup.
-    if (selected && (event as CustomEvent).detail === 'clear-cache') attempted.add(selected)
+    // A display-only change or deliberate clear must not spend API quota.
+    if (selected && ['clear-cache', 'display'].includes((event as CustomEvent).detail)) attempted.add(selected)
     void refresh()
   }, { signal })
   signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true })
   document.addEventListener('visibilitychange', auto, { signal })
   return {
     section, schedule,
+    reserve(ids: string[]) {
+      for (const id of ids) { attempted.add(id); queued.delete(id) }
+    },
+    async lookup(id: string) {
+      if (pending.has(id)) return '已有评级查询正在进行'
+      const data = get(id)?.rating
+      if (!data?.configured) return '尚未配置 easyScholar'
+      if (!data.checked || data.stale) await query(id, {})
+      return errors.get(id) || (get(id)?.rating?.metrics?.length ? '' : '暂无评级，请核对发表来源')
+    },
     visibility(show: boolean) { visible = show; auto() },
     select(id: string) {
       if (id !== selected) {

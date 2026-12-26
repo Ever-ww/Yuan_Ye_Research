@@ -38,6 +38,7 @@ test('小记创建须确认，MCP 默认连接，自动化按选择保存，标�
   }
   let mcpState = 'disconnected', mcpHint, mcpChecks = 0, failMcp = false, noteRunning = true
   let holdMcp
+  let idle = false, paused = false
   let model = 'demo', frames = 0, available = true, pendingDisconnect = false
   const models = () => [{ id: model, label: model, efforts: [{ id: 'low', label: 'Low' }] }]
   page.on('pageerror', error => errors.push(error.message))
@@ -55,6 +56,11 @@ test('小记创建须确认，MCP 默认连接，自动化按选择保存，标�
     // Opening settings from Agent runs its read-only command diagnostics.
     if (req.method() === 'POST' && url.href === origin + '/api/orca/diagnostics') {
       return json({ desktop: { installed: true }, profile: 'local-default', agents: [] })
+    }
+    if (idle && req.method() === 'POST' && url.href === origin + '/api/yy/services/note') {
+      assert.deepEqual(req.postDataJSON(), { action: 'start' })
+      idle = false
+      return json({ state: 'running', address: '127.0.0.1:6772' })
     }
     if (req.method() === 'POST' && url.origin === origin && url.pathname.startsWith('/api/note/agent/')) {
       if (req.headers()['x-yy-action'] !== '1') errors.push('missing same-origin guard')
@@ -105,6 +111,7 @@ test('小记创建须确认，MCP 默认连接，自动化按选择保存，标�
       }
       if (url.pathname === '/api/skills/library/bot-bindings' && url.searchParams.get('bot') === 'note')
         return json({ items: [{ name: 'extra-shared', version: 'a'.repeat(64), available: true }] })
+      if (url.pathname === '/api/yy/services/note' && idle) return json({ state: 'idle' })
       if (url.pathname === '/api/yy/services/note') return json(noteRunning
         ? { state: 'running', address: '127.0.0.1:6772' } : { state: 'stopped' })
       if (['/api/yy/services/read', '/api/yy/services/write', '/api/yy/services/skills'].includes(url.pathname))
@@ -124,6 +131,8 @@ test('小记创建须确认，MCP 默认连接，自动化按选择保存，标�
         mcpChecks++
         return json({ state: mcpState, hint: mcpHint })
       }
+      if (url.pathname === '/api/note/agent/catalog' && paused)
+        return json({ state: 'unavailable', hint: '小记已暂停', models: [] })
       if (url.pathname === '/api/note/agent/catalog') return json({
         purpose: '笔记助手', pendingDisconnect,
         state: !available ? 'unavailable' : creates.length ? 'ready' : 'missing',
@@ -169,6 +178,9 @@ test('小记创建须确认，MCP 默认连接，自动化按选择保存，标�
   const create = chat.getByRole('button', { name: '创建小记', exact: true })
   const form = page.getByRole('dialog', { name: '创建小记', exact: true })
   const formButton = name => form.getByRole('button', { name, exact: true })
+  const noteShortcut = section => page.locator('#app').evaluate((app, section) => {
+    app.dispatchEvent(new CustomEvent('yy:open-settings', { bubbles: true, detail: { id: 'note', section } }))
+  }, section)
   await page.goto(link)
   await input.waitFor()
   assert.equal(await mode('Note').getAttribute('aria-current'), 'page')
@@ -189,6 +201,29 @@ test('小记创建须确认，MCP 默认连接，自动化按选择保存，标�
   await formButton('取消').click()
   await form.waitFor({ state: 'hidden' })
   assert.equal(creates.length, 0)
+  // Read requests the same form through the shell. Opening or cancelling it
+  // cannot grant a pairing, change the active plugin, or submit a new Bot.
+  paused = true
+  await noteShortcut('create-xiaoji')
+  await dialog.getByText('小记已暂停', { exact: true }).waitFor()
+  assert.equal(await form.count(), 0)
+  assert.equal(await button('创建小记').isVisible(), false)
+  await button('关闭设置').click()
+  paused = false
+  idle = true
+  await noteShortcut('create-xiaoji')
+  await form.waitFor()
+  assert.equal(idle, false)
+  assert.equal(await form.getByLabel('Bot 名称').inputValue(), '小记')
+  await formButton('取消').click()
+  await form.waitFor({ state: 'hidden' })
+  await button('重新检测').click()
+  await dialog.getByText('未创建', { exact: true }).waitFor()
+  assert.equal(await form.count(), 0)
+  assert.equal(creates.length, 0)
+  assert.equal(disconnects.length, 0)
+  await button('关闭设置').click()
+  assert.equal(await input.inputValue(), '保留小记草稿')
   await settings.click()
   assert.equal(await selector.locator('option:checked').textContent(), 'Note')
   await dialog.getByText('Orca · 小记', { exact: true }).waitFor()
@@ -199,7 +234,7 @@ test('小记创建须确认，MCP 默认连接，自动化按选择保存，标�
   assert.equal(await headerMcp.isVisible(), false)
   assert.equal(automationChecks, 0)
   await button('小记自动化').click()
-  await auto.getByText(/创建后默认订阅 Read 新论文，不会处理此前导入的论文/).waitFor()
+  await auto.getByText(/创建后默认订阅 Read 新论文。若需整理此前导入的论文，请在 Read 文献库开启自动补全/).waitFor()
   assert.equal(await papers.getAttribute('aria-checked'), 'false')
   for (const control of [papers, diary, time, action('保存')]) assert.ok(await control.isDisabled())
   assert.equal(await auto.getByText(/\/日记/).count(), 0)
@@ -394,6 +429,17 @@ test('小记创建须确认，MCP 默认连接，自动化按选择保存，标�
   await button('关闭设置').click()
   await page.getByRole('button', { name: '展开小记' }).waitFor()
   await mode('Agent').click()
+  // If the previously missing Bot is already present, do not open a duplicate form.
+  await noteShortcut('create-xiaoji')
+  await dialog.getByText(/updated-model/).waitFor()
+  await dialog.getByText(/小记已就绪。关闭设置后/).waitFor()
+  assert.equal(await form.count(), 0)
+  await button('关闭设置').click()
+  await noteShortcut('xiaoji-automation')
+  await papers.waitFor()
+  await action('取消').click()
+  await button('关闭设置').click()
+  assert.equal(await mode('Agent').getAttribute('aria-current'), 'page')
   await settings.click()
   await selector.selectOption({ label: 'Note' })
   await dialog.getByText(/updated-model/).waitFor()

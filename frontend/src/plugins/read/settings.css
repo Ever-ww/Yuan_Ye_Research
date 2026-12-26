@@ -34,6 +34,10 @@
 .read-settings .rs-ready, .read-settings .rs-result[data-state="ok"] { color: var(--rs-success); }
 .read-settings .rs-ready::before { background: currentColor; }
 .read-settings form { padding: 2px 6px 16px 30px; }
+.read-settings .rs-scholar { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.read-settings .rs-scholar .rs-result:empty { display: none; }
+.read-settings .rs-scholar .rs-result:not(:empty) { margin-top: 0; }
+.read-settings .rs-scholar > button { justify-self: start; }
 .read-settings fieldset {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -87,7 +91,6 @@
   margin: 0;
   cursor: pointer;
 }
-.read-settings .rs-list-metrics { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-block: 6px; }
 .read-settings .rs-automatic input[type=checkbox] {
   margin: 0;
   width: 16px;

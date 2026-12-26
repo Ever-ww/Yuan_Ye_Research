@@ -29,7 +29,7 @@ type Automation = {
 const changes = new EventTarget()
 const botHints = {
   ready: '',
-  missing: '请先在 Note 设置中创建小记。创建后默认订阅 Read 新论文，不会处理此前导入的论文。',
+  missing: '请先在 Note 设置中创建小记。创建后默认订阅 Read 新论文。若需整理此前导入的论文，请在 Read 文献库开启自动补全。',
   unavailable: '小记暂不可用，设置已保留。恢复连接后会继续处理订阅期间导入的论文。',
   conflict: '本机有多个同名小记。请在 Orca 中核对，只保留一个名为「小记」的 Bot，再重新检测。',
 }
@@ -172,7 +172,7 @@ export function automationView(dialog: HTMLElement) {
     '<button type="button" data-cancel>取消</button><button type="button" data-save>保存</button></footer>'
 }
 
-function openAutomation(parent: AbortSignal) {
+export function openAutomation(parent: AbortSignal) {
   const controller = new AbortController()
   const signal = controller.signal
   const dialog = document.createElement('dialog')

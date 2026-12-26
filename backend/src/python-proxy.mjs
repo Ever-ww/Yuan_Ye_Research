@@ -147,6 +147,39 @@ function reply(response, code, data) {
 
 const fail = (response, code, detail) => reply(response, code, { detail })
 
+// Keep worker credentials and paper data on loopback even when Node's
+// environment proxy is enabled. No redirects or browser-supplied destinations.
+export function workerJSON(port, path, { body, headers, timeout = 10000, discard = false } = {}) {
+  const data = body === undefined ? undefined : JSON.stringify(body)
+  const outgoing = { ...traceHeaders(), ...headers }
+  if (data) Object.assign(outgoing, { 'content-type':'application/json', 'content-length':Buffer.byteLength(data) })
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({
+      hostname: '127.0.0.1', port, path, agent: false, method: data ? 'POST' : 'GET',
+      headers: outgoing, signal: AbortSignal.timeout(timeout),
+    }, response => {
+      response.on('error', reject)
+      const status = response.statusCode
+      if (status < 200 || status >= 300) {
+        response.resume()
+        return reject(Object.assign(Error('本机服务请求失败。'), { status }))
+      }
+      if (discard) {
+        response.resume()
+        return resolve()
+      }
+      let result = ''
+      response.setEncoding('utf8')
+      response.on('data', chunk => { result += chunk })
+      response.on('end', () => {
+        try { resolve(JSON.parse(result)) } catch { reject(Error('本机服务响应无效。')) }
+      })
+    })
+    request.on('error', reject)
+    request.end(data)
+  })
+}
+
 // This route is outside the browser's /api/<name>/ prefix. Never proxy the
 // control header or let the browser supply a process, port, token or URL.
 function inspectWorker({ port, token, name }, confirmLive) {

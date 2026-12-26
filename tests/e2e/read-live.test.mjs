@@ -57,6 +57,8 @@ test('小译仅经确认连接实时译文，跨论文共享状态，连续预�
           if (req.url === '/read/xiaoshi' && req.method === 'GET') return json({ state: 'missing', hint: '' })
           if (/^\/read\/items\/(One|Two)\/annotations$/.test(req.url) && req.method === 'GET') return json([])
           if (req.url === '/read/items') return json(files)
+          if (req.url === '/read/auto-summary' && req.method === 'GET')
+            return json({ enabled: false, available: false, changed: false })
           if (req.url.startsWith('/note/read-notes/') && req.method === 'GET') return json({items:[]})
           if (req.url.startsWith('/read/items/')) {
             const id = req.url.split('/')[3]

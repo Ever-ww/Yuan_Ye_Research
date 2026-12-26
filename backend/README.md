@@ -8,15 +8,15 @@ YY 的本机 API 按能力放在 `backend/src/<能力名>/`。[workspace.mjs](sr
 
 ## 启动与入门
 
-Windows 用户可以从 GitHub 的 **Code → Download ZIP** 下载源码，解压后双击根目录的 [YY-Research.cmd](../YY-Research.cmd)。首次运行需要联网，启动器会自动准备 Node.js、uv、Python 和项目依赖并构建工作台。网络中断后可再次双击重试。请保留自动生成的 `.cache`、`.venv`、`.venv-note` 和 `node_modules` 目录。
+Windows 用户可以从 GitHub 的 **Code → Download ZIP** 下载源码，解压后双击根目录的 [YY-Research-Desktop.cmd](../YY-Research-Desktop.cmd) 打开桌面端。首次运行需要联网，启动器会自动准备 Electron、Node.js、uv、Python 和项目依赖并构建工作台。网络中断后可再次双击重试。请保留自动生成的 `.cache`、`.venv`、`.venv-note` 和 `node_modules` 目录。
 
-浏览器会打开 [YY](http://127.0.0.1:5173/)。使用期间请保留 YY-Research 启动窗口。再次双击会复用已经运行的 YY。
+也可双击 [YY-Research.cmd](../YY-Research.cmd) 在浏览器打开 [YY](http://127.0.0.1:5173/)，无需 Electron。先开桌面端或先开网页版都会复用同一个工作台。若先开网页版，请保留 YY-Research 启动窗口。
 
 **第一次使用**时可以点「开始体验」，也可以从欢迎页直接选 Agent、Read、Write、Note 或 Skills。想先了解各模块如何协作，可在「设置 → 入门指南」选择「体验完整科研流程」。这套演示使用预设内容，不调用模型。
 
 点 × 或按 Esc 暂停。进度保存在当前浏览器中，可从「设置 → 入门指南」继续、重看、选择进阶主题或关闭自动引导。「清理示例数据」仅关闭当前标签页的练习，不会删除下载的文件和真实资料。
 
-**关闭 YY-Research 启动窗口或在该窗口按 Ctrl+C 会退出工作台，并停止本次 YY 启动且身份核验通过的 Orca 后台。** 请先保存工作并等待任务完成。关闭或刷新网页不会停止服务。YY 会保留预先运行的服务和已经打开桌面窗口的 Orca。
+桌面窗口点 × 默认询问，可记住「收起到托盘」或「退出并停止后台」的选择。退出前请先保存工作并等待任务完成。若只使用网页版，关闭 YY-Research 启动窗口或在该窗口按 Ctrl+C 可退出工作台。关闭或刷新网页不会停止服务。
 
 ## 管理插件和后台
 
@@ -29,7 +29,7 @@ Windows 用户可以从 GitHub 的 **Code → Download ZIP** 下载源码，解�
 - **重启**　单独更新一个 Python 服务，保留当前项目和论文。正在编译、写作或传输文件时请等待任务结束。若有实时连接，确认后会撤销该服务的临时配对，恢复实时功能时需再点一次插头。
 - **Agent**　Orca 与论文工具共用。停用 Agent 时，若 Orca 由本次 YY 启动，可选择「仅隐藏」或「停用并停止」。结束 Orca 可能中断任务，请先保存工作。插件开关不会停止从外部接入的 Orca。
 
-首次从旧版升级时，请先保存工作，断开实时连接，退出旧版 YY 启动窗口，再双击新版的 `YY-Research.exe` 或 `YY-Research.cmd`。仅刷新网页无法更新正在运行的工作台主服务。
+升级时，请先保存工作、断开实时连接，从旧版桌面端退出 YY。若旧后台由网页版启动，请在原启动窗口按 Ctrl+C 停止，再双击新版的 `YY-Research.exe` 或 `YY-Research-Desktop.cmd`。仅刷新网页无法更新正在运行的工作台主服务。
 
 ## 本机管理接口
 
@@ -41,7 +41,9 @@ Windows 用户可以从 GitHub 的 **Code → Download ZIP** 下载源码，解�
 
 ## YY 退出时的清理
 
-关闭 YY 启动窗口或按 Ctrl+C 时，启动器停止接收请求，并调用本机服务的 `shutdown()`。浏览器不发送退出请求。关闭标签页或刷新页面不影响服务。启动器的第二次调用如果只是打开已有工作台，就不会接管该工作台的后台。
+无论当前工作台由哪个入口启动，桌面端都通过本机同一用户的私有 IPC 核对实例并请求退出。插件忙碌、有实时连接或无法确认状态时，退出前仍会提示。浏览器没有关闭工作台的 HTTP 接口，再次打开网页版只会连接已有服务。
+
+选择「退出并停止后台」后，启动器停止接收请求，调用本机服务的 `shutdown()`，停止当前工作台管理的全部后台。已连接的网页也会断开。YY 会保留独立运行的 Orca 和已打开桌面窗口的 Orca。
 
 Orca 后台的停止条件和异常退出处理见 [Agent 后台清理](src/orca/README.md#退出时的清理)。
 
@@ -115,7 +117,7 @@ Read、Write 和 Skills 使用同一个 Python 虚拟环境，Note 使用独立�
 
 ## 打包与验收
 
-**Windows x64 便携包** 包含默认桌面入口 `YY-Research.exe` 和浏览器入口 `YY-Research-Web.exe`。桌面端通过私有进程通道启动 [launch-yy.mjs](../scripts/launch-yy.mjs)，只负责本次启动的服务，沿用同一套插件、数据目录与卸载向导。详见[桌面版说明](../desktop/README.md)。
+**Windows x64 便携包** 包含默认桌面入口 `YY-Research.exe` 和浏览器入口 `YY-Research-Web.exe`。两种入口共用[工作台启动器](../scripts/launch-yy.mjs)、插件、数据目录与卸载向导。详见[桌面版说明](../desktop/README.md)。
 
 1. 在 Windows x64 上运行 `npm.cmd run package:windows`，在 `release/` 生成可运行目录、`YY-Research-Windows-x64.zip` 和 `SHA256SUMS.txt`。构建使用 Windows .NET Framework 的 C# 编译器，无需安装 Orca。可通过 `YY_PACKAGE_DIR` 指定独立输出目录。
 2. 在同一终端分别运行 `npm.cmd run test:desktop:package` 及 `npm.cmd run test:package`，使用同一份包检查双入口、各插件、重复启动、校验文件和卸载清单。

@@ -84,7 +84,7 @@ try {
   for (const [dir, files] of [
     ['', ['python-proxy.mjs', 'read-proxy.mjs', 'shared-skills.mjs', 'skill-paths.mjs',
       'skills-proxy.mjs', 'workspace.mjs', 'write-proxy.mjs']],
-    ['yy', ['diagnostics.mjs', 'installation.mjs', 'uninstall.mjs']],
+    ['yy', ['diagnostics.mjs', 'installation.mjs', 'uninstall.mjs', 'workspace-control.cjs']],
     ['orca', ['agent-cache.mjs', 'agent-diagnostics.mjs', 'agent-launch.mjs', 'agent-probe.mjs',
       'agent-registry.mjs', 'bot-creator.mjs', 'bot.cjs', 'orca-bot-options.cjs',
       'orca-commands.cjs', 'orca-images.cjs', 'orca-journal.cjs', 'orca-live-text.cjs', 'orca-live.cjs',
@@ -119,8 +119,9 @@ try {
   writeFileSync(join(folder, '使用说明.txt'), '\uFEFF' + [
     'Windows 10/11。使用前请阅读 COPYRIGHT.md 和 THIRD_PARTY.md，其中包含微软运行时条款和第三方许可索引。',
     ...(desktop ? [
-      '完整解压后双击 YY-Research.exe 启动桌面版。关闭窗口会收起到系统托盘，单击托盘图标可恢复窗口。',
-      '保存工作并等待任务完成后，按 Ctrl+Q 或右键托盘图标选择「退出 YY」。退出时只停止本次启动的工作台，复用的工作台会继续运行。',
+      '完整解压后双击 YY-Research.exe 启动桌面版。点 × 可选择退出或收起到托盘，也可勾选「记住我的选择」。右键托盘图标，在「关闭窗口时」中更改。',
+      '桌面端退出会停止当前 YY 工作台及托管的后台，包括先从 Web 入口启动的工作台。连接的网页也会断开。',
+      '检测到任务、实时连接或无法确认状态时，自动退出前会再次询问。请先保存工作，按 Ctrl+Q 或右键托盘图标选择「退出 YY」。',
       '如需单独使用浏览器版，可双击 YY-Research-Web.exe。使用期间保留启动窗口，关闭启动窗口或按 Ctrl+C 退出浏览器版后台。',
       '桌面版与浏览器共用科研资料，分别保存界面偏好和配对状态。卸载会保留 %LOCALAPPDATA%\\YY-Research\\Desktop 中的桌面浏览数据。',
       'Electron 和 Chromium 的许可声明见同目录的 LICENSE 和 LICENSES.chromium.html。',

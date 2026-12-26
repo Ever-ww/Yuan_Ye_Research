@@ -42,6 +42,7 @@ test('文献库与项目库保持相同的标题、列表、导航和详情布�
       if (path === '/api/read/providers') return json([{id:'google',name:'Google 翻译',models:[],kind:'engine'}])
       if (path === '/api/read/xiaoshi') return json({state:'ready',agent:'codex',model:'example',revision:'test'})
       if (path === '/api/read/items') return json([folder,{...item,kind:'pdf',name:item.name+'.pdf',size:10000}])
+      if (path === '/api/read/auto-summary') return json({enabled:false,available:false,changed:false})
       if (path === '/api/write/projects') return json([{...item,kind:'project',main:'main.tex'}])
     }
     errors.push(req.method()+' '+path)

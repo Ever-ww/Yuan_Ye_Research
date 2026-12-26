@@ -67,6 +67,7 @@ test('小释页边标记按 PDF 文字层识别双栏、跨栏标题与单栏，
       if (path === '/api/read/xiaoshi') return json({ state: 'missing', hint: '未创建' })
       if (path === '/api/read/xiaoshi/live') return json({ connected: false })
       if (path === '/api/read/items') return json([item])
+      if (path === '/api/read/auto-summary') return json({ enabled: false, available: false, changed: false })
       if (path === '/api/read/items/sample/pdf') return route.fulfill({ contentType: 'application/pdf', body: mixed })
       if (path === '/api/read/items/sample/annotations') return json(groups)
       if (path === '/api/note/read-notes/sample') return json({items:[]})

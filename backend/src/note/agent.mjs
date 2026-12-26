@@ -112,6 +112,14 @@ export function createNoteAgent({ data, getTransport = localOrca, python, getPor
         prompt: active?.prompt, status: active?.status, snapshot: active?.snapshot })
     }
     const operation = route.slice(base.length + 1)
+    if (operation === 'paper-status') {
+      if (req.method !== 'GET') return fail(405, '只支持查询小记状态。')
+      try {
+        const status = await getAutomation?.()?.paperStatus()
+        if (status) return json(res, 200, status)
+      } catch { /* Keep transport errors and Bot identity private. */ }
+      return fail(503, '无法检测小记，请检查 Note 和 Orca。')
+    }
     if (operation === 'automation' || operation === 'automation/activity') {
       const automation = getAutomation?.()
       if (!automation) return fail(503, '自动化未就绪，请检查 Note 笔记库与本地配置。')

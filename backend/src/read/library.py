@@ -51,6 +51,17 @@ CREATE TABLE IF NOT EXISTS paper_outbox (
     paper_id TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
     created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS paper_backfill (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    bot_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS paper_processing (
+    paper_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    inspected INTEGER NOT NULL DEFAULT 0,
+    note_state TEXT CHECK (note_state IN ('waiting','running','blocked','done')),
+    note_abstract TEXT,
+    manual_bot TEXT
+);
 CREATE TABLE IF NOT EXISTS paper_chats (
     paper_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     destination TEXT NOT NULL,
@@ -91,6 +102,10 @@ CREATE TABLE IF NOT EXISTS publication_ratings (
     venue_key TEXT PRIMARY KEY,
     metrics TEXT NOT NULL,
     checked TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS publication_metric_options (
+    metric_key TEXT PRIMARY KEY,
+    label TEXT NOT NULL
 );
 """
 
@@ -275,8 +290,8 @@ class Library:
                     with target.open("xb") as output:
                         created = True
                         shutil.copyfileobj(upload.file, output)
-                    # Import and event must commit together. Older papers, moves
-                    # and restores are not new uploads and never enter the outbox.
+                    # Only a new upload emits an import event. Older papers may
+                    # be submitted separately by manual request or opt-in backfill.
                     db.execute("INSERT INTO paper_outbox(paper_id, created) VALUES (?, ?)", (uid, timestamp))
                 return get(db, uid)
         except Exception:
