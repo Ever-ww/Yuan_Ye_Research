@@ -177,6 +177,7 @@ namespace YYRemoval
             if (chosen.Contains("settings")) {
                 Contents(Path.Combine(Data,@"Read\translation-settings"),@"\A[a-z0-9_-]+\.dat\z");
                 Erase(Path.Combine(Data,@"Read\translation.env"),null);
+                Erase(Path.Combine(Data,@"Read\easyscholar.dat"),null);
                 Erase(Path.Combine(Data,@"Skills\github.dat"),null);
             }
             if (chosen.Contains("skills")) Contents(Path.Combine(Data,@"Skills\library"));

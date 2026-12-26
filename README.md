@@ -26,6 +26,8 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 
 **科研技能广场**　打开 Skills 即可搜索[公共科研技能索引](https://github.com/Ever-ww/Yuan_Ye_Research_Skills)，无需部署采集器或填写个人 Token。想了解目录如何更新，可查看[收录规则](https://github.com/Ever-ww/Yuan_Ye_Research_Skills#收录规则)和[最近采集记录](https://github.com/Ever-ww/Yuan_Ye_Research_Skills/actions/workflows/sync.yml)。
 
+**期刊评级**　在「设置 → Read → 文献库 → easyScholar · 期刊评级」中[申请 API Key](https://www.easyscholar.cc/console/user/open)，粘贴 SecretKey，测试连接并保存。选中文献即可在详情中查询分区、影响因子和会议评级。自动查询默认关闭。详见[查询与缓存](backend/src/read/README.md#期刊评级)。
+
 **论文编译**　Write 优先使用已安装的 LaTeX。Windows 上若没有编译器，可在初稿或微调模式的 PDF 预览区点击「一键安装 TinyTeX」，或点「编译」按提示安装并继续。便携包不内置 TeX，首次下载需要联网，请预留 2 GB 空间。详见[编译与选区](backend/src/write/README.md#编译与选区)。
 
 使用智能体时，在 Agent 页面按提示安装并连接 Orca。YY 对照 Orca v1.4.305 注册了 47 项 Agent，每次启动后台时自动查找其中适用于 Windows 的程序并复用已验证的路径。可在「设置 → Agent」展开完整清单。详见[Agent 启动与路径](backend/src/orca/README.md#agent-启动与路径)。
@@ -69,6 +71,7 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 | --- | --- |
 | 智能体 | [Codex](https://github.com/openai/codex) 和 [Gemini CLI](https://github.com/google-gemini/gemini-cli) 等由本机 Orca 调用。YY 检测运行环境，用户选择可用的智能体和模型 |
 | 划词翻译 | [LibreTranslate](https://github.com/LibreTranslate/LibreTranslate) 和 [Ollama](https://github.com/ollama/ollama) 通过 HTTP 接入，需自行准备服务和模型。其他翻译服务见[配置入口](frontend/src/plugins/read/provider-guides.ts) |
+| 期刊评级 | Read 使用个人密钥向 [easyScholar](https://www.easyscholar.cc/console/user/open) 查询期刊或会议评级。按 DOI 识别发表来源时调用 [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) |
 | 论文编译 | [LaTeX](https://www.latex-project.org/)、[TeX Live](https://tug.org/texlive/)、[TinyTeX](https://github.com/rstudio/tinytex-releases)、[MiKTeX](https://miktex.org/)、[Tectonic](https://github.com/tectonic-typesetting/tectonic)。Write 调用本机可用的 pdfLaTeX、XeLaTeX、LuaLaTeX 或 Tectonic |
 | 引文与定位 | [BibTeX](https://ctan.org/pkg/bibtex)、[Biber](https://ctan.org/pkg/biber)、[SyncTeX](https://github.com/jlaurens/synctex) 用于参考文献编译和源码与 PDF 双向定位 |
 | 模板与绘图 | [IEEEtran](https://ctan.org/pkg/ieeetran)、[changes](https://ctan.org/pkg/changes)、[PGF/TikZ](https://ctan.org/pkg/pgf)、[PGFPlots](https://ctan.org/pkg/pgfplots) 用于期刊模板、修订标记、绘图与编译验证。TinyTeX 的 IEEE 常用宏包见[安装脚本](scripts/setup-write-ieee.mjs) |
@@ -80,6 +83,7 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 
 | 场景 | 参考项目 | 参考范围 |
 | --- | --- | --- |
+| Read 期刊评级 | [Zotero Style](https://github.com/MuiseDestiny/zotero-style) 与[请求频率讨论](https://github.com/MuiseDestiny/zotero-style/issues/1446)、[Green Frog](https://github.com/redleafnew/zotero-updateifsE/issues/38)、[RankLens](https://github.com/xlnn/RankLens) | 发表来源识别、评级标签、查询限速与缓存 |
 | Read 翻译与文献库 | [PDF Reader Translate](https://github.com/klu6163-droid/pdf-reader-translate)、[PaperPilot Web](https://github.com/wyhao2333/paperpilot-web)、[Zotero PDF Translate](https://github.com/windingwind/zotero-pdf-translate) | 选段到 Python 的请求流程、文献库与多服务选择、译文侧栏交互 |
 | Read 阅读器与存储 | [EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer)、[Zotero Reader](https://github.com/zotero/reader)、[Zotero Web Library](https://github.com/zotero/web-library)、[Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) | 评估 PDF 选区、多文档界面、资料库和文档接口。最终阅读器使用 PDF.js |
 | Read 其他候选 | [Readest](https://github.com/readest/readest)、[Agentero](https://github.com/poco-ai/Agentero)、[paper-companion](https://github.com/zty142857/paper-companion)、[ReadPI](https://github.com/PiDesign-314/ReadPI)、[paper-hub](https://github.com/jomify/paper-hub) | 仅查阅公开项目介绍 |

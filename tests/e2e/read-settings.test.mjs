@@ -205,7 +205,9 @@ test('Read 配置跳转、密钥更新、外发授权、固定与清除、本机
     return link?.href.startsWith('https://') && link.target === '_blank' && link.rel.includes('noopener') &&
       !!(link.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING)
   }))
-  assert.deepEqual(links, Array(13).fill(true))
+  assert.deepEqual(links, Array(14).fill(true))
+  assert.equal(await settings.locator('[data-guide="read.easyscholar"] a').first().getAttribute('href'),
+    'https://www.easyscholar.cc/console/user/open')
   assert.equal(await key.getAttribute('type'), 'password')
   if (process.env.YY_TEST_SHOTS) await page.screenshot({ path: '.cache/read-settings-form.png' })
   const save = async value => {

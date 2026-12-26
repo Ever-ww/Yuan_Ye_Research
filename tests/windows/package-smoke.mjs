@@ -255,6 +255,28 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     assert.equal(await readSettings.locator('details[data-provider="orca"] :is(input, select)').count(), 0)
     assert.equal(await readSettings.locator('details[data-provider="baidu"] select[name="proxyMode"]').inputValue(), 'direct')
     assert.equal(await readSettings.locator('details[data-provider="google"] select[name="proxyMode"]').inputValue(), 'system')
+    // Exercise the packaged Python service and DPAPI in the disposable profile.
+    // Keep automatic lookup off and never send the fixture to easyScholar.
+    const scholar = readSettings.locator('[data-guide="read.easyscholar"]')
+    await scholar.locator('summary').click()
+    await scholar.getByText('未配置', { exact: true }).waitFor()
+    assert.equal(await scholar.getByRole('link', { name: '申请 API Key' }).getAttribute('href'),
+      'https://www.easyscholar.cc/console/user/open')
+    const fixture = 'yy-packaged-offline-test'
+    await scholar.locator('input[name="key"]').fill(fixture)
+    await scholar.getByRole('button', { name: '保存', exact: true }).click()
+    await scholar.getByText('已配置', { exact: true }).waitFor()
+    const ratingSettings = await fetch(origin + '/api/read/easyscholar/settings').then(r => r.json())
+    assert.equal(ratingSettings.configured, true)
+    assert.equal(ratingSettings.automatic, false)
+    assert.equal(JSON.stringify(ratingSettings).includes(fixture), false)
+    const credentials = join(env.YY_READ_DATA, 'easyscholar.dat')
+    assert.equal(readFileSync(credentials).includes(Buffer.from(fixture)), false)
+    await scholar.getByRole('button', { name: '清除配置' }).click()
+    await scholar.getByRole('button', { name: '确认清除' }).click()
+    await scholar.getByText('未配置', { exact: true }).waitFor()
+    assert.equal(existsSync(credentials), false)
+    t.diagnostic('Read easyScholar settings saved and cleared offline')
     await readSettings.getByRole('button', { name: '关闭设置' }).click()
     const read = page.getByRole('button', { name: 'Read', exact: true })
     await read.click()

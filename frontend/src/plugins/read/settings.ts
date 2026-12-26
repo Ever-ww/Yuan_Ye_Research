@@ -1,6 +1,7 @@
 import { ChevronRight, ExternalLink, Eye, EyeOff, createElement } from 'lucide'
 import { api, type Provider, type ProviderInput } from './api'
 import { botMode, configureXiaoshi } from './bot-settings'
+import { configureEasyScholar } from './easyscholar-settings'
 import { botDestination } from '../../shared/orca'
 import { botSkillList } from '../../shared/bot-skills'
 import { guides } from './provider-guides'
@@ -33,6 +34,22 @@ function guideLinks(entries: [string, string][]) {
     links.append(link)
   }
   return links
+}
+
+function secretField(row: HTMLDetailsElement, key: HTMLInputElement) {
+  key.autocomplete = 'new-password'
+  const reveal = button('', 'rs-reveal')
+  function mask(hidden: boolean) {
+    key.type = hidden ? 'password' : 'text'
+    reveal.title = (hidden ? '显示' : '隐藏') + '新输入的密钥'
+    reveal.setAttribute('aria-label', reveal.title)
+    reveal.replaceChildren(icon(hidden ? Eye : EyeOff))
+  }
+  mask(true)
+  reveal.onclick = () => mask(key.type !== 'password')
+  row.ontoggle = () => { if (!row.open) mask(true) }
+  key.parentElement!.append(reveal)
+  return () => mask(true)
 }
 
 function configuration(item: Provider, row: HTMLDetailsElement, signal: AbortSignal) {
@@ -184,18 +201,7 @@ function configuration(item: Provider, row: HTMLDetailsElement, signal: AbortSig
     }
     const needsKey = () => !optional && !(id === 'openai' && isLocal())
     if (key) {
-      key.autocomplete = 'new-password'
-      const reveal = button('', 'rs-reveal')
-      function mask(hidden: boolean) {
-        key!.type = hidden ? 'password' : 'text'
-        reveal.title = (hidden ? '显示' : '隐藏') + '新输入的密钥'
-        reveal.setAttribute('aria-label', reveal.title)
-        reveal.replaceChildren(icon(hidden ? Eye : EyeOff))
-      }
-      mask(true)
-      reveal.onclick = () => mask(key.type !== 'password')
-      row.ontoggle = () => { if (!row.open) mask(true) }
-      key.parentElement!.append(reveal)
+      const hide = secretField(row, key)
       const describe = () => {
         key.required = needsKey() && !reuseKey()
         key.placeholder = reuseKey() ? '密钥已保存，留空保留' : key.required ? '请输入 ' + guide.key : '选填'
@@ -204,7 +210,7 @@ function configuration(item: Provider, row: HTMLDetailsElement, signal: AbortSig
       url?.addEventListener('input', () => {
         // Don't send an unsaved key to a different endpoint by accident.
         key.value = ''
-        mask(true)
+        hide()
         describe()
       })
     }
@@ -314,36 +320,46 @@ export function mount(container: HTMLElement) {
   const lifetime = new AbortController()
   const root = node('section', '', 'read-settings')
   container.append(root)
+  root.append(node('p', '展开任一服务即可配置。密钥保存在本机，保存后无需重启。'))
+  function section(title: string) {
+    const group = node('section')
+    group.append(node('h3', title))
+    root.append(group)
+    return group
+  }
+  function entry(group: HTMLElement, id: string, name: string) {
+    const row = node('details')
+    if (id === 'easyscholar') row.dataset.guide = 'read.easyscholar'
+    else row.dataset.provider = id
+    const title = node('summary')
+    title.append(icon(ChevronRight), node('span', name), node('span', '', 'rs-state'))
+    row.append(title)
+    row.addEventListener('toggle', () => {
+      if (row.open) row.scrollIntoView({ block: 'nearest' })
+    })
+    group.append(row)
+    if (id === container.dataset.section) {
+      row.open = true
+      title.focus({ preventScroll: true })
+      row.scrollIntoView({ block: 'start' })
+    }
+    return row
+  }
+
+  // The library settings work independently of model and translation provider detection.
+  const scholar = entry(section('文献库'), 'easyscholar', 'easyScholar · 期刊评级')
+  const links = guideLinks([['申请 API Key', 'https://www.easyscholar.cc/console/user/open']])
+  configureEasyScholar(scholar, links, lifetime.signal, secretField)
   async function load() {
-    const message = node('p', '正在读取 Read 设置…')
+    const message = node('p', '正在读取助手和翻译设置…')
     message.setAttribute('role', 'status')
-    root.replaceChildren(message)
+    root.append(message)
     try {
       const items = await api.providerSettings(lifetime.signal)
       if (lifetime.signal.aborted) return
-      root.replaceChildren(node('p', '展开任一服务即可配置。密钥保存在本机，保存后无需重启。'))
+      message.remove()
       if (items.some(item => !('proxyMode' in item))) {
         root.append(node('p', '当前 Read 后台版本较旧。请保存工作并重启 YY，启用各服务的代理设置。'))
-      }
-      let target: HTMLDetailsElement | undefined
-      function section(title: string) {
-        const group = node('section')
-        group.append(node('h3', title))
-        root.append(group)
-        return group
-      }
-      function entry(group: HTMLElement, id: string, name: string) {
-        const row = node('details')
-        row.dataset.provider = id
-        const title = node('summary')
-        title.append(icon(ChevronRight), node('span', name), node('span', '', 'rs-state'))
-        row.append(title)
-        row.addEventListener('toggle', () => {
-          if (row.open) row.scrollIntoView({ block: 'nearest' })
-        })
-        if (id === container.dataset.section) target = row
-        group.append(row)
-        return row
       }
       const bots = section('Orca 助手')
       configureXiaoshi(entry(bots, 'xiaoshi', 'Orca · 小释'), guideLinks(guides.orca.links), lifetime.signal)
@@ -352,17 +368,13 @@ export function mount(container: HTMLElement) {
         const group = item.id === 'orca' ? bots : groups[item.kind]
         configuration(item, entry(group, item.id, item.name), lifetime.signal)
       }
-      if (target) {
-        target.open = true
-        target.querySelector('summary')?.focus({ preventScroll: true })
-        target.scrollIntoView({ block: 'start' })
-      }
     } catch (error) {
       if (lifetime.signal.aborted) return
       message.textContent = (error as Error).message
       const retry = button('重试')
-      retry.onclick = () => { void load() }
-      root.replaceChildren(message, retry)
+      retry.onclick = () => { message.remove(); void load() }
+      message.append(' ', retry)
+      root.append(message)
     }
   }
   void load()

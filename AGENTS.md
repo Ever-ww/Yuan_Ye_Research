@@ -8,7 +8,7 @@ YY-Research 是面向科研的本地 Web 工作台，优先支持 Windows。用�
 - **桌面端** [Windows x64 便携包](desktop/README.md)默认用 `YY-Research.exe` 启动 Electron，同包的 `YY-Research-Web.exe` 为浏览器入口。桌面源码入口为 `YY-Research-Desktop.cmd`。复用 5173，通过私有 IPC 管理自己启动的后台。关窗收起到托盘。
 - **入门引导** 宿主统一展示欢迎页、科研流程和「设置 → 入门指南」。各插件通过清单的 `guide` 注册基础步骤和进阶主题，用稳定的 `data-guide` 标识操作目标。示例与用户记录隔离。
 - **Agent** 默认启用。已接入本机 Orca，支持检测、下载安装、无窗口启停、运行环境检查和一键配对。后台启动时按[注册表](backend/src/orca/agent-registry.mjs)并行检测 CLI、复用路径缓存，仅向 Orca 子进程注入 PATH。
-- **Read** 已支持本地文献库、PDF 多标签阅读、划词翻译、高亮、小释选段问答和选段笔记。选段笔记按论文 ID 保存到 Note 的 `个人笔记/Read个人笔记/`。确认删除时同步移除对应的 Markdown 选段块，保留文件和其他内容。
+- **Read** 已支持本地文献库、可选的 easyScholar 期刊评级、PDF 多标签阅读、划词翻译、高亮、小释选段问答和选段笔记。选段笔记按论文 ID 保存到 Note 的 `个人笔记/Read个人笔记/`。确认删除时同步移除对应的 Markdown 选段块，保留文件和其他内容。
 - **Write** 已接入独立 Python 服务，支持 LaTeX 多文件项目、小编原生 Orca 项目聊天与自主编译、磁盘同步和冲突合并、任务差异与撤销、反向差分版本、公式表格和选段翻译。设置与项目库共用本机技能库，各项目独立选择 Skills。
 - **Note** 基于 NoteDiscovery，支持科研笔记库和 Orca 原生「小记」Bot 支线对话、Read 论文摘要与 Wiki 整理。小记默认加载 `NoteDiscovery-markdown`，日记技能随每日总结启停。可单独连接只读 Note MCP，写入沿用 Orca 文件工具。笔记库无需登记为 Orca 项目。YY 分栏在 `frontend/src/plugins/note/`，独立笔记服务和编辑器在 `backend/src/note/`。Windows 源码启动器自动准备依赖，也可运行 `npm run setup:note`。
 - **小记自动化** 仅在检测到唯一可用的本机小记后，YY 才按偏好订阅 Read 新论文。每日总结开关联动 Orca 原生计划和小记专属的 `yy-agent-diary` 技能，关闭后禁止手动或定时读取聊天。

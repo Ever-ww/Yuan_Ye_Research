@@ -1,0 +1,150 @@
+"""Exercise the real opener and wire format without sending any requests."""
+
+from concurrent.futures import ThreadPoolExecutor
+from email.utils import formatdate
+from io import BytesIO
+import json
+from pathlib import Path
+import sys
+import time
+import unittest
+from unittest.mock import patch
+from urllib.error import URLError
+from urllib.parse import parse_qs, quote_plus, urlsplit
+from urllib.request import HTTPSHandler, ProxyHandler, build_opener
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "src"))
+from read import easyscholar as client  # noqa: E402
+
+
+SECRET = "fake-+&-token"
+VENUE = "期刊 A & B + C"
+
+
+def response(data=None, *, status=200, headers=None):
+    stream = BytesIO(data if isinstance(data, bytes) else json.dumps(data).encode())
+    stream.status = stream.code = status
+    stream.headers = headers or {}
+    return stream
+
+
+class EasyScholarClient(unittest.TestCase):
+    def setUp(self):
+        def replace(module, name, *args):
+            mocked = patch.object(module, name, *args)
+            self.addCleanup(mocked.stop)
+            return mocked.start()
+
+        replace(client, "_schedule", client._Schedule())
+        replace(client, "build_opener", lambda cls: build_opener(ProxyHandler({}), cls))
+        self.transport = replace(HTTPSHandler, "https_open")
+
+    def test_publication_name_only_and_official_fields_in_display_order(self):
+        self.transport.return_value = response({
+            "code": 200, "msg": "SUCCESS", "data": {
+                "officialRank": {
+                    "all": {"ccf": "A", "sciif": "8.90", "sciUp": "计算机科学2区",
+                            "sci": "Q1", "jci": 0, "private": "unknown"},
+                    "select": {"ccf": "A"},
+                },
+                "customRank": {
+                    "rankInfo": [{"uuid": "38581", "abbName": "CCF", "oneRankText": "A", "twoRankText": "B"}],
+                    "rank": ["38581&&&2", "38581&&&2", "missing&&&1", "broken", 2, "38581&&&100"],
+                },
+            },
+        })
+        with self.assertNoLogs(level="INFO"):
+            tags = client.lookup(SECRET, VENUE)
+        self.transport.assert_called_once()
+        request, = self.transport.call_args.args
+        url = urlsplit(request.full_url)
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual((url.scheme, url.netloc, url.path), ("https", "www.easyscholar.cc", "/open/getPublicationRank"))
+        self.assertEqual(parse_qs(url.query), {"secretKey": [SECRET], "publicationName": [VENUE]})
+        self.assertEqual(request.timeout, 10)
+        self.assertTrue(self.transport.return_value.closed)
+        self.assertEqual(tags, [
+            {"key": "sci", "label": "JCR", "value": "Q1"},
+            {"key": "sciif", "label": "IF", "value": "8.90"},
+            {"key": "ccf", "label": "CCF", "value": "A"},
+            {"key": "sciUp", "label": "中科院升级版", "value": "计算机科学2区"},
+            {"key": "jci", "label": "JCI", "value": "0"},
+            {"key": "custom:1", "label": "自定义 · CCF", "value": "B"},
+        ])
+
+    def test_empty_match_partial_results_and_no_echo(self):
+        for data in (None, {}, {"officialRank": None}, {"officialRank": {"all": {}}},
+                     {"customRank": {"rankInfo": [], "rank": []}}):
+            self.assertEqual(client._parse({"code": 200, "data": data}, SECRET), [])
+        data = {"officialRank": {"select": {
+            "sci": " Q2 ", "sciif": SECRET, "sciUp": quote_plus(SECRET), "sciBase": "a" * 81,
+            "cssci": "<b>untrusted</b>", "ccf": False, "jci": {"secret": SECRET}, "eii": ["EI"],
+        }}}
+        self.assertEqual(client._parse({"code": "200", "data": data}, SECRET),
+                         [{"key": "sci", "label": "JCR", "value": "Q2"}])
+
+    def test_no_redirects_even_to_another_https_endpoint(self):
+        self.transport.return_value = response(status=302, headers={"Location": "https://example.org/"})
+        with self.assertRaises(client.EasyScholarError):
+            client.lookup(SECRET, VENUE)
+        self.transport.assert_called_once()
+        self.assertTrue(self.transport.return_value.closed)
+
+    def test_bad_input_is_not_sent(self):
+        for secret, venue in (("", VENUE), (SECRET, "  ")):
+            with self.assertRaises(client.EasyScholarError):
+                client.lookup(secret, venue)
+        self.transport.assert_not_called()
+
+    def test_protocol_and_transport_failures_do_not_expose_secrets(self):
+        for result, message in [
+            (response({"code": 400, "msg": f"invalid secretKey {SECRET}"}), "权限"),
+            (response(status=401), "权限"),
+            (response(status=403), "权限"),
+            (response(status=504), "超时"),
+            (response(status=500), "失败"),
+            (response({"code": 200, "data": {"officialRank": {"all": [SECRET]}}}), "格式"),
+            (response({"code": 200}), "格式"),
+            (response(b"not json"), "格式"),
+            (response(b"x" * (client._MAX_BYTES + 1)), "过大"),
+            (URLError(TimeoutError(SECRET)), "超时"),
+            (URLError(SECRET), "网络"),
+            (OSError(SECRET), "网络"),
+        ]:
+            with self.subTest(message=message), patch.object(client, "_schedule", client._Schedule()):
+                self.transport.side_effect = [result]
+                with self.assertRaisesRegex(client.EasyScholarError, message) as error:
+                    client.lookup(SECRET, VENUE)
+                self.assertNotIn(SECRET, str(error.exception))
+                self.assertNotIn(VENUE, str(error.exception))
+
+    def test_retry_after_applies_to_other_publications_without_waiting(self):
+        for status, header in ((429, "9"), (503, formatdate(109, usegmt=True)), (200, "9")):
+            with patch.object(client, "_schedule", client._Schedule()), patch.object(client, "time") as clock:
+                clock.time.return_value = 100
+                clock.monotonic.return_value = 10
+                self.transport.side_effect = [
+                    response({"code": 429}, status=status, headers={"Retry-After": header}),
+                    response({"code": 200, "data": None}),
+                ]
+                with self.assertRaisesRegex(client.EasyScholarError, "频繁"):
+                    client.lookup(SECRET, VENUE)
+                clock.monotonic.return_value = 18
+                with self.assertRaisesRegex(client.EasyScholarError, "频繁"):
+                    client.lookup(SECRET, "Other")
+                clock.monotonic.return_value = 19
+                self.assertEqual(client.lookup(SECRET, "Other"), [])
+                clock.sleep.assert_not_called()
+
+    def test_threads_share_the_two_per_second_limit(self):
+        starts = []
+
+        def send(_request):
+            starts.append(time.monotonic())
+            return response({"code": 200, "data": {}})
+
+        self.transport.side_effect = send
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            self.assertEqual(list(pool.map(lambda n: client.lookup(SECRET, f"Journal {n}"), range(3))), [[], [], []])
+        self.assertEqual(len(starts), 3)
+        self.assertGreaterEqual(starts[2] - starts[0], 1.0)

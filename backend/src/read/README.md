@@ -15,6 +15,17 @@
 - **复制与高亮**　选中 PDF 文字并停留 250 毫秒，点击「复制」或「高亮」。高亮旁的下拉箭头可选黄、绿、蓝、粉、紫、橙六色，下一次高亮沿用最近选择。点击已有高亮可换色或取消。标注保存在本机文献库，原 PDF 不变。扫描件需要已有文字层。
 - **高亮管理**　点书签旁的荧光笔，或打开「目录 → 高亮」。可按颜色筛选、搜索原文、复制或移除标注。点击色点旁的页码可换色，点击摘录跳到所在位置。取消高亮会保留对应问答。
 
+## 期刊评级
+
+1. 打开「设置 → Read → 文献库 → easyScholar · 期刊评级」，点击[申请 API Key](https://www.easyscholar.cc/console/user/open)。登录后复制开放接口的 SecretKey，粘贴到密钥框。「测试连接」只查询 Nature，需点击「保存」才能保留配置。
+2. 在文献库单击一篇 PDF，在右侧「期刊评级」点击「查询评级」。留空会在本机检查 PDF 元数据和首页，再用 DOI 向 Crossref 查询发表来源。也可填写 DOI，或直接输入期刊、会议名称跳过 Crossref。无法确认来源时请手动填写。点铅笔更正，清空后提交会重新识别 PDF。
+3. 默认手动查询。启用「自动查询期刊评级」后，导入论文或查看文献详情时按需请求，不批量回扫整个文献库。评级查询向 easyScholar 发送密钥和刊名或会议名，识别来源仅向 Crossref 发送 DOI。两者均不接收 PDF。外部请求受账号权限和额度限制。
+4. 列表和网格按设置显示最多三个可用标签。详情保留所有已解析指标，自定义评级单独标明。可按来源、DOI 和指标搜索，按分区筛选或按 IF 降序排列。日期表示查询时间，不能用来推断分区年份。
+
+密钥和偏好保存在 Read 数据目录的 `easyscholar.dat`。Windows 使用当前用户的 DPAPI，其他平台使用仅当前用户可读写的本地文件。设置接口不回传密钥。SQLite 的 `paper_publications` 按论文保存 DOI 和发表来源，`publication_ratings` 按规范化刊名或会议名共用结果。有评级时缓存 30 天，空结果缓存 1 天。手动刷新跳过缓存，失败时保留已有评级。
+
+「清除缓存」保留密钥和偏好。「清除配置」移除本机密钥和评级缓存并关闭自动查询。更换密钥时也会清空旧账号的评级缓存。以上操作都保留 PDF、DOI 和发表来源。若要使已发放的密钥失效，请在 easyScholar 账号侧处理。
+
 ## 选段笔记
 
 在 PDF 中选中文字，点 **记笔记**。输入想法后点 **保存笔记**，也可以按 Ctrl+Enter。点页边的笔记图标可展开、编辑或收起。打开目录中的「笔记」可查看本篇列表、刷新或跳回原文。收起气泡会保留草稿，关闭或刷新 PDF 标签前请保存。
@@ -68,7 +79,7 @@ Note 初始化时会建立 `个人笔记/Read个人笔记/`。同篇论文的不
 
 ## 数据与备份
 
-Windows 默认数据目录为 `%LOCALAPPDATA%\YY-Research\Read`。关闭 YY 后一起备份 `library.sqlite3` 和 `files/`。设置保存在 `translation-settings/`，Windows 使用当前用户的系统加密。旧版 `translation.env` 仍然有效，清除界面配置后会恢复对应的旧设置。请单独保管这两项。退出 YY 会停止本次启动的 Read 后端。
+Windows 默认数据目录为 `%LOCALAPPDATA%\YY-Research\Read`。关闭 YY 后一起备份 `library.sqlite3` 和 `files/`。翻译设置保存在 `translation-settings/`，期刊评级配置保存在 `easyscholar.dat`，Windows 使用当前用户的系统加密。旧版 `translation.env` 仍然有效，清除界面配置后会恢复对应的旧设置。请单独保管这些配置，换电脑时重新填写密钥。退出 YY 会停止本次启动的 Read 后端。
 
 ## Read 接口
 
@@ -78,7 +89,12 @@ Windows 默认数据目录为 `%LOCALAPPDATA%\YY-Research\Read`。关闭 YY 后�
 
 | 路由 | 用途 |
 | --- | --- |
-| `GET /api/read/items` | 取得当前索引，包括稳定 ID、目录关系、收藏、回收状态、最近阅读和书签 |
+| `GET /api/read/items` | 取得当前索引，包括稳定 ID、目录关系、收藏、回收状态、最近阅读和书签。未删除的 PDF 可附带 `rating` 本地信息，读取索引不触发外部查询 |
+| `GET /api/read/easyscholar/settings` | 返回 `revision`、`configured`、`automatic`、`hiddenMetrics` 和 `cacheCount`。以下评级 POST 均需带当前 `revision`，版本过期时返回 409 |
+| `POST /api/read/easyscholar/test` | 用可选的 `key` 或已保存密钥查询 Nature，不写入配置和缓存 |
+| `POST /api/read/easyscholar/save` | 保存 `automatic`、可选的 `key` 和 `hiddenMetrics`。已配置时省略密钥可保留原值 |
+| `POST /api/read/easyscholar/clear-cache`、`POST /api/read/easyscholar/clear` | 分别清除缓存、清除配置和缓存 |
+| `POST /api/read/items/{id}/rating` | 手动传 `publication` 或 `doi`，省略时优先复用已存来源。`refresh: true` 强制刷新。`automatic: true` 要求已开启自动查询且不可指定其他选项 |
 | `POST /api/read/folders` | 以 `{name,parentId}` 创建文件夹，根目录的 parentId 使用 null |
 | `POST /api/read/files?parentId=…` | multipart 的 file 字段存一份 PDF，根目录省略参数 |
 | `PATCH /api/read/items/{id}` | 可改 name、parentId、favorite、bookmarks 或设置 recent 为 true。删除和恢复单独传 deleted |

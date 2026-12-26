@@ -5,6 +5,8 @@ import {
   createElement,
 } from 'lucide'
 import { api, type Item } from './api'
+import { badges, createRatingPanel } from './rating-panel'
+import { impact, metricName, updateRatingFilter, type Rating } from './ratings'
 import { thumbnail } from './reader'
 import './library.css'
 
@@ -157,7 +159,11 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   const gridButton = button('网格视图', LayoutGrid, () => switchView(true), 'rl-icon')
   const views = element('div', 'rl-views')
   views.append(listButton, gridButton)
-  tools.append(uploadButton, folderButton, removeButton, restoreButton, views)
+  const filter = element('select', 'rl-rating-filter')
+  filter.setAttribute('aria-label', '按期刊评级筛选或排序')
+  filter.onchange = () => { listing.scrollTop = 0; render() }
+  const ratings = createRatingPanel(signal, get, publishRating, refresh)
+  tools.append(uploadButton, folderButton, removeButton, restoreButton, filter, views)
   const headings = element('div', 'rl-headings')
   for (const title of ['文献名称', '大小', '修改时间']) headings.append(element('span', '', title))
   main.append(header, tools, message, headings, listing, empty, footer)
@@ -169,6 +175,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     directory = id
     selection = null
     search.value = ''
+    filter.value = ''
     for (const folder of ancestors(get(id))) expanded.add(folder.id)
     root.classList.remove('rl-show-nav', 'rl-show-details')
     listing.scrollTop = 0
@@ -225,6 +232,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
 
   function matchingItems() {
     const query = search.value.trim().toLowerCase()
+    const mode = filter.value
     const result = items.filter(item => {
       if (location === 'trash') {
         if (!item.deleted || parent(item)?.deleted) return false
@@ -232,12 +240,42 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
       if (location === 'recent' && !item.recent) return false
       if (location === 'favorite' && !item.favorite) return false
       if (location === 'all' && item.parentId !== directory) {
-        if (!query || directory && !ancestors(parent(item)).some(entry => entry.id === directory)) return false
+        if ((!query && !mode) || directory && !ancestors(parent(item)).some(entry => entry.id === directory)) return false
       }
-      return !query || [item.name, item.title, item.author].some(field => field?.toLowerCase().includes(query))
+      const { metrics = [], publication, doi } = item.rating ?? {}
+      if (mode && item.kind !== 'pdf') return false
+      if (mode === 'rated' && !metrics.length || mode === 'missing' && metrics.length) return false
+      if (mode && !['impact', 'rated', 'missing'].includes(mode) && !metrics.some(m => metricName(m) === mode)) return false
+      return !query || [item.name, item.title, item.author, publication, doi, ...metrics.map(metricName)]
+        .some(field => field?.toLowerCase().includes(query))
     })
-    if (location === 'recent') result.sort((a, b) => Date.parse(b.recent!) - Date.parse(a.recent!))
+    if (mode === 'impact') result.sort((a, b) => impact(b.rating) - impact(a.rating))
+    else if (location === 'recent') result.sort((a, b) => Date.parse(b.recent!) - Date.parse(a.recent!))
     return result
+  }
+
+  function publishRating(id: string, data: Rating) {
+    const venueKey = (name?: string) => name?.normalize('NFKC').toLowerCase()
+    for (const item of items) {
+      if (item.deleted || item.kind !== 'pdf') continue
+      if (item.id === id) item.rating = data
+      else if (item.rating?.publication && venueKey(item.rating.publication) === venueKey(data.publication)) {
+        Object.assign(item.rating, { metrics: data.metrics, checked: data.checked, stale: false })
+      } else continue
+      // Preserve focus and the double-click target while a background request finishes.
+      const caption = listing.querySelector(`[data-id="${CSS.escape(item.id)}"] .rl-caption`)
+      caption?.querySelector('.rl-badges')?.remove()
+      if (data.metrics?.length) caption?.append(badges(data, true))
+    }
+    updateFilters()
+    if (filter.value || search.value.trim()) render()
+    else if (selection && selection !== id && get(selection)?.rating?.publication === data.publication) ratings.select(selection)
+  }
+
+  function updateFilters() {
+    const all = items.flatMap(item => !item.deleted && item.rating?.configured ? [item.rating] : [])
+    updateRatingFilter(filter, all)
+    filter.hidden = !all.length || location === 'trash'
   }
 
   function activate(item: Item) {
@@ -271,7 +309,10 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     row.setAttribute('aria-selected', String(item.id === selection))
     row.title = [...ancestors(parent(item)).map(folder => folder.name), item.name].join(' / ')
     const name = element('span', `rl-name rl-${item.kind}`)
-    name.append(icon(item.kind === 'pdf' ? FileText : Folder), element('span', '', item.name))
+    const caption = element('span', 'rl-caption')
+    caption.append(element('span', '', item.name))
+    if (item.rating?.metrics?.length) caption.append(badges(item.rating, true))
+    name.append(icon(item.kind === 'pdf' ? FileText : Folder), caption)
     if (item.favorite) name.append(icon(Star))
     const more = element('span', 'rl-more')
     more.title = '更多操作'
@@ -320,6 +361,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   function render() {
     if (directory && (!get(directory) || get(directory)?.deleted)) directory = null
     renderNavigation()
+    updateFilters()
     const shown = matchingItems()
     headings.hidden = grid || !shown.length
     if (!shown.some(item => item.id === selection)) selection = null
@@ -327,11 +369,11 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     listing.hidden = shown.length === 0
     empty.hidden = !listing.hidden
     if (!empty.hidden) {
-      const title = unavailable ? '文献库暂时不可用' : !loaded ? '正在打开文献库…' : search.value.trim() ? '没有匹配的文献' :
+      const title = unavailable ? '文献库暂时不可用' : !loaded ? '正在打开文献库…' : search.value.trim() || filter.value ? '没有匹配的文献' :
         location === 'trash' ? '回收站为空' : location === 'favorite' ? '还没有收藏' :
         location === 'recent' ? '还没有阅读记录' : directory ? '这个文件夹是空的' : '还没有文献'
       empty.replaceChildren(icon(location === 'trash' ? Trash2 : FolderOpen), element('strong', '', title))
-      if (loaded && location === 'all' && !search.value.trim()) {
+      if (loaded && location === 'all' && !search.value.trim() && !filter.value) {
         empty.append(element('span', '', '拖入 PDF 或点击「上传文件」添加文献'))
       }
     }
@@ -369,6 +411,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   }
   const detailsObserver = new IntersectionObserver(([entry]) => {
     detailsVisible = entry.isIntersecting
+    ratings.visibility(detailsVisible)
     watchMetadata()
   })
   detailsObserver.observe(info)
@@ -378,6 +421,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
   function displayDetails() {
     const item = get(selection)
     info.hidden = collapsed || listing.hidden
+    ratings.select(!info.hidden && item?.kind === 'pdf' && !item.deleted ? item.id : '')
     watchMetadata()
     showDetails.hidden = !item
     if (info.hidden || item?.deleted || item?.id !== cover?.id) {
@@ -425,7 +469,9 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
       field('年份', item.year)
       field('页数', item.pages ? `${item.pages} 页` : null)
       field('大小', size(item.size))
-      body.append(summary, element('h3', '', '摘要'), element('p', 'rl-abstract', item.abstract || '暂无'))
+      body.append(summary)
+      if (!item.deleted) body.append(ratings.section)
+      body.append(element('h3', '', '摘要'), element('p', 'rl-abstract', item.abstract || '暂无'))
     } else {
       body.append(icon(Folder), element('h2', '', item.name))
       const count = children.get(item.id)?.filter(child => child.deleted === item.deleted).length ?? 0
@@ -614,6 +660,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     if (!files.length || busy || !loaded || location === 'trash') return
     const target = directory
     const errors: string[] = []
+    const imported: string[] = []
     void mutate(async () => {
       for (const [index, file] of files.entries()) {
         if (signal.aborted) return
@@ -621,9 +668,11 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
         try {
           if (file.size > 100 * 1024 ** 2) throw new Error('单个文件不能超过 100 MiB')
           const item = await api.upload(file, target, signal)
+          imported.push(item.id)
           if (directory === target && location !== 'trash') {
             location = 'all'
             search.value = ''
+            filter.value = ''
             selection = item.id
           }
         } catch (error) { errors.push(`${file.name} · ${(error as Error).message}`) }
@@ -631,6 +680,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
     }).then(() => {
       if (signal.aborted) return
       if (errors.length) notify(errors.join('；'))
+      void ratings.schedule(imported)
       if (errors.length < files.length) root.dispatchEvent(new CustomEvent('read:imported', {bubbles:true}))
     })
   }

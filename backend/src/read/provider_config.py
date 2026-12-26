@@ -216,6 +216,26 @@ def _protect(data: bytes, encrypt: bool) -> bytes:
         ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(dst.data))
 
 
+def read_settings(path: Path) -> dict:
+    data = json.loads(_protect(path.read_bytes(), False))
+    if not isinstance(data, dict):
+        raise ValueError("Invalid settings")
+    return data
+
+
+def write_settings(path: Path, record: dict):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    encoded = _protect(json.dumps(record).encode(), True)
+    # Owner-only on POSIX. No plaintext temporary file on Windows.
+    fd, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 class ProviderStore:
     """One atomic file per service. Clearing an override restores the launch environment."""
 
@@ -234,7 +254,7 @@ class ProviderStore:
             # Orca owns the destination. Leave older Read overrides untouched on disk.
             return self.defaults[uid]
         try:
-            data = json.loads(_protect(path.read_bytes(), False))
+            data = read_settings(path)
             if data["id"] != uid:
                 raise ValueError()
             # Previous releases wrote an unused agent field for every service.
@@ -258,16 +278,7 @@ class ProviderStore:
         fields = dict(url=provider.root, appId=provider.app_id, region=provider.region,
                       key=provider.key, models=provider.models)
         record = dict(id=provider.id, revision=provider.revision, fields=fields, proxyMode=provider.proxy_override)
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        encoded = _protect(json.dumps(record).encode(), True)
-        # mkstemp uses owner-only permissions on POSIX. No plaintext temporary file on Windows.
-        fd, name = tempfile.mkstemp(dir=self.directory)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(encoded)
-            os.replace(name, path)
-        finally:
-            Path(name).unlink(missing_ok=True)
+        write_settings(path, record)
 
     def clear(self, uid, revision):
         if uid == "orca":

@@ -21,6 +21,7 @@ from yy.service_lifecycle import ServiceLifecycle
 from .annotations import AnnotationStore, Ask, DeleteAnswers, Highlight, ResetChat
 from .library import Library
 from .paper_events import paper_routes
+from .ratings import rating_routes
 from .orca_translate import Xiaoshi, Xiaoyi
 from .provider_config import ProviderStore, Settings, configure, providers
 from .translation import Selection, discover, guarded, translate
@@ -130,6 +131,7 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.add_middleware(ServiceLifecycle, owners=(xiaoyi, xiaoshi))
     app.include_router(paper_routes(library))
+    app.include_router(rating_routes(library))
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
@@ -150,10 +152,6 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
     async def unavailable(request, exc):
         log_event("read", "storage.error", level="error", status=503, error=exc)
         return JSONResponse({"detail": "无法读写本机文献库，请检查磁盘与目录权限。"}, status_code=503)
-
-    @app.get("/api/read/items")
-    def items():
-        return library.items()
 
     @app.post("/api/read/folders", status_code=201)
     def new_folder(body: Folder):

@@ -1,4 +1,5 @@
 import type { ProviderSummary } from '../../shared/translation'
+import type { Rating } from './ratings'
 import { ProviderCatalog } from './provider-catalog'
 
 export interface Item {
@@ -17,6 +18,7 @@ export interface Item {
   pages: number | null
   abstract: string | null
   bookmarks: number[]
+  rating?: Rating
 }
 
 export interface Provider extends ProviderSummary {

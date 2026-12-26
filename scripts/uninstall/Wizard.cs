@@ -113,7 +113,7 @@ namespace YYRemoval
                 Option("yyTinyTeX","卸载由 YY 安装的 TinyTeX").Enabled=false;
                 Option("tinytex","仅查看 TinyTeX 系统或官方卸载指引（手动处理）");
                 Heading("本机配置");
-                Option("settings","删除翻译配置、密钥、GitHub Token 和技能广场偏好");
+                Option("settings","删除翻译和期刊评级配置、密钥、GitHub Token 和技能广场偏好");
                 Option("skills","删除共享 Skills 库，保留已复制到项目中的文件");
                 Heading("科研资料 · 删除后无法恢复",true);
                 Option("read","Read 文献、PDF、书签、标注和问答");

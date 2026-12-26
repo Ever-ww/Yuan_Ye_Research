@@ -81,6 +81,17 @@ CREATE TABLE IF NOT EXISTS paper_answers (
     FOREIGN KEY (paper_id, anchor_id) REFERENCES paper_annotations(paper_id, id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS answers_by_anchor ON paper_answers(paper_id, anchor_id);
+CREATE TABLE IF NOT EXISTS paper_publications (
+    paper_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    doi TEXT NOT NULL,
+    publication TEXT NOT NULL,
+    venue_key TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS publication_ratings (
+    venue_key TEXT PRIMARY KEY,
+    metrics TEXT NOT NULL,
+    checked TEXT NOT NULL
+);
 """
 
 # Independent deletions remain in the trash when their parent is restored.

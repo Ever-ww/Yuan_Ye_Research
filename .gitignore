@@ -32,6 +32,7 @@ __pycache__/
 !.env.example
 translation.env
 translation-settings/
+easyscholar.dat
 
 # Note — Python builds and local environments
 /backend/src/note/**/*$py.class
