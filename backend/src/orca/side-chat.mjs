@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url)
 const { runtime, submit, confirmChat, configureChat } = require('./bot.cjs')
 const { PromptCards } = require('./orca-prompts.cjs')
 const { observeProject } = require('./project-observer.cjs')
+const { readHistory } = require('./orca-journal.cjs')
 const { reconcileSwitch, submitSwitch } = require('./orca-switch.cjs')
 const { sessionCommands } = require('./orca-commands.cjs')
 
@@ -231,8 +232,7 @@ async function turn(name, transport, data, conversation, prompt, job) {
   }, checkpoint) : {
     emit() { send({ type: 'status', text: name + '正在处理…' }) },
     open(receipt, text) {
-      cards.open(receipt, text, async () => (await channel.call('agentSession.history',
-        { sessionId: id, direction: 'tail', limit: 100 })).page)
+      cards.open(receipt, text, async () => (await readHistory(channel.call, id, 100)).page)
     },
     blocked: (reason, page) => cards.observe(reason, page),
     close() { cards.closed = true },

@@ -2,23 +2,25 @@
 
 # Yuan_Ye_Research · YY 科研工作台<br><sub>人生不止眼前的苟且，还有草原和田野！！！</sub>
 
-YY 是在 Windows 本机运行的科研工作台。在浏览器中读论文、写 LaTeX、整理笔记和查找科研技能。文献、项目和笔记默认保存在这台电脑上。
+YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏览器中读论文、写 LaTeX、整理笔记和查找科研技能。文献、项目和笔记默认保存在这台电脑上。
 
 ## 快速开始
 
-**[下载 Windows x64 便携包](https://github.com/Ever-ww/Yuan_Ye_Research/releases/latest/download/YY-Research-Windows-x64.zip)**　·　[发布记录与校验文件](https://github.com/Ever-ww/Yuan_Ye_Research/releases/latest)
+**[下载 Windows x64 桌面版 ZIP](https://github.com/Ever-ww/Yuan_Ye_Research/releases/latest/download/YY-Research-Windows-x64.zip)**　·　[发布记录与校验文件](https://github.com/Ever-ww/Yuan_Ye_Research/releases/latest)
 
-1. 将 ZIP 完整解压到可写文件夹，保留 `app` 目录。
-2. 双击 **`YY-Research.exe`**，浏览器会打开 [YY 工作台](http://127.0.0.1:5173/)。无需安装 Node.js、Python、uv 或 Git。
+1. 将 ZIP 完整解压到新的可写文件夹，保留同目录的所有文件。升级前请先保存工作并退出旧版 YY。
+2. 双击 **`YY-Research.exe`** 打开桌面工作台。无需安装 Node.js、Python、uv 或 Git。
 3. 从「设置 → 入门指南 → 体验完整科研流程」开始。演示使用预设内容，无需账号或 API Key。
 
-使用期间请保留启动窗口。退出前先保存工作并等待任务结束，再关闭启动窗口。遇到问题可查阅[排查日志](backend/LOGGING.md)。
+点 × 收起到系统托盘，单击托盘图标恢复。保存工作并等待任务完成后，按 `Ctrl+Q` 退出。首次使用 Agent 请在桌面窗口内点击「连接本机 Orca」。[桌面版说明](desktop/README.md) · [排查日志](backend/LOGGING.md)
+
+**浏览器入口**　同一个 ZIP 内的 `YY-Research-Web.exe` 可单独打开 [网页工作台](http://127.0.0.1:5173/)。使用期间保留启动窗口。桌面与网页共用本机科研资料，分别保存配对和界面偏好。
 
 便携包暂未签名。如需校验，请在 PowerShell 运行 `Get-FileHash .\YY-Research-Windows-x64.zip`，将结果与发布页的 `SHA256SUMS.txt` 比对。
 
 **卸载与清理**　保存工作并结束任务后，在 **设置 → 存储与卸载** 打开本机向导。也可以退出 YY 后双击便携包的 `Uninstall.exe`。默认保留论文、笔记、共享 Skills、用户配置、Orca 和 TinyTeX。需要移除 Write 安装的工具链时，单独勾选「卸载由 YY 安装的 TinyTeX」。没有可核实的安装记录时，请查看手动卸载指引。若使用了小记每日总结，建议在 Orca 在线时从设置进入，核对是否一并移除计划和运行记录。详见[清理范围与备份](backend/README.md#存储与卸载)。
 
-**从源码启动**　[下载源码 ZIP](https://github.com/Ever-ww/Yuan_Ye_Research/archive/refs/heads/main.zip)，解压后双击 [`YY-Research.cmd`](YY-Research.cmd)。首次启动会联网准备运行环境和依赖，网络中断后可再次双击重试。退出后可双击 [`Uninstall-YY.cmd`](Uninstall-YY.cmd) 清理本机数据，保留源码和开发环境。[开发、打包与后台管理](backend/README.md)
+**从源码启动**　[下载源码 ZIP](https://github.com/Ever-ww/Yuan_Ye_Research/archive/refs/heads/main.zip)，解压后双击 [`YY-Research-Desktop.cmd`](YY-Research-Desktop.cmd) 打开桌面版，或用 [`YY-Research.cmd`](YY-Research.cmd) 打开网页版。首次启动会联网准备运行环境和依赖，网络中断后可再次双击重试。退出后可双击 [`Uninstall-YY.cmd`](Uninstall-YY.cmd) 清理本机数据，保留源码和开发环境。[开发、打包与后台管理](backend/README.md)
 
 **模块指南**　[Agent](backend/src/orca/README.md) · [Read](backend/src/read/README.md) · [Write](backend/src/write/README.md) · [Note](backend/src/note/README.md) · [Skills](backend/src/skills/README.md)
 
@@ -55,6 +57,7 @@ YY 是在 Windows 本机运行的科研工作台。在浏览器中读论文、�
 | 数据与网络 | [SQLite](https://sqlite.org/)、[HTTPX](https://www.python-httpx.org/)、[tzdata](https://pypi.org/project/tzdata/) | 文献与项目索引、翻译和 GitHub 请求、时区数据 |
 | Note 独立环境 | [Python-Markdown](https://python-markdown.github.io/)、[PyYAML](https://pyyaml.org/)、[aiofiles](https://pypi.org/project/aiofiles/)、[cryptography](https://cryptography.io/)、[bcrypt](https://pypi.org/project/bcrypt/)、[ItsDangerous](https://itsdangerous.palletsprojects.com/)、[SlowAPI](https://pypi.org/project/slowapi/)、[Colorama](https://pypi.org/project/colorama/) | NoteDiscovery 声明的文本、文件、认证、限流与控制台依赖。具体功能按本机配置启用 |
 | 宿主、构建与测试 | [Node.js](https://nodejs.org/)、[npm CLI](https://github.com/npm/cli)、[TypeScript](https://github.com/microsoft/TypeScript)、[Vite](https://github.com/vitejs/vite)、[sirv](https://github.com/lukeed/sirv)、[Playwright](https://github.com/microsoft/playwright) | 运行工作台、安装前端依赖、类型检查、构建、提供静态文件和浏览器测试 |
+| Windows 桌面版 | [Electron](https://github.com/electron/electron)、[resedit](https://github.com/jet2jet/resedit-js)、[pe-library](https://github.com/jet2jet/pe-library-js) | 桌面窗口、托盘与打包时的程序图标和版本信息 |
 | 安装与打包 | [curl](https://curl.se/)、[uv](https://github.com/astral-sh/uv)、[pip](https://github.com/pypa/pip)、[PyInstaller](https://pyinstaller.org/) | 按需下载 Orca、准备 Python 环境、制作 Windows 便携包 |
 
 </details>

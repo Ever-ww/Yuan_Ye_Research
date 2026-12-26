@@ -29,8 +29,10 @@ Note 初始化时会建立 `个人笔记/Read个人笔记/`。同篇论文的不
 
 ## 问一问小释
 
-- **创建小释**　启动本机 Orca 后台，划词后点「创建小释」直接进入表单。名称固定为「小释」，身份已预填，可调整智能体、模型、推理强度和权限。点击「创建」查看授权说明，确认「连接并创建」后才会申请一次独立的 Orca 本机配对，权限包括运行命令。YY 仅用它创建小释并尝试立即撤销。可能替换未使用的链接，首次对话可能计费。也可用已连接浏览器和[表单助手](../../../extensions/xiaoyi-form/README.md)选择「使用原生表单」。检测到唯一可用的小释后返回原选段。
+- **创建小释**　启动本机 Orca 后台，划词后点「创建小释」直接进入表单。名称固定为「小释」，身份已预填，可调整智能体、模型、推理强度和权限。点击「创建」查看授权说明，确认「连接并创建」后才会申请一次独立的 Orca 本机配对，权限包括运行命令。YY 仅用它创建小释并尝试立即撤销。可能替换未使用的链接，首次对话可能计费。也可用已连接浏览器和[表单助手](../../../extensions/xiaoshi-form/README.md)选择「使用原生表单」。检测到唯一可用的小释后返回原选段。
 - **问一问小释**　点击入口输入问题，Enter 发送，Shift+Enter 换行。每篇论文复用相应的小释聊天，追问各占一页。点击回答上方的「重新生成」会再次发送本页问题和原选段，另加一页，保留之前的回答和输入框草稿。每次发送都可能产生模型费用。
+- **重新获取已有回答**　问答失败后，先点此项。YY 只查这篇论文上一次尚未核实的回执，并核对原提问和完整回答。不会另开聊天或重发。选段、问题或上下文已变更，或无法确认原回答时，会保留失败提示。「重试」会重新提问，可能产生费用。
+- **重置当前论文会话**　若原聊天已被删除或无法核实，可在失败提示下选择重置并确认。YY 仅解除当前论文与当前小释的会话关联，下次发送才会新建。保留 Orca 聊天、论文标注、已保存的问答和草稿，不影响小译及其他论文。重置后无法再从这里取回原会话未确认的回答。
 - **论文上下文**　提问时，小释会收到选段、问题、页码、题名、文件名和本机文献库里的 PDF 路径。小释可按 Orca 现有权限使用只读工具查阅该 PDF，相关信息可能进入模型服务和 Orca 记录。小译不接收论文路径。
 - **放大阅读**　小释开始回答后，点「收起」左侧的「放大」，即可在页面中央阅读、翻页和追问。点击弹窗外侧、按 Esc 或点「还原」回到原气泡，保留当前问答和追问草稿。点「收起」会直接折叠为论文旁的问答标记。
 - **调整气泡**　拖动四边或四角调整大小。收起后再打开会保留当前论文标签内的大小，双击边缘可恢复默认。点右上角的垃圾桶图标展开删除菜单，可选本条或本组全部，确认后删除本地记录。保留高亮和 Orca 聊天。
@@ -51,8 +53,8 @@ Note 初始化时会建立 `个人笔记/Read个人笔记/`。同篇论文的不
 ### 小译
 
 - **Orca · 小译**　启动本机 Orca 后台，Read 自动使用本机「小译」Bot 的智能体和模型。尚未创建该 Bot 时，YY 内置小译使用 Orca 的默认智能体和模型。
-- **更换翻译模型**　在 Orca 左侧右键「小译」→「Bot 设置…」→「智能体」更换模型，权限选「请求批准」，推理强度选 Low。回到「设置 → Read → Orca · 小译」点「重新检测」即可查看。Read 不再单独保存智能体或模型选择。翻译目标变化后会保留选段，等你重新确认再发送。
-- **创建原生小译**　在论文右侧选择「大语言模型 → Orca · 小译」。当前使用内置小译时，点击「创建 Bot」，在内嵌的 Orca 里创建本机「小译」。在「智能体」中点击模型，权限选「请求批准」，推理强度选 Low。可复制名称和身份，或加载[可选填表扩展](../../../extensions/xiaoyi-form/README.md)自动预填和预选。由你检查后点「创建」。检测成功自动返回原论文，切换到新 Bot 前的发送授权随之失效。中途点「返回 Read」可以继续用内置小译。
+- **更换翻译模型**　在 Orca 左侧右键「小译」→「Bot 设置…」→「智能体」选择支持 Low 的模型，权限选「请求批准」。回到「设置 → Read → Orca · 小译」点「重新检测」。内置和原生小译的 YY 翻译会话均固定为 Low，无法确认时暂停发送。翻译目标变化后会保留选段，等你重新确认再发送。
+- **创建原生小译**　在论文右侧选择「大语言模型 → Orca · 小译」。当前使用内置小译时，点击「创建 Bot」。YY 表单只列出支持 Low 和「请求批准」的组合，两项均已锁定。核对模型和身份后点「创建」，同意临时授权后点「连接并创建」。首次对话可能计费。检测成功自动返回原论文，切换到新 Bot 前的发送授权随之失效。取消创建可以继续用内置小译。
 - **一篇论文一个聊天**　同一篇文献使用同一小译、Agent 和模型时，重开、改名、切换翻译方向或重启 YY 都会沿用原支线。新标签仍需单独确认发送。切换 Bot、Agent 或模型时隔离对话，切回后可继续原聊天。小译每轮只收到翻译要求和原文。旧版没有保存对应关系，升级后首次翻译会建立关联，已有支线保持原样。
 - 第一次使用内置小译翻译时，YY 在 `%LOCALAPPDATA%\YY-Research\小译` 创建专用 Orca 文件夹工作区。请勿在该文件夹放入其他资料。Orca 保留聊天记录。发现重名或对话被改动时暂停发送。
 
@@ -83,7 +85,8 @@ Windows 默认数据目录为 `%LOCALAPPDATA%\YY-Research\Read`。关闭 YY 后�
 | `GET /api/read/items/{id}/pdf` | 返回 PDF，支持 Range |
 | `GET /api/read/items/{id}/annotations` | 查询当前文献的高亮和已完成问答，按选段分组 |
 | `POST /api/read/items/{id}/annotations/highlight` | 传 `{anchor,highlighted,color?}`，可选 yellow、green、blue、pink、purple、orange。省略时沿用已有颜色，新标注默认黄色。返回更新后选段或 null，取消高亮保留问答 |
-| `POST /api/read/items/{id}/annotations/ask` | 传 `{anchor,question,revision}`，NDJSON 返回新增正文 `{delta}`、最终 `{group}` 或失败帧 `{detail,status}`。空增量为心跳。重新生成也用该接口，按新轮次追加已完成的回答 |
+| `POST /api/read/items/{id}/annotations/ask` | 传 `{anchor,question,revision,recover?}`，NDJSON 返回新增正文 `{delta}`、最终 `{group}` 或失败帧 `{detail,status}`。空增量为心跳。仅当 `recover: true` 时只核对已有回执，失败不重发 |
+| `POST /api/read/items/{id}/annotations/reset-chat` | 传 `{revision,confirm:true}`，仅解除这篇论文的当前小释会话关联。处理问题期间返回 409。浏览器不能指定 Bot 或会话 ID |
 | `POST /api/read/items/{id}/annotations/delete` | 传 `{id,answerId}` 删除一条，省略 answerId 删除这组选段的问答，保留高亮 |
 | `GET /api/read/xiaoshi` | 后台检测小释，返回 state、hint、revision、agent、model、paperContext。paperContext 为 true 表示支持附带当前论文信息。显式刷新加 `?refresh=true` |
 | `GET /api/read/xiaoshi/options` | 只读查询本机智能体、已发布的模型目录、推理档位、权限模式和临时配对清理状态 |
@@ -101,6 +104,9 @@ Windows 默认数据目录为 `%LOCALAPPDATA%\YY-Research\Read`。关闭 YY 后�
 | `POST /api/read/translate` | 传 provider、revision、model、source、target 和 text，LLM 另传成对的 paperId 与 contextId。响应 `{text}`。最长 5000 个字符，通常 35 秒超时，Orca 为 65 秒 |
 | `POST /api/read/translate?stream=true` | 同样的请求体。LLM 返回 NDJSON，每行 `{delta}` 为新增译文，最终 `{text}` 为核对后的完整译文，`{detail,status}` 表示出错。普通引擎仍返回 JSON |
 | `POST /api/read/translation-context/close` | 传 paperId 和 contextId，释放 HTTP 模型的标签历史。幂等，保留论文关联的 Orca 聊天 |
+| `GET /api/read/xiaoyi/options` | 获取可创建小译的智能体、模型和待撤销状态。只读，不配对 |
+| `POST /api/read/xiaoyi/create` | 用户确认后传 `{confirm:true,purpose,agent,model}`。只创建本机小译，`effort` 固定为 `low`，`permissionMode` 固定为 `ask` |
+| `POST /api/read/xiaoyi/create/disconnect` | 传 `{confirm:true}`，重试撤销小译创建时的临时配对 |
 | `GET /api/read/orca/live` | 查询 Read 进程中的小译实时配对状态。仅返回 `connected` 与可选的 `pendingDisconnect`，不发起配对 |
 | `POST /api/read/orca/live` | 仅接受 `{"connect":true}` 或 `{"connect":false}`。由用户确认连接或主动断开，不能传入目标地址、设备、会话或密钥 |
 
@@ -132,9 +138,9 @@ HTTP 服务可在 `discover`、`test` 和 `save` 中传 `proxyMode`。`direct` �
 
 `POST /api/read/providers/orca/save` 传 `{revision}` 或 `{}` 重新检测。传入 `agent` 或 `models` 会被拒绝。旧版 Read 的 Orca 偏好文件留在原处，不再读取。翻译请求中的 `model` 仅用于核对目标。发送前若检测到目标变化或聊天使用了与指定模型不一致的模型，Read 暂停发送。`test` 发送固定例文。测试可用 `YY_READ_ORCA_DISABLED=1` 禁止真实检测。
 
-[小释直接表单](../../../frontend/src/plugins/read/bot-setup.ts)仅在确认后请求独立的临时本机配对。服务重新检查同名 Bot、智能体及所选参数。专用连接发送一次固定的 `bots.create`，完成后尝试立即撤销。结果不明时先复查，不自动重发。与浏览器、实时翻译和实时问答的配对独立。
+[小译与小释的直接表单](../../../frontend/src/shared/bot-creation.ts)仅在确认后请求独立的临时本机配对。服务重新检查同名 Bot、智能体及所选参数。专用连接发送一次固定的 `bots.create`，完成后尝试立即撤销。结果不明时先复查，不自动重发。与浏览器、实时翻译和实时问答的配对独立。
 
-[原生创建窗口](../../../frontend/src/plugins/read/bot-setup.ts)用于小译及用户主动选择的原生小释表单。跨窗口消息只用于可选的表单辅助，不作为创建凭据。由用户在 Orca 中确认。`POST /api/read/providers/orca/save` 传 `{}` 请求实时检测小译，不写配置。
+[原生创建窗口](../../../frontend/src/plugins/read/bot-setup.ts)仅用于用户主动选择的原生小释表单。跨窗口消息只用于可选的表单辅助，不作为创建凭据。由用户在 Orca 中确认。`POST /api/read/providers/orca/save` 传 `{}` 请求实时检测小译，不写配置。
 
 [本机聊天适配](orca-bot.cjs)使用 Orca 的运行时客户端。仅在收到翻译或测试请求后建立聊天，优先使用本机唯一可用的「小译」Bot，否则使用内置小译的专用目录。`agent.send` 只发送一行中文翻译要求、空行及原文。连续选择同一段时用结构化会话回执验证本轮回复，聊天里不附加编号或身份说明。
 

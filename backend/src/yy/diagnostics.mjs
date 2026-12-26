@@ -37,7 +37,7 @@ const reasons = new Set(('EADDRINUSE EACCES EPIPE ENOENT EPERM ECONNREFUSED ECON
 const segments = new Set(('api yy services health uninstall orca status diagnostics desktop pair switch-and-pair download install start stop restart ' +
   'read write skills note agent create send commands answer options mcp new disconnect catalog automation activity steer ' +
   'read-notes review sessions session files folders items annotations ask delete highlight metadata pdf live providers ' +
-  'clear discover save test settings translate translation-context close xiaoshi projects assistant conversations ' +
+  'clear discover save test settings translate translation-context close xiaoshi xiaoyi reset-chat projects assistant conversations ' +
   'build compile diff export file history import messages preview recovery sync previous finish recover recover-previous ' +
   'respond copy purge keep retry restore synctex upload sample sample.zip compilers search find replace citations ' +
   'bot-bindings bot-skills directory library binding cache cancel check github manage members previews remove reuse').split(' '))

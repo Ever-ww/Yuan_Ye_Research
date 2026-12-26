@@ -98,6 +98,7 @@ function sampleAnnotations(): ReadSample['annotations'] {
       groups.set(id, changed)
       return changed
     },
+    async resetChat() { throw new Error('示例论文没有关联小释会话。') },
     async ask(anchor, question) {
       const existing = group(anchor)
       const answer = existing.answers.length

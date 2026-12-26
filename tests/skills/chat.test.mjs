@@ -6,6 +6,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chatFixture } from './chat-fixture.mjs'
+import { historyFaults, shortenFirstTool } from '../integration/shortened-tool.mjs'
 
 async function events(response) {
   assert.equal(response.status,200)
@@ -240,6 +241,25 @@ test('普通模式只返回最终回复；分支和回溯保留原支线，不�
   assert.equal((await f.post('rewind',{index:1},session)).status,400)
   assert.equal((await events(await f.post('send',send,session))).at(-1).type,'done')
   assert.equal(f.turns[2].id,f.turns[0].id)
+})
+
+test('小技首轮工具被截短仍能在原支线续问，拒收截短回答和其他会话的历史', async t => {
+  for (const fault of historyFaults) {
+    const f = await chatFixture(t)
+    shortenFirstTool(f.handlers, fault)
+    const {session} = await f.state()
+    const run = async instruction => (await events(await f.post('send', {...send, instruction}, session))).at(-1)
+    const first = await run('搜索科研绘图')
+    if (fault) assert.equal(first.type, 'error', fault)
+    else {
+      assert.equal(first.type, 'done')
+      assert.match(first.text, /TikZ/)
+      assert.equal((await run('查看依赖')).type, 'done')
+      assert.equal(f.turns[0].id, f.turns[1].id)
+    }
+    assert.equal(f.calls.filter(m => m === 'bots.session.start').length, 1)
+    assert.equal(f.turns.length, fault ? 1 : 2)
+  }
 })
 
 test('小技实时工具与审批仅属于本轮，断线查看不重发，拒绝使用旧操作号',async t => {

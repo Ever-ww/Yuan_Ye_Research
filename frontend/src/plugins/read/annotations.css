@@ -168,7 +168,13 @@
 .yy-pdf-reader .rq-field .rq-send:hover { background: var(--selected-ink); }
 .rq-issue { margin-top: 8px; color: var(--secondary); font-size: 12px; line-height: 1.5; }
 .rq-compose .rt-live-feedback { margin-top: 8px; }
-.rq-scroll .rq-retry { font-size: inherit; color: var(--focus); height: 24px; }
+.rq-failure { margin-top: 6px; }
+.rq-failure > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.rq-failure button { font-size: 13px; }
+.rq-failure .rq-recover { color: var(--focus); background: var(--selected); }
+.rq-failure .rq-reset { margin-left: auto; color: var(--secondary); }
+.rq-failure small { display: block; margin-top: 4px; color: var(--secondary); }
+.rq-reset-confirm { margin-top: 6px; background: var(--sidebar); border-radius: 8px; }
 @container (max-width: 430px) {
   .rq-card header { padding: 6px; gap: 0; }
   .rq-card header strong { gap: 3px; font-size: 14px; }

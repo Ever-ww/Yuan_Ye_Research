@@ -17,16 +17,18 @@ interface BotCreation {
   description: string
   icon: IconNode
   identity: string
-  manualLabel: string
+  // Some roles only accept an explicit model with a fixed effort and permission.
+  fixed?: { effort: Choice; permission: string; unavailable: string; preferredModel?: string }
+  manualLabel?: string
   manualTitle?: string
-  check(): Promise<BotStatus>
+  check(signal: AbortSignal): Promise<BotStatus>
   request<T>(path: '/options' | '/create' | '/create/disconnect', signal: AbortSignal, body?: object): Promise<T>
-  manual(purpose: string, signal: AbortSignal): Promise<boolean>
+  manual?(purpose: string, signal: AbortSignal): Promise<boolean>
 }
 
 export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: BotCreation): Promise<boolean> {
   if (parent.aborted) return Promise.resolve(false)
-  const { name, workspace, identity } = bot
+  const { name, workspace, identity, fixed } = bot
   const life = new AbortController()
   const { signal } = life
   const dialog = document.createElement('dialog')
@@ -80,8 +82,16 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
   back.title = '返回 ' + workspace
   back.setAttribute('aria-label', back.title)
   back.append(icon(X))
-  native.textContent = bot.manualLabel
-  native.title = bot.manualTitle ?? bot.manualLabel
+  native.textContent = bot.manualLabel ?? ''
+  native.title = bot.manualTitle ?? native.textContent
+  if (fixed) {
+    effort.add(new Option(fixed.effort.label, fixed.effort.id))
+    permission.add(new Option(permissions[fixed.permission] ?? fixed.permission, fixed.permission))
+    for (const field of [effort, permission]) {
+      field.title = '由 ' + workspace + ' 固定，无法更改'
+      field.classList.add('rs-fixed')
+    }
+  }
   get<HTMLInputElement>('.rs-profile input').value = name
   get('.rs-profile small').textContent = workspace + ' · ' + bot.description
   get('.rs-review strong').textContent = '允许 YY 临时连接本机 Orca 并创建' + name + '？'
@@ -99,6 +109,7 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
   let copyTimer = 0, timer = 0, deadline = Date.now() + 180000
   const selected = () => catalog?.agents.find(a => a.id === agent.value)
   const currentModel = () => selected()?.models.find(m => m.id === model.value)
+  const isCustom = () => !fixed && model.value === custom
   const warning = '临时配对未能撤销，请重试或在 Orca 的「共享此电脑」中撤销。'
   const unknown = '未能确认创建结果，请先重新检测，并在 Orca 中核对' + name + '和配对状态。'
   const say = (text: string, error = false) => {
@@ -110,21 +121,21 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
     const frozen = busy || reviewing || submitted || found
     agent.disabled = frozen || !catalog?.agents.length
     model.disabled = frozen || !selected()
-    permission.disabled = frozen || !selected()?.permissions.length
-    effort.disabled = frozen || !currentModel()?.efforts.length
+    permission.disabled = !!fixed || frozen || !selected()?.permissions.length
+    effort.disabled = !!fixed || frozen || !currentModel()?.efforts.length
     modelId.disabled = purpose.readOnly = reset.disabled = frozen
     reset.hidden = purpose.value === identity
-    get('.rs-custom').hidden = model.value !== custom
+    get('.rs-custom').hidden = !isCustom()
     get('.rs-warning').hidden = permission.value !== 'full-access'
     review.hidden = !reviewing
     revoke.hidden = !pending
     back.disabled = cancel.disabled = revoke.disabled = busy
     cancel.textContent = reviewing ? '返回修改' : '取消'
     refresh.disabled = checking || busy || reviewing
-    native.hidden = reviewing || submitted || pending || found
+    native.hidden = !bot.manual || reviewing || submitted || pending || found
     native.disabled = busy || checking || unavailable
     create.disabled = busy || checking || unavailable || pending || !selected() || submitted || !purpose.value.trim() ||
-      (model.value === custom && !modelId.value.trim())
+      (isCustom() && !modelId.value.trim()) || (!!fixed && !currentModel())
     create.textContent = busy ? '处理中…' : submitted ? '等待确认' : reviewing ? '连接并创建' : '创建'
   }
   function fill(select: HTMLSelectElement, choices: Choice[], title = '跟随 Orca', previous = '') {
@@ -133,11 +144,18 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
   }
   function updateModel(previous = '') {
     const levels = currentModel()?.efforts ?? []
-    fill(effort, levels, '跟随 Orca', previous)
+    if (!fixed) fill(effort, levels, '跟随 Orca', previous)
     render()
   }
   function updateAgent(keep = false) {
     const a = selected()
+    if (fixed) {
+      const previous = keep ? model.value : fixed.preferredModel
+      model.replaceChildren(...(a?.models ?? []).map(m => new Option(m.label, m.id)))
+      if (previous && a?.models.some(m => m.id === previous)) model.value = previous
+      render()
+      return
+    }
     fill(model, [...(a?.models ?? []), { id: custom, label: '自定义模型…' }], '聊天默认', keep ? model.value : '')
     fill(permission, (a?.permissions ?? []).map(id => ({ id, label: permissions[id] ?? id })), '跟随 Orca',
       keep ? permission.value : '')
@@ -157,10 +175,10 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
       else if (data.agents.some(a => a.id === data.defaultAgent)) agent.value = data.defaultAgent
       updateAgent(before === agent.value)
       if (pending) say(warning, true)
-      else if (!selected()) say('Orca 没有可用的智能体，请在 Orca 中启用后重新检测。', true)
+      else if (!selected()) say(fixed?.unavailable ?? 'Orca 没有可用的智能体，请在 Orca 中启用后重新检测。', true)
       else if (!submitted && !unavailable) say('')
     } catch (e) {
-      if (!signal.aborted) say((e as Error).message + ' 可重新检测或' + bot.manualLabel + '。', true)
+      if (!signal.aborted) say((e as Error).message + ' 可重新检测' + (bot.manualLabel ? '或' + bot.manualLabel : '') + '。', true)
     }
     render()
   }
@@ -188,7 +206,7 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
       checking = true
       render()
       try {
-        const next = await bot.check()
+        const next = await bot.check(signal)
         if (signal.aborted || nativeOpen || reviewing || busy) return
         const retry = unavailable && next.state === 'missing'
         unavailable = next.state === 'unavailable'
@@ -213,8 +231,9 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
     async function submit() {
       const fields = {
         confirm: true, purpose: purpose.value.trim(), agent: agent.value,
-        model: (model.value === custom ? modelId.value.trim() : model.value) || undefined,
-        effort: effort.value || undefined, permissionMode: permission.value || undefined,
+        model: (isCustom() ? modelId.value.trim() : model.value) || undefined,
+        effort: fixed?.effort.id ?? (effort.value || undefined),
+        permissionMode: fixed?.permission ?? (permission.value || undefined),
       }
       busy = true
       reviewing = false
@@ -273,7 +292,7 @@ export function openCreationForm(root: HTMLElement, parent: AbortSignal, bot: Bo
       if (!pending) void detect(true)
     }
     native.onclick = async () => {
-      if (nativeOpen || reviewing || busy) return
+      if (!bot.manual || nativeOpen || reviewing || busy) return
       nativeOpen = true
       const ready = await bot.manual(purpose.value, signal)
       nativeOpen = false

@@ -3,6 +3,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSy
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { packageNote } from './package-note-windows.mjs'
+import { packageDesktop, publishDesktop } from './package-desktop-windows.mjs'
 import { buildUninstaller } from './build-uninstaller.mjs'
 import { installRuntimeLicenses, verifyRuntimeLicenses } from './runtime-licenses.mjs'
 import { verifyPackageLicenses } from './license-audit.mjs'
@@ -12,6 +13,10 @@ if (process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch)) {
   throw new Error('请使用 Windows x64 或 ARM64 的 Node.js 打包。')
 }
 const root = fileURLToPath(new URL('../', import.meta.url))
+// The stable Windows x64 download contains both entry points. ARM64 keeps
+// the browser launcher until its Electron runtime has been verified.
+const desktop = process.arch === 'x64'
+if (desktop) await import('./setup-desktop.mjs')
 const windows = process.env.SystemRoot
 const csc = ['Framework64', 'Framework']
   .map(folder => join(windows, 'Microsoft.NET', folder, 'v4.0.30319', 'csc.exe')).find(existsSync)
@@ -22,9 +27,10 @@ const release = resolve(process.env.YY_PACKAGE_DIR || join(root, 'release'))
 mkdirSync(cache, { recursive: true })
 mkdirSync(release, { recursive: true })
 const stage = mkdtempSync(join(cache, 'package-'))
-const folder = join(stage, 'YY-Research')
+const product = 'YY-Research'
+const folder = join(stage, product)
 const app = join(folder, 'app')
-const name = 'YY-Research-Windows-' + process.arch + '.zip'
+const name = product + '-Windows-' + process.arch + '.zip'
 
 function copy(source, dest) {
   if (!lstatSync(source).isFile()) throw Error('便携包只接受普通文件：' + source)
@@ -46,6 +52,7 @@ function licenses(python, site, suffix = '') {
 }
 
 try {
+  if (desktop) await packageDesktop({ root, folder, copy })
   // Bundle the application and the optional form helper, never the entire checkout.
   mkdirSync(join(app, 'runtime'), { recursive: true })
   cpSync(process.execPath, join(app, 'runtime/node.exe'))
@@ -94,7 +101,7 @@ try {
     'note/skills/notediscovery-markdown/SKILL.md', 'note/skills/yy-agent-diary/SKILL.md',
     'note/skills/yy-agent-diary/scripts/diary.mjs']) include(join('backend/src', file))
   // Keep the unpacked browser extension next to the launcher, outside the web root.
-  const helper = 'extensions/xiaoyi-form'
+  const helper = 'extensions/xiaoshi-form'
   for (const file of ['manifest.json', 'content.js', 'README.md']) {
     cpSync(join(root, helper, file), join(folder, helper, file))
   }
@@ -111,9 +118,15 @@ try {
   cpSync(join(root, 'node_modules/vite/LICENSE.md'), join(app, 'LICENSES.md'))
   writeFileSync(join(folder, '使用说明.txt'), '\uFEFF' + [
     'Windows 10/11。使用前请阅读 COPYRIGHT.md 和 THIRD_PARTY.md，其中包含微软运行时条款和第三方许可索引。',
-    '完整解压后双击 YY-Research.exe。使用期间保留启动窗口。关闭启动窗口或按 Ctrl+C 退出。',
+    ...(desktop ? [
+      '完整解压后双击 YY-Research.exe 启动桌面版。关闭窗口会收起到系统托盘，单击托盘图标可恢复窗口。',
+      '保存工作并等待任务完成后，按 Ctrl+Q 或右键托盘图标选择「退出 YY」。退出时只停止本次启动的工作台，复用的工作台会继续运行。',
+      '如需单独使用浏览器版，可双击 YY-Research-Web.exe。使用期间保留启动窗口，关闭启动窗口或按 Ctrl+C 退出浏览器版后台。',
+      '桌面版与浏览器共用科研资料，分别保存界面偏好和配对状态。卸载会保留 %LOCALAPPDATA%\\YY-Research\\Desktop 中的桌面浏览数据。',
+      'Electron 和 Chromium 的许可声明见同目录的 LICENSE 和 LICENSES.chromium.html。',
+    ] : ['完整解压后双击 YY-Research.exe。使用期间保留启动窗口。关闭启动窗口或按 Ctrl+C 退出。']),
     '卸载前先备份。请在设置的「存储与卸载」打开向导，或退出后双击 Uninstall.exe。默认保留科研资料、技能和独立软件。',
-    '浏览器未打开时，请访问 http://127.0.0.1:5173/ 。',
+    desktop ? '工作台运行时也可用浏览器访问 http://127.0.0.1:5173/ 。' : '浏览器未打开时，请访问 http://127.0.0.1:5173/ 。',
     '五个插件均随包提供，解压后无需安装 Python、uv 或 Node.js。Orca 和 LaTeX 编译器按需另装。',
     'Note 使用独立服务，笔记保存在 %LOCALAPPDATA%\\YY-Research\\Note。小记、只读 MCP 和每日总结按需连接本机 Orca。',
     'Skills 可离线搜索附带的公共目录。更新目录、预览和下载需要联网。启用第三方技能前，请先检查其指令与脚本。',
@@ -124,10 +137,10 @@ try {
     '若未安装 TeX，可在 Write 的 PDF 预览区或编译时一键下载安装 TinyTeX。请预留 2 GB 空间，只编译可信模板。',
     '若要卸载，在「设置 → 存储与卸载」的本机向导单独勾选「卸载由 YY 安装的 TinyTeX」。未核实来源的安装会保留。',
     '文献和书签保存在 %LOCALAPPDATA%\\YY-Research\\Read。打开「设置 → Read」选择并配置翻译服务，保存后立即生效。',
-    '启动 Orca 后在 Read 翻译栏选「Orca · 小译」。没有同名 Bot 时可使用内置小译，也可点击创建按钮，核对信息并在 Orca 中亲自确认创建。',
+    '启动 Orca 后在 Read 翻译栏选「Orca · 小译」。没有同名 Bot 时可使用内置小译，也可点击「创建 Bot」，核对信息并确认「连接并创建」。小译推理强度固定为 Low。',
     '在 PDF 中选中文字后可以复制、高亮、创建小释或向它提问。问答可收起、逐页查看和删除。小释沿用 Orca 中的模型、权限与推理设置。',
     '点击「创建小释」可直接填写表单。确认「连接并创建」后，YY 使用一次独立的本机配对并尝试撤销。首次对话可能计费。使用已配对的浏览器和表单助手时，也可选「使用原生表单」。',
-    '可选的「YY 小译与小释表单助手」预填名称和身份。仅小译会尝试选中「请求批准」和 Low。在 Edge 或 Chrome 扩展管理页选择「加载已解压的扩展程序」，选中 extensions\\xiaoyi-form 文件夹。安装步骤见该文件夹的 README.md。',
+    '可选的「YY 小释表单助手」为小释预填名称和身份。在 Edge 或 Chrome 扩展管理页选择「加载已解压的扩展程序」，选中 extensions\\xiaoshi-form 文件夹。安装步骤见该文件夹的 README.md。',
     '已有小译时，右键「小译」→「Bot 设置…」→「权限」，选择「请求批准」。使用提供 Low 推理强度的模型，在 YY 中点「重新检测」。',
     '点小译旁边的插头可切换实时译文。单独授权本机运行时配对后，新选段会按 Orca 的正文更新显示。如异常退出，可在 Orca 的「共享此电脑」中撤销。',
     '根据 Agent 页提示下载、安装或点击「启动 Orca 后台」。可勾选「同时打开 Orca 桌面端」，两个界面共用本机服务。',
@@ -149,16 +162,17 @@ try {
     '停止和重启将直接结束后台进程，可能中断任务。请保存工作后再确认。',
   ].join('\r\n'))
   execFileSync(csc, [
-    '/nologo', '/codepage:65001', '/target:exe', '/optimize+', '/out:' + join(folder, 'YY-Research.exe'),
+    '/nologo', '/codepage:65001', '/target:exe', '/optimize+', '/out:' + join(folder, desktop ? 'YY-Research-Web.exe' : 'YY-Research.exe'),
     join(root, 'scripts/YY-Research.cs'),
   ], { stdio: 'inherit' })
   buildUninstaller({root, folder, stage, csc})
   verifyPackageFonts(folder)
   verifyPackageLicenses(folder)
-  execFileSync(join(windows, 'System32/tar.exe'), ['-a', '-cf', name, 'YY-Research'], {
+  execFileSync(join(windows, 'System32/tar.exe'), ['-a', '-cf', name, product], {
     cwd: stage, stdio: 'inherit',
   })
-  renameSync(join(stage, name), join(release, name))
+  if (desktop) await publishDesktop({ folder, release, name })
+  else renameSync(join(stage, name), join(release, name))
   console.log(join(release, name))
 } finally {
   if (dirname(stage) === cache) rmSync(stage, { recursive: true, force: true })

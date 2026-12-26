@@ -9,7 +9,7 @@ import { createServer, preview } from 'vite'
 import { samplePDF } from '../fixtures/sample-pdf.mjs'
 
 const python = resolve(import.meta.dirname, '../../.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
-test('小释气泡独立发送、实时增量、翻页追问、收起、停止、重新生成、重试、重开和删除', {
+test('小释气泡独立发送、实时增量、翻页追问、收起、停止、重新生成、重试、取回、重置会话、重开和删除', {
   timeout: 100000, skip: !existsSync(python) && '运行 npm run setup:read 后验收',
 }, async t => {
   const data = mkdtempSync(join(tmpdir(), 'yy-read-questions-'))
@@ -72,6 +72,7 @@ test('小释气泡独立发送、实时增量、翻页追问、收起、停止�
     const send = window.fetch.bind(window)
     const encoder = new TextEncoder()
     window.turns = []
+    window.resets = []
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text } } })
     window.fetch = async (url, options) => {
       const path = new URL(url, location.href).pathname
@@ -81,6 +82,10 @@ test('小释气泡独立发送、实时增量、翻页追问、收起、停止�
       const group = read()
       if (path.endsWith('/annotations')) return Response.json(group ? [group] : [])
       const body = JSON.parse(options.body)
+      if (path.endsWith('/reset-chat')) {
+        window.resets.push(body)
+        return Response.json({ reset: true })
+      }
       if (path.endsWith('/delete')) {
         const answers = group.answers.filter(a => body.answerId && a.id !== body.answerId)
         const result = answers.length ? { ...group, answers } : null
@@ -95,7 +100,7 @@ test('小释气泡独立发送、实时增量、翻页追问、收起、停止�
           options.signal.addEventListener('abort', () => c.error(Error('aborted')), { once: true })
           write({ delta: '' })
           window.firstDelta = () => write({ delta: '第一段' })
-          if (!window.holdDelta) window.firstDelta()
+          if (!window.holdDelta && !body.recover) window.firstDelta()
           window.fail = () => {
             write({ status: 502, detail: '本次回答失败' })
             c.close()
@@ -252,6 +257,27 @@ test('小释气泡独立发送、实时增量、翻页追问、收起、停止�
   await ask('停止后重试')
   await button('停止回答').click()
   await input.fill('尚未发送的追问')
+  const reset = button('重置当前论文会话')
+  const recover = button('重新获取已有回答')
+  await reset.click()
+  const confirmation = bubble.getByRole('alertdialog', { name: '重置当前论文会话' })
+  await confirmation.getByText(/下次提问会新建会话.*原 Orca 聊天.*草稿.*保留.*小译不受影响/).waitFor()
+  assert.ok(await button('发送问题').isDisabled())
+  await confirmation.getByRole('button', { name: '取消' }).click()
+  assert.ok(await button('发送问题').isEnabled())
+  assert.deepEqual(await page.evaluate(() => window.resets), [])
+  await reset.click()
+  await page.keyboard.press('Escape')
+  assert.ok(await confirmation.isHidden() && await reset.isVisible())
+  await reset.click()
+  const submissions = await page.evaluate(() => window.turns.length)
+  await button('确认重置').click()
+  await bubble.getByText(/已重置当前论文的小释会话/).waitFor()
+  assert.ok(await reset.isHidden() && await recover.isHidden())
+  assert.equal(await page.evaluate(() => window.turns.length), submissions)
+  assert.deepEqual(await page.evaluate(() => window.resets), [{ revision: 'rev', confirm: true }])
+  assert.equal(await input.inputValue(), '尚未发送的追问')
+  assert.match(await bubble.locator('nav').textContent(), /3 \/ 3/)
   await button('重试').click()
   await answer.getByText('第一段').waitFor()
   assert.equal(await input.inputValue(), '尚未发送的追问')
@@ -296,11 +322,24 @@ test('小释气泡独立发送、实时增量、翻页追问、收起、停止�
   await answer.getByText('第一段').waitFor()
   await page.evaluate(() => window.fail())
   await bubble.getByText('本次回答失败').waitFor()
+  assert.match(await bubble.innerText(), /获取已有回答不会发送新消息。重试会重新提问，可能产生费用。/)
   await button('重试').click()
   await answer.getByText('第一段').waitFor()
+  await page.evaluate(() => window.fail())
+  await recover.click()
+  await bubble.getByText('正在获取已有回答…').waitFor()
+  assert.ok(await consent.isHidden() && await reset.isHidden())
+  await page.evaluate(() => window.fail())
+  await bubble.getByText('本次回答失败').waitFor()
+  assert.equal(await answer.innerText(), '第一段')
+  assert.equal(await input.inputValue(), draft)
+  await recover.click()
+  await bubble.getByText('正在获取已有回答…').waitFor()
   await finish('重新回答第一问')
   assert.equal(await input.inputValue(), draft)
-  assert.deepEqual(await page.evaluate(() => window.turns), [turn, turn, turn])
+  const retrieval = { ...turn, recover: true }
+  assert.deepEqual(await page.evaluate(() => window.turns), [turn, turn, turn, retrieval, retrieval])
+  assert.ok(await recover.isHidden() && await reset.isHidden())
   assert.match(await bubble.locator('nav').textContent(), /3 \/ 3/)
   assert.equal(await bubble.locator('h3').textContent(), turn.question)
   await button('收起').click()

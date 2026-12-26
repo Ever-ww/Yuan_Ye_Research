@@ -131,6 +131,27 @@ namespace YYRemoval
             }
         }
 
+        // The host can finish before its Electron parent and renderers release
+        // the bundled DLLs. Wait only for this copy, never stop a process.
+        private void WaitForDesktop()
+        {
+            const string name = "YY-Research";
+            if (!Store.Package.ContainsKey(@"resources\app\main.cjs") || !Store.Package.ContainsKey(name+".exe")) return;
+            var executable = Path.Combine(Store.Root,name+".exe");
+            var timer = Stopwatch.StartNew();
+            foreach (var process in Process.GetProcessesByName(name))
+            using (process) {
+                try {
+                    var module = process.MainModule;
+                    if (module==null || !String.Equals(module.FileName,executable,StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (process.WaitForExit(Math.Max(0,10000-(int)timer.ElapsedMilliseconds))) continue;
+                } catch (InvalidOperationException) { continue; } // already exited
+                catch (System.ComponentModel.Win32Exception) { continue; } // cannot identify this process
+                throw new InvalidOperationException("桌面版仍在运行，请先退出后再卸载。");
+            }
+        }
+
         internal int Cron(bool remove)
         {
             var file = Path.Combine(Store.Data,@"Note\.yy-automations.json");
@@ -166,6 +187,8 @@ namespace YYRemoval
             }
             progress("正在等待 YY 安全退出…",20);
             Host("STOP");
+            var removeApp = chosen.Contains("app");
+            if (removeApp) WaitForDesktop();
             if (chosen.Contains("orca")) External("Orca");
             if (chosen.Contains("tinytex")) External("TinyTeX");
             var config = chosen.Contains("settings");
@@ -177,7 +200,6 @@ namespace YYRemoval
             }
             progress("正在清理勾选的文件…",40);
             Store.Local(chosen);
-            var removeApp = chosen.Contains("app");
             var appStart = removeTeX ? 76 : 42;
             if (removeTeX)
                 Store.RemoveTinyTeX(n=>progress("正在核对并卸载 YY 的 TinyTeX…",42+n*(removeApp ? 34 : 56)/100));

@@ -192,6 +192,15 @@ class OrcaTurn:
                 or (self.previous and self.previous["id"] != uid)):
             raise HTTPException(502, INVALID_RESPONSE)
         clean = {"id": uid}
+        previous_session = (self.previous or {}).get("chatSessionId")
+        session = chat.get("chatSessionId", previous_session)
+        if session is not None or "chatSessionId" in chat:
+            if (not isinstance(session, str) or not 0 < len(session) <= 256 or not session.isprintable()
+                    or any(char.isspace() for char in session)
+                    or (previous_session and session != previous_session)):
+                raise HTTPException(502, INVALID_RESPONSE)
+            if session != uid:
+                clean["chatSessionId"] = session
         if "lastTurn" in chat or final:
             digest = chat.get("lastTurn")
             if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):

@@ -22,11 +22,18 @@ test('卸载文件边界、实际嵌入清单和用户保留项', {skip:process.
   const run=mode=>execFileSync(join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),
     ['-NoLogo','-NoProfile','-NonInteractive','-STA','-ExecutionPolicy','Bypass','-File',
       join(import.meta.dirname,'uninstall-fixture.ps1'),'-Test',mode],{cwd:stage.path,windowsHide:true})
-  const app=put('portable/YY-Research.exe')
+  // A small stand-in under the shipped filename exercises the real process
+  // check without ever starting a user's installed copy of the desktop app.
+  const app=join(folder,'YY-Research.exe')
+  put('portable/resources/app/main.cjs')
+  const stub=put('fixture.cs','class Stub { static void Main(string[] args) { System.Threading.Thread.Sleep(int.Parse(args[0])); } }')
+  execFileSync(csc,['/nologo','/target:winexe','/out:'+app,stub],{windowsHide:true})
+  copyFileSync(app,join(stage.path,'YY-Research.exe'))
   const source=put('portable/app/scripts/launch-yy.mjs')
   put('portable/app/scripts/uninstall.ps1')
   const runtime=put('portable/app/runtime/node.exe')
   buildUninstaller({root,folder,stage:stage.path,csc})
+  run('Desktop')
   const user=put('portable/app/个人资料/my-paper.tex')
   put('portable/app/scripts/launch-yy.mjs','user edit')
   const data='local/YY-Research/'

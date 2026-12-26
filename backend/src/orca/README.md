@@ -133,6 +133,10 @@ Agent 插件直接加载 `http://127.0.0.1:6768/web-index.html`。Orca 网页负
 
 ## Bot 共享接口
 
+小释、小编、小记和小技的工具型对话通过 [readTurn](orca-journal.cjs) 核对本轮结果及上一轮记录。Orca 的 `limited` 也可能由工具输出过长引起。YY 会按同一会话回查结构化历史，必要时向前翻页，核对轮次、提问和主助手的最终正文。只截短已结束的工具记录不影响已核实的回答。正文截断、会话不符、仍有待处理的审批或缺少验证依据时，不将该结果当作完整回答。
+
+小译和小技的纯文本审查保留原始消息检查，不折叠或放行工具记录。实时通道只用于展示，最终结果还要单独校验。回查历史不会重新发送原请求或创建会话。
+
 以下两个原生 Orca 能力由 [Write 的小编](../write/README.md#图片与命令) 和 [Note 的小记](../note/README.md#图片与命令) 共用。
 
 小记的 `POST /api/note/agent/send` 和小编的 `POST /api/write/projects/{uid}/assistant` 接收可选 `images` 数组。每项包含 `name`、`mimeType`、`data`，数据使用纯 Base64。拒绝传入本机路径或任意附件句柄。[Orca 图片传输](orca-images.cjs) 在已核实的对话中分块上传，发送原生图片引用。项目恢复记录只保存回执与摘要值，原图由 Orca 管理。

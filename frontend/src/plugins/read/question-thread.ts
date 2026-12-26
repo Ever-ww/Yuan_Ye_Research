@@ -1,7 +1,10 @@
 import type { annotations, Group, HighlightColor } from './annotation-store'
 
-export type QuestionAction = 'send' | 'retry' | 'regenerate'
-type Pending = { question: string; preview: string; controller?: AbortController; error?: string; sourceId?: string }
+export type QuestionAction = 'send' | 'retry' | 'regenerate' | 'recover'
+type Pending = {
+  question: string; preview: string; controller?: AbortController; error?: string; sourceId?: string
+  recovering?: boolean; reset?: boolean
+}
 
 // Each selection owns its draft, history cursor and in-flight request. Switching
 // the visible selection never changes where an incoming chunk is delivered.
@@ -61,18 +64,37 @@ export class QuestionThread {
     this.change(this)
   }
 
+  async resetChat(revision: string) {
+    const failed = this.preview
+    if (!failed?.error || failed.reset || this.busy || this.signal.aborted) return
+    this.saving = true
+    this.change(this)
+    try {
+      await this.api.resetChat(revision)
+      failed.reset = true
+      failed.error = '已重置当前论文的小释会话。下次提问将新建会话。'
+    } catch (error) {
+      failed.error = (error as Error).message
+    } finally {
+      this.saving = false
+      if (!this.signal.aborted) this.change(this)
+    }
+  }
+
   async send(action: QuestionAction, revision: string) {
     if (this.busy || this.signal.aborted) return
     // Resolve the page before moving to the new turn. A retry or regeneration
     // never consumes the user's draft, even when it came from an older page.
     const source = action === 'regenerate' ? this.answer : undefined
-    const failed = action === 'retry' && this.preview?.error ? this.preview : undefined
+    const recovering = action === 'recover'
+    const failed = (action === 'retry' || recovering) && this.preview?.error ? this.preview : undefined
+    if (recovering && failed?.reset) return
     const question = action === 'send' ? this.draft.trim() : source?.question ?? failed?.question
     if (!question) return
     const controller = new AbortController()
     const stop = () => controller.abort()
     this.signal.addEventListener('abort', stop, { once: true })
-    const turn: Pending = { question, preview: '', controller, sourceId: source?.id ?? failed?.sourceId }
+    const turn: Pending = { question, preview: '', controller, sourceId: source?.id ?? failed?.sourceId, recovering }
     this.pending = turn
     if (action === 'send') this.draft = ''
     this.page = this.group.answers.length
@@ -81,13 +103,14 @@ export class QuestionThread {
       const group = await this.api.ask(this.group, question, revision, controller.signal, chunk => {
         turn.preview += chunk
         this.change(this, true)
-      })
+      }, recovering)
       const previous = this.answer
       this.group = group
       this.pending = undefined
       const index = previous ? group.answers.findIndex(item => item.id === previous.id) : -1
       this.page = index < 0 ? group.answers.length - 1 : index
     } catch (error) {
+      if (recovering && !turn.preview) turn.preview = failed?.preview ?? ''
       turn.error = controller.signal.aborted ? '已停止显示，后台状态以 Orca 为准。' : (error as Error).message
       turn.controller = undefined
     } finally {

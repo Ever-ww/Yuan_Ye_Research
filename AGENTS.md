@@ -5,6 +5,7 @@ YY-Research 是面向科研的本地 Web 工作台，优先支持 Windows。用�
 ## 当前进度
 
 - **工作台** 已支持插件管理、各后台监听地址显示与独立启停和重启。Windows 源码入口 `YY-Research.cmd` 自动准备开发环境，x64 便携包内置运行环境。发布前请核对[打包与验收](backend/README.md#打包与验收)。
+- **桌面端** [Windows x64 便携包](desktop/README.md)默认用 `YY-Research.exe` 启动 Electron，同包的 `YY-Research-Web.exe` 为浏览器入口。桌面源码入口为 `YY-Research-Desktop.cmd`。复用 5173，通过私有 IPC 管理自己启动的后台。关窗收起到托盘。
 - **入门引导** 宿主统一展示欢迎页、科研流程和「设置 → 入门指南」。各插件通过清单的 `guide` 注册基础步骤和进阶主题，用稳定的 `data-guide` 标识操作目标。示例与用户记录隔离。
 - **Agent** 默认启用。已接入本机 Orca，支持检测、下载安装、无窗口启停、运行环境检查和一键配对。后台启动时按[注册表](backend/src/orca/agent-registry.mjs)并行检测 CLI、复用路径缓存，仅向 Orca 子进程注入 PATH。
 - **Read** 已支持本地文献库、PDF 多标签阅读、划词翻译、高亮、小释选段问答和选段笔记。选段笔记按论文 ID 保存到 Note 的 `个人笔记/Read个人笔记/`。确认删除时同步移除对应的 Markdown 选段块，保留文件和其他内容。

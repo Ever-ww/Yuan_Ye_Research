@@ -50,7 +50,7 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     assert.deepEqual(readFileSync(join(app,file)), readFileSync(resolve(import.meta.dirname,'../..',file)),file)
   }
   assert.match(readFileSync(join(root, '使用说明.txt'), 'utf8'), /fonts\\NOTICE\.md/)
-  const helper = join('extensions', 'xiaoyi-form')
+  const helper = join('extensions', 'xiaoshi-form')
   assert.ok(readFileSync(join(root, '使用说明.txt'), 'utf8').includes(helper))
   for (const file of ['manifest.json', 'content.js', 'README.md']) {
     assert.deepEqual(readFileSync(join(root, helper, file)),
@@ -110,7 +110,7 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
   })
   const [line] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(10000) })
   assert.ok(line.toString().includes(origin))
-  const launch = execFileSync(join(root, 'YY-Research.exe'), [], {
+  const launch = execFileSync(join(root, process.arch === 'x64' ? 'YY-Research-Web.exe' : 'YY-Research.exe'), [], {
     env, windowsHide: true, timeout: 10000, encoding: 'utf8',
   })
   assert.ok(launch.includes(origin))

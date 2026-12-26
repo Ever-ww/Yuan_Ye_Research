@@ -5,6 +5,7 @@ import { writer } from '../../backend/src/write/orca-writer.cjs'
 import { TurnControl } from '../../backend/src/orca/orca-steer.cjs'
 import { createLiveText } from '../../backend/src/orca/orca-live-text.cjs'
 import { projectHandlers } from './orca-workspace.cjs'
+import { historyFaults, shortenFirstTool } from '../integration/shortened-tool.mjs'
 
 const bot = { id: 'writer', name: '小编', agent: 'codex', hostId: 'local', launch: { model: 'chosen' } }
 const second = { id: 'second', name: 'Helper', agent: 'codex', hostId: 'local' }
@@ -395,6 +396,25 @@ test('a shortened tool does not invalidate the complete first answer on send or 
   const direct = await writer(client,{...body,instruction,text},undefined,()=>{})
   assert.equal(direct.text,result.text)
   assert.deepEqual(direct.paperChat,result.paperChat)
+})
+
+test('小编首轮工具被截短仍能在原项目续问，拒收截短回答和其他会话的历史', async () => {
+  for (const fault of historyFaults) {
+    const client = fixture()
+    shortenFirstTool(client.handlers, fault)
+    const run = input => writer(client, input, undefined, () => {})
+    if (fault) await assert.rejects(run(body), /reply|context/, fault)
+    else {
+      const first = await run(body)
+      assert.equal(first.text, '修改摘要')
+      const second = await run({ ...body, paperChat: first.paperChat, text: '继续检查引用' })
+      assert.equal(second.text, '修改摘要')
+      assert.equal(second.paperChat.id, first.paperChat.id)
+      assert.notEqual(second.paperChat.lastTurn, first.paperChat.lastTurn)
+    }
+    assert.equal(client.calls.filter(([m]) => m === 'agent.launch').length, 1)
+    assert.equal(client.calls.filter(([m]) => m === 'agent.send').length, fault ? 1 : 2)
+  }
 })
 
 test('a trailing tool can follow the final text only with a matching, complete native turn',async()=>{

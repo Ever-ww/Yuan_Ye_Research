@@ -6,6 +6,7 @@ const { dirname, join } = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 const liveStream = require('./orca-live.cjs')
+const { readTurn, readHistory } = require('./orca-journal.cjs')
 const { createLiveText, cancellableTurnId, completedQuestionText } = require('./orca-live-text.cjs')
 
 class BotError extends Error {}
@@ -24,11 +25,12 @@ function tail(page, id, continuing, allowTools, allowInterrupted = false) {
   const answer = turn.at(-1)
   if (!allowTools) check(turn.every(e => e.kind === 'message' && !e.shortened && !e.tools?.length), 'reply')
   const prompt = turn[0].text
-  check(!turn[0].shortened && typeof prompt === 'string', 'reply')
+  check(!turn[0].shortened && !turn[0].pending && typeof prompt === 'string', 'reply')
   // A native Q&A Bot can use tools. Only the final assistant text is an
   // answer. An interrupted request may leave just the user's question.
-  const text = answer?.kind === 'message' && answer.role === 'assistant' &&
-    !answer.shortened && typeof answer.text === 'string' ? answer.text : ''
+  const assistant = answer?.kind === 'message' && answer.role === 'assistant'
+  if (assistant) check(!answer.shortened && !answer.pending && typeof answer.text === 'string', 'reply')
+  const text = assistant ? answer.text : ''
   check(text.trim() || (allowTools && allowInterrupted), 'reply')
   const lastTurn = createHash('sha256').update(JSON.stringify([prompt, text])).digest('hex')
   return { prompt, text: text.trim(), lastTurn, start }
@@ -42,23 +44,39 @@ function checkReceipt(done, id, requestId) {
     (!done.orcaSessionId || done.orcaSessionId === id) && (!done.requestId || done.requestId === requestId), 'turn')
 }
 
-async function confirmChat(call, chat, allowTools) {
+// agent.read and agent.send use the root ID. Only the receipt can bind a
+// different structured chat for history, including after restarting the worker.
+function historySession(saved, reported) {
+  const value = reported ?? saved
+  if (value === undefined) return
+  check(typeof value === 'string' && value.trim() && value.length <= 256 && !/[\p{C}\p{Z}]/u.test(value) &&
+    (saved === undefined || saved === value), 'context')
+  return value
+}
+
+async function confirmChat(call, chat, allowTools, recoverOnly = false) {
   // An interrupted worker may have the receipt but not the verified final
   // answer. Resolve the existing operation without resending the old passage.
   let interrupted = false
+  let sessionId = allowTools ? historySession(chat.chatSessionId) : undefined
+  if (recoverOnly) check(chat.requestId && chat.promptHash, 'context')
   if (chat.requestId) {
     try {
       const done = await call('agent.wait', { requestId: chat.requestId, timeoutMs: 1500 }, { timeoutMs: 3500 })
-      interrupted = allowTools && done.status === 'done' && done.turn === 'own' &&
+      interrupted = !recoverOnly && allowTools && done.status === 'done' && done.turn === 'own' &&
         ['failure', 'cancellation'].includes(done.outcome) &&
         done.orcaSessionId === chat.id && done.requestId === chat.requestId
       if (!interrupted) checkReceipt(done, chat.id, chat.requestId)
+      if (recoverOnly) check(done.orcaSessionId === chat.id && done.requestId === chat.requestId, 'context')
+      if (allowTools && done.orcaSessionId === chat.id && done.requestId === chat.requestId) {
+        sessionId = historySession(sessionId, done.chat?.sessionId)
+      }
     } catch {
       throw new BotError('pending')
     }
   }
   try {
-    const page = await call('agent.read', { id: chat.id, limit: allowTools ? 100 : 12 })
+    const page = await readTurn(call, chat.id, allowTools, sessionId)
     check(page.state !== 'working', 'context')
     if (!chat.lastTurn && !chat.requestId) {
       check(!page.limited && page.entries?.length === 0 &&
@@ -68,8 +86,17 @@ async function confirmChat(call, chat, allowTools) {
     const reply = tail(page, chat.id, true, allowTools, !chat.requestId || interrupted)
     if (chat.requestId) {
       check(promptHash(reply.prompt) === chat.promptHash, 'context')
-      checkedReply(page, chat.id, reply.prompt, chat.lastTurn ? chat : null, allowTools, interrupted)
+      const prior = chat.lastTurn ? chat : null
+      checkedReply(page, chat.id, reply.prompt, prior, allowTools, interrupted)
+      // A saved receipt has no structured operation fingerprint. Never present
+      // an earlier answer to an identical question as the recovered result.
+      if (recoverOnly && prior) {
+        const previous = page.entries.slice(0, reply.start).findLast(row =>
+          row.kind === 'message' && row.role === 'user')
+        check(previous && previous.text !== reply.prompt, 'context')
+      }
     } else check(reply.lastTurn === chat.lastTurn, 'context')
+    if (sessionId && sessionId !== chat.id) reply.chatSessionId = sessionId
     return reply
   } catch {
     throw new BotError('context')
@@ -191,7 +218,7 @@ async function waitForReply(transport, receipt, prompt, prior, live, emit, repea
 async function confirmRepeat(call, receipt, prompt, reply, allowTools, projectTurn) {
   const sessionId = receipt.chat?.sessionId
   check(sessionId && reply.start > 0, 'reply')
-  const { page } = await call('agentSession.history', { sessionId, direction: 'tail', limit: allowTools ? 100 : 32 })
+  const { page } = await readHistory(call, sessionId, allowTools ? 100 : 32)
   if (allowTools) {
     check(completedQuestionText(receipt, prompt, page, projectTurn) === reply.text, 'reply')
     return
@@ -206,7 +233,7 @@ async function stopQuestion({ call, optionEnvelope }, receipt, prompt) {
   const sessionId = receipt.chat?.sessionId
   // The receipt can name a concrete structured chat under an Orca session root.
   if (!sessionId) return
-  const { page } = await call('agentSession.history', { sessionId, direction: 'tail', limit: 64 })
+  const { page } = await readHistory(call, sessionId, 64)
   const turnId = cancellableTurnId(receipt, prompt, page)
   if (!turnId) return
   const envelope = optionEnvelope(sessionId, page.fence, { turnId }, 'agentSession.cancel')
@@ -242,6 +269,7 @@ async function submit(transport, id, input, { emit, checkpoint, signal, control,
   check(typeof id === 'string' && id.length > 0, 'chat')
   const previous = input.paperChat ? await confirmChat(call, input.paperChat, allowTools) : null
   const prior = previous ? { id, lastTurn: previous.lastTurn } : null
+  if (previous?.chatSessionId) prior.chatSessionId = previous.chatSessionId
   if (input.paperChat?.requestId) checkpoint?.(prior)
   let steering
   if (allowTools) {
@@ -256,7 +284,11 @@ async function submit(transport, id, input, { emit, checkpoint, signal, control,
   const sent = await call('agent.send', { id, text: prompt })
   check(sent.status === 'accepted' && sent.receipt?.orcaSessionId === id && sent.receipt.requestId, 'send')
   const { requestId } = sent.receipt
-  checkpoint?.({ id, ...prior, requestId, promptHash: promptHash(prompt) })
+  const pending = { id, ...prior, requestId, promptHash: promptHash(prompt) }
+  const sessionId = allowTools ? sent.receipt.chat?.sessionId ?? prior?.chatSessionId : undefined
+  if (sessionId && sessionId !== id && !prior?.chatSessionId) pending.chatSessionId = sessionId
+  checkpoint?.(pending)
+  historySession(prior?.chatSessionId, sessionId)
   control?.open(sent.receipt, prompt, prior, steering)
   let result
   try {
@@ -271,14 +303,21 @@ async function submit(transport, id, input, { emit, checkpoint, signal, control,
   let reply = await control?.verifiedReply(done)
   if (!reply) {
     checkReceipt(done, id, requestId)
-    const page = await call('agent.read', { id, limit: allowTools ? 100 : 12 })
+    const page = await readTurn(call, id, allowTools, sessionId).catch(error => {
+      if (['context', 'reply'].includes(error?.message)) throw new BotError(error.message)
+      throw error
+    })
+    check(page.state !== 'working', 'pending')
     const empty = transport.projectTurn === true && done.turn === 'own' && page.emptyReply === true
     reply = checkedReply(page, id, prompt, prior, allowTools, empty)
     if (repeated) await confirmRepeat(call, sent.receipt, prompt, reply, allowTools, transport.projectTurn === true)
   }
   const response = { text: reply.text }
   if (transport.projectTurn === true && !reply.text) response.emptyReply = true
-  if (input.paperChat !== undefined) response.paperChat = { id, lastTurn: reply.lastTurn }
+  if (input.paperChat !== undefined) {
+    response.paperChat = { id, lastTurn: reply.lastTurn }
+    if (sessionId && sessionId !== id) response.paperChat.chatSessionId = sessionId
+  }
   if (liveFailed) response.liveFailed = true
   return response
 }

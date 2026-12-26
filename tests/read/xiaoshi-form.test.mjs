@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
 
-const addon = join(import.meta.dirname, '../../extensions/xiaoyi-form')
+const addon = join(import.meta.dirname, '../../extensions/xiaoshi-form')
 const yy = 'http://127.0.0.1:5173'
 const orca = 'http://127.0.0.1:6768/web-index.html'
 const request = { type: 'yy:prepare-xiaoyi' }
@@ -35,7 +35,7 @@ const portals = `
       <div aria-hidden="true">在编辑前询问</div><span id="info" hidden>在编辑前询问</span></div>
   </div>`
 
-test('小译与小释表单助手只匹配本机 Orca 页面，无后台程序或额外 API 权限', () => {
+test('小释表单助手只匹配本机 Orca 页面，无后台程序或额外 API 权限', () => {
   const manifest = JSON.parse(readFileSync(join(addon, 'manifest.json'), 'utf8'))
   assert.equal(manifest.manifest_version, 3)
   assert.deepEqual(manifest.content_scripts, [{
@@ -81,17 +81,6 @@ test('Read 的 Orca 表单预填只处理用户发起的空白新建表单，绝
         })
         document.addEventListener('click', ({ target }) => {
           if (target.id) selections.push(target.id)
-          if (target.id === 'ask') {
-            const trigger = document.getElementById('permission')
-            if (!document.querySelector('[data-block-ask]')) trigger.textContent = target.querySelector('span span').textContent
-            trigger.ariaExpanded = 'false'
-            trigger.closest('[role=menu]').ariaHidden = 'false'
-            target.parentNode.hidden = true
-          }
-          if (target.id === 'low' && !target.hasAttribute('data-block-low')) {
-            target.ariaChecked = 'true'
-            target.nextElementSibling.ariaChecked = 'false'
-          }
         })
       </script>` + fixture })
     if (url !== host + '/') return route.abort()
@@ -104,14 +93,14 @@ test('Read 的 Orca 表单预填只处理用户发起的空白新建表单，绝
       </script>
       <iframe name="${frameName}" referrerpolicy="no-referrer" src="${orca}"></iframe>` })
   })
-  const open = async (html, origin = yy, name = 'yy-xiaoyi-form') => {
+  const open = async (html, origin = yy, name = 'yy-xiaoshi-form') => {
     host = origin
     frameName = name
     fixture = html
     await page.goto(host)
     return page.frame({ name })
   }
-  async function prepare(expected, bot = 'xiaoyi') {
+  async function prepare(expected, bot = 'xiaoshi') {
     await page.waitForFunction(() => window.states.some(item => item.state === 'ready'))
     await page.evaluate(message => {
       frames[0].postMessage(message, 'http://127.0.0.1:6768')
@@ -121,7 +110,7 @@ test('Read 的 Orca 表单预填只处理用户发起的空白新建表单，绝
     const type = 'yy:' + bot + '-form'
     assert.deepEqual(await page.evaluate(() => window.states), [
       { type, state: 'ready' },
-      { type, state: expected, ...(expected === 'filled' && bot === 'xiaoyi' ? { permission: 'ask', effort: 'low' } : {}) },
+      { type, state: expected },
     ])
   }
   const form = `<div role="dialog"><h2>新建 bot</h2><form>
@@ -130,7 +119,7 @@ test('Read 的 Orca 表单预填只处理用户发起的空白新建表单，绝
   </form></div>${portals}`
 
   for (const [origin, name] of [
-    ['http://127.0.0.1:5174', 'yy-xiaoyi-form'], ['http://127.0.0.1:5174', 'yy-xiaoshi-form'], [yy, 'agent'],
+    [yy, 'yy-xiaoyi-form'], ['http://127.0.0.1:5174', 'yy-xiaoshi-form'], [yy, 'agent'],
   ]) {
     const other = await open(form, origin, name)
     await page.evaluate(message => frames[0].postMessage(message, 'http://127.0.0.1:6768'), request)
@@ -178,12 +167,9 @@ test('Read 的 Orca 表单预填只处理用户发起的空白新建表单，绝
   await page.evaluate(() => frames[0].postMessage({ type: 'other' }, 'http://127.0.0.1:6768'))
   await page.waitForTimeout(350)
   assert.equal(await first.evaluate(() => window.opens), 0)
-  await prepare('review') // No agent chooser. Filling text alone is not success.
-  assert.equal(await first.locator(who).inputValue(), '小译')
-  const description = await first.locator(identity).inputValue()
-  assert.ok(description.startsWith('你是小译，只负责学术翻译。'))
-  assert.ok(description.endsWith('只输出译文，不输出推理过程或说明。'))
-  assert.deepEqual(await first.evaluate(() => [window.opens, window.submissions, window.changes]), [1, 0, ['小译', description]])
+  await prepare('filled')
+  assert.equal(await first.locator(who).inputValue(), '小释')
+  assert.deepEqual(await first.evaluate(() => [window.opens, window.submissions, window.changes]), [1, 0, ['小释', instructions]])
 
   const englishForm = form.replace('新建 bot', 'New bot').replace('名称', 'Name').replace('身份', 'Identity')
     .replace('智能体', 'Agent').replace('推理强度', 'Effort').replace('Codex 权限', 'Codex permissions')
@@ -199,8 +185,8 @@ test('Read 的 Orca 表单预填只处理用户发起的空白新建表单，绝
       }
     </script>`)
   await prepare('filled')
-  assert.deepEqual(await english.evaluate(() => [window.changes, window.submissions]), [['小译', description], 0])
-  assert.deepEqual(await english.evaluate(() => window.selections), ['ask', 'low'])
+  assert.deepEqual(await english.evaluate(() => [window.changes, window.submissions]), [['小释', instructions], 0])
+  assert.deepEqual(await english.evaluate(() => window.selections), [])
 
   const menu = await open(`<button aria-label="新建 bot 或群组" aria-haspopup="menu" aria-controls="create">+</button>
     <div hidden id="create" role="menu"><div tabindex="-1" role="menuitem" aria-haspopup="menu" aria-controls="templates">新建 bot</div></div>
@@ -213,32 +199,8 @@ test('Read 的 Orca 表单预填只处理用户发起的空白新建表单，绝
       }
     </script>`)
   await prepare('filled')
-  assert.deepEqual(await menu.evaluate(() => [window.changes, window.submissions]), [['小译', description], 0])
-  assert.deepEqual(await menu.evaluate(() => window.selections), ['ask', 'low'])
-
-  const already = await open(form.replace('<span>默认</span>', '').replace('aria-checked="false" id="low"', 'aria-checked="true" id="low"')
-    .replace('aria-checked="true" id="high"', 'aria-checked="false" id="high"'))
-  await prepare('filled')
-  assert.deepEqual(await already.evaluate(() => window.selections), [])
-
-  const takeover = await open(form.replace('id="low"', 'id="low" disabled'))
-  const prepared = prepare('review')
-  await takeover.waitForFunction(() => window.selections.includes('ask'))
-  await takeover.locator('#permission').press('Shift')
-  await takeover.locator('#low').evaluate(button => { button.disabled = false })
-  await prepared
-  assert.deepEqual(await takeover.evaluate(() => [window.selections, window.submissions]), [['ask'], 0])
-
-  for (const [invalid, expected] of [
-    [form.replace('id="ask"', 'id="ask" data-block-ask'), ['ask']],
-    [form.replace('id="low"', 'id="low" data-block-low'), ['ask', 'low']],
-    [form.replace('>Low<', '>Lower<'), ['ask']],
-    [form.replace(trigger, '') + trigger, []], // An unrelated settings picker outside the form.
-  ]) {
-    const frame = await open(invalid)
-    await prepare('review')
-    assert.deepEqual(await frame.evaluate(() => [window.selections, window.submissions]), [expected, 0])
-  }
+  assert.deepEqual(await menu.evaluate(() => [window.changes, window.submissions]), [['小释', instructions], 0])
+  assert.deepEqual(await menu.evaluate(() => window.selections), [])
 
   for (const draft of [
     form.replace('aria-label="名称"', 'aria-label="名称" value="保留姓名"'),

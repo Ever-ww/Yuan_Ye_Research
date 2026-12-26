@@ -4,6 +4,7 @@
 // must never be able to supply a native session, another skill's path, or RPC.
 const { setTimeout: delay } = require('node:timers/promises')
 const { confirmChat, checkedReply } = require('./bot.cjs')
+const { readTurn } = require('./orca-journal.cjs')
 const { ownedTurn, completedQuestionText } = require('./orca-live-text.cjs')
 const { history } = require('./orca-switch.cjs')
 const allowedName = /^[\p{L}\p{N}_][\p{L}\p{N}_.:-]{0,95}$/u
@@ -43,7 +44,7 @@ async function finishCompact(transport, chat, agent, before, envelope, instructi
         opener?.body.command?.name !== 'compact' || opener.body.command.idle ||
         (opener.body.command.instructions ?? '') !== (instructions ?? '') ||
         !ownedTurn(receipt, prompt, page)) throw Error('context')
-    const read = await transport.call('agent.read', { id, limit: 100 })
+    const read = await readTurn(transport.call, id)
     if (read.agent !== agent || read.state === 'working' || read.orcaSessionId !== id) throw Error('context')
     const reply = checkedReply(read, id, prompt, chat, true, true)
     if (reply.text !== (completedQuestionText(receipt, prompt, page) ?? '')) throw Error('context')

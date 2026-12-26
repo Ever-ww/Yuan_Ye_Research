@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$Desktop)
+$ErrorActionPreference = 'Stop'
 # A newer PowerShell parent may omit the Windows PowerShell modules that provide Get-FileHash.
 $env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
 $project = Split-Path -Parent $PSScriptRoot
@@ -135,6 +136,7 @@ function Initialize-YYFrontend([string]$npm) {
     $installed = Get-Item -LiteralPath 'node_modules\.package-lock.json' -Force -ErrorAction SilentlyContinue
     $install = !$installed -or $lock.LastWriteTimeUtc -gt $installed.LastWriteTimeUtc
     $tools = @('vite', 'typescript', 'sirv')
+    if ($Desktop) { $tools += 'electron' }
     if (Test-Path -LiteralPath 'frontend\src\plugins\read\panel.ts') { $tools += @('pdfjs-dist', 'lucide') }
     if (Test-Path -LiteralPath 'frontend\src\plugins\write\panel.ts') { $tools += @('codemirror', '@codemirror/legacy-modes') }
     foreach ($tool in $tools) {
@@ -192,6 +194,10 @@ try {
         $env:Path = "$bin;$env:Path"
         if ($source) {
             Initialize-YYFrontend (Join-Path $bin 'npm.cmd')
+            if ($Desktop) {
+                & $node (Join-Path $PSScriptRoot 'setup-desktop.mjs')
+                if ($LASTEXITCODE -ne 0) { throw '桌面运行环境准备失败，请检查网络并重新打开 YY-Research-Desktop.cmd。' }
+            }
             $uv = $null
             $uvFailed = $false
             foreach ($service in @(
@@ -228,6 +234,12 @@ try {
     }
     if ($env:YY_SETUP_ONLY -eq '1') { Write-Host 'YY-Research 环境已就绪。'; exit 0 }
     Write-Host '正在打开 YY-Research…'
+    if ($Desktop) {
+        $env:npm_node_execpath = $node
+        Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+        Start-Process -FilePath (Join-Path $project 'node_modules\electron\dist\electron.exe') -ArgumentList 'desktop/main.cjs' -WorkingDirectory $project
+        exit 0
+    }
     & $node (Join-Path $PSScriptRoot 'launch-yy.mjs')
     exit $LASTEXITCODE
 } catch {

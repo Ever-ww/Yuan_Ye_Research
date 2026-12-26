@@ -21,8 +21,18 @@ export function questionBubble(signal: AbortSignal, dismiss: () => void, notify:
       </header>
       <div class="rq-scroll" tabindex="0">
         <h3></h3><div class="rq-answer"></div>
-        <div role="status" class="rq-message"></div><button class="rq-retry">重试</button>
-        <button class="rq-discard">取消本次提问</button>
+        <div role="status" class="rq-message"></div>
+        <div class="rq-failure" hidden>
+          <div><button class="rq-recover">重新获取已有回答</button>
+            <button class="rq-retry">重试</button><button class="rq-discard">取消本次提问</button>
+            <button class="rq-reset">重置当前论文会话</button></div>
+          <small></small>
+        </div>
+        <div class="rq-confirm rq-reset-confirm" role="alertdialog" aria-label="重置当前论文会话" hidden>
+          <strong>重置当前论文的小释会话？</strong>
+          <p>仅断开这篇论文与小释的关联，下次提问会新建会话。原 Orca 聊天、标注、问答和草稿都会保留，小译不受影响。</p>
+          <footer><button>取消</button><button>确认重置</button></footer>
+        </div>
       </div>
       <div class="rq-compose">
         <div class="rq-field"><textarea aria-label="向小释提问" rows="2" maxlength="5000"></textarea>
@@ -38,6 +48,11 @@ export function questionBubble(signal: AbortSignal, dismiss: () => void, notify:
   if (!sample) input.dataset.guide = 'read-question-input'
   const send = get<HTMLButtonElement>('.rq-send')
   const issue = get('.rq-issue')
+  const failure = get('.rq-failure')
+  const recover = get<HTMLButtonElement>('.rq-recover')
+  const reset = get<HTMLButtonElement>('.rq-reset')
+  const confirmation = get('.rq-reset-confirm')
+  const [cancelReset, confirmReset] = confirmation.querySelectorAll('button')
   const retry = get<HTMLButtonElement>('.rq-retry')
   const discard = get<HTMLButtonElement>('.rq-discard')
   const answer = get('.rq-answer'), scroll = get('.rq-scroll')
@@ -73,8 +88,10 @@ export function questionBubble(signal: AbortSignal, dismiss: () => void, notify:
     const ready = bot?.state === 'ready'
     issue.hidden = ready
     issue.textContent = ready ? '' : bot?.hint || '请重新检测小释。'
-    send.disabled = current?.pending?.controller ? false : !ready || !input.value.trim() || !!current?.saving
-    retry.disabled = !ready
+    send.disabled = current?.pending?.controller ? false :
+      !ready || !input.value.trim() || !!current?.saving || !confirmation.hidden
+    retry.disabled = recover.disabled = reset.disabled = confirmReset.disabled = !ready || !!current?.busy
+    discard.disabled = !!current?.busy
     regenerate.disabled = !ready || !!current?.busy
   }
 
@@ -120,9 +137,15 @@ export function questionBubble(signal: AbortSignal, dismiss: () => void, notify:
         }).catch(() => { /* The unformatted answer remains readable if formatting fails. */ })
       }
     }
-    const waiting = preview?.sourceId ? '小释正在重新生成…' : '小释正在思考…'
-    get('.rq-message').textContent = preview?.error || (preview?.controller && !preview.preview ? waiting : '')
-    retry.hidden = discard.hidden = !preview?.error
+    const waiting = preview?.recovering ? '正在获取已有回答…'
+      : preview?.sourceId ? '小释正在重新生成…' : '小释正在思考…'
+    confirmation.hidden = true
+    failure.hidden = !preview?.error
+    recover.hidden = reset.hidden = sample || !!preview?.reset
+    get('.rq-failure small').textContent = sample ? '' :
+      (recover.hidden ? '' : '获取已有回答不会发送新消息。') + '重试会重新提问，可能产生费用。'
+    get('.rq-message').textContent = preview?.error && thread.saving ? '正在重置小释会话…'
+      : preview?.error || (preview?.controller && !preview.preview ? waiting : '')
     if (input.value !== thread.draft) input.value = thread.draft
     input.placeholder = thread.count ? '继续追问…' : '针对选中的原文提问…'
     if (sample) input.placeholder = '试着提问，查看预设回答…'
@@ -136,18 +159,18 @@ export function questionBubble(signal: AbortSignal, dismiss: () => void, notify:
 
   let preparing = false
   async function submit(action: QuestionAction) {
-    if (!current || bot?.state !== 'ready' || current.busy || preparing) return
+    if (!current || bot?.state !== 'ready' || current.busy || preparing || !confirmation.hidden) return
     const thread = current, revision = bot.revision, draft = input.value, page = thread.page
     preparing = true
     try {
-      if (live && !await live.beforeQuestion()) return
+      if (action !== 'recover' && live && !await live.beforeQuestion()) return
     } finally { preparing = false }
     if (signal.aborted || document.hidden || !box.getClientRects().length ||
-        current !== thread || current.page !== page || current.busy ||
+        current !== thread || current.page !== page || current.busy || !confirmation.hidden ||
         bot?.state !== 'ready' || bot.revision !== revision || draft !== input.value) return
     if (action === 'send') current.draft = input.value
     void current.send(action, bot.revision).then(() => {
-      if (live && !signal.aborted && current) void liveQuestions.refreshLive()
+      if (action !== 'recover' && live && !signal.aborted && current) void liveQuestions.refreshLive()
     })
   }
   input.oninput = () => {
@@ -162,6 +185,26 @@ export function questionBubble(signal: AbortSignal, dismiss: () => void, notify:
   }
   send.onclick = () => current?.pending?.controller ? current.stop() : submit('send')
   retry.onclick = () => submit('retry')
+  recover.onclick = () => submit('recover')
+  reset.onclick = () => {
+    if (!current?.preview?.error || current.busy || bot?.state !== 'ready' || sample) return
+    const thread = current, revision = bot.revision
+    failure.hidden = true
+    confirmation.hidden = false
+    target()
+    cancelReset.focus()
+    confirmReset.onclick = () => {
+      if (confirmation.hidden || current !== thread || bot?.state !== 'ready' || bot.revision !== revision) return
+      void thread.resetChat(revision)
+      input.focus({ preventScroll: true })
+    }
+  }
+  cancelReset.onclick = () => {
+    confirmation.hidden = true
+    failure.hidden = false
+    target()
+    reset.focus()
+  }
   regenerate.onclick = e => { if (e.detail < 2) submit('regenerate') }
   discard.onclick = () => { current?.discard(); input.focus({ preventScroll: true }) }
   refresh.onclick = async () => {
@@ -187,13 +230,18 @@ export function questionBubble(signal: AbortSignal, dismiss: () => void, notify:
     if (e.key !== 'Escape' || e.isComposing) return
     e.preventDefault()
     e.stopPropagation()
-    if (expanded) expansion.restore()
+    if (!confirmation.hidden) cancelReset.click()
+    else if (expanded) expansion.restore()
     else dismiss()
   }
   signal.addEventListener('abort', () => clearTimeout(copyTimer), { once: true })
   return {
     box, render,
-    status(info: XiaoshiStatus) { bot = info; target() },
+    status(info: XiaoshiStatus) {
+      if (!confirmation.hidden && bot?.revision !== info.revision) cancelReset.click()
+      bot = info
+      target()
+    },
     open(thread: QuestionThread, preferLive = false) {
       current = thread
       box.open = true

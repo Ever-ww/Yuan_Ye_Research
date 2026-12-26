@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS paper_chats (
     paper_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     destination TEXT NOT NULL,
     session_id TEXT NOT NULL,
+    chat_session_id TEXT,
     last_turn TEXT,
     request_id TEXT,
     prompt_hash TEXT,
@@ -173,10 +174,12 @@ class Library:
         self.database = root / "library.sqlite3"
         with self.connect() as db:
             # Lock before checking the schema so concurrent starts cannot both
-            # attempt to upgrade an existing single-color library.
+            # attempt to add a missing column.
             db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
             if not any(row["name"] == "color" for row in db.execute("PRAGMA table_info(paper_annotations)")):
                 db.execute("ALTER TABLE paper_annotations ADD COLUMN color TEXT NOT NULL DEFAULT 'yellow'")
+            if not any(row["name"] == "chat_session_id" for row in db.execute("PRAGMA table_info(paper_chats)")):
+                db.execute("ALTER TABLE paper_chats ADD COLUMN chat_session_id TEXT")
 
     @contextmanager
     def connect(self, write=False):
@@ -197,21 +200,31 @@ class Library:
     def paper_chat(self, paper_id: str, destination: str) -> dict | None:
         with self.connect() as db:
             row = db.execute(
-                "SELECT session_id AS id, last_turn AS lastTurn, request_id AS requestId, "
+                "SELECT session_id AS id, chat_session_id AS chatSessionId, last_turn AS lastTurn, request_id AS requestId, "
                 "prompt_hash AS promptHash FROM paper_chats WHERE paper_id=? AND destination=?",
                 (paper_id, destination),
             ).fetchone()
         return {k: v for k, v in dict(row).items() if v is not None} if row else None
 
+    def reset_paper_chat(self, paper_id: str, destination: str):
+        # Only forget this private routing checkpoint. No Orca session, PDF,
+        # annotation, translation or other paper is deleted.
+        with self.connect(write=True) as db:
+            self.require_pdf(db, paper_id)
+            db.execute("DELETE FROM paper_chats WHERE paper_id=? AND destination=?", (paper_id, destination))
+
     def save_paper_chat(self, paper_id: str, destination: str, chat: dict):
         # Store only private routing metadata. No prompt, reply, title or pairing credentials.
         with self.connect(write=True) as db:
             result = db.execute(
-                "INSERT INTO paper_chats (paper_id, destination, session_id, last_turn, request_id, prompt_hash) "
-                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(paper_id, destination) DO UPDATE SET "
+                "INSERT INTO paper_chats (paper_id, destination, session_id, chat_session_id, last_turn, request_id, prompt_hash) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(paper_id, destination) DO UPDATE SET "
+                "chat_session_id=COALESCE(excluded.chat_session_id, paper_chats.chat_session_id), "
                 "last_turn=excluded.last_turn, request_id=excluded.request_id, prompt_hash=excluded.prompt_hash "
-                "WHERE paper_chats.session_id=excluded.session_id",
-                (paper_id, destination, chat["id"], chat.get("lastTurn"), chat.get("requestId"), chat.get("promptHash")),
+                "WHERE paper_chats.session_id=excluded.session_id AND (paper_chats.chat_session_id IS NULL "
+                "OR excluded.chat_session_id IS NULL OR paper_chats.chat_session_id=excluded.chat_session_id)",
+                (paper_id, destination, chat["id"], chat.get("chatSessionId"), chat.get("lastTurn"),
+                 chat.get("requestId"), chat.get("promptHash")),
             )
             if result.rowcount != 1:
                 raise HTTPException(409, "论文已关联其他聊天，请检查 Orca 中的对应会话。")

@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "src"))
 from read.api import create_app  # noqa: E402
 from read.library import Library  # noqa: E402
 from read.orca_translate import Xiaoshi  # noqa: E402
+from yy.orca_bridge import OrcaTurn  # noqa: E402
 
 
 RECT = {"page": 1, "x": 0.1, "y": 0.75, "w": 0.3, "h": 0.05}
@@ -111,6 +112,29 @@ class AnnotationAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(f"items/{self.paper}/pdf")).content, self.pdf)
         with Library(self.root).connect() as db:
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    async def test_upgrade_keeps_paper_chat_and_binds_only_one_structured_session(self):
+        key = (self.paper, "explain")
+        original = {"id": "root", "lastTurn": "a" * 64}
+        library = Library(self.root)
+        library.save_paper_chat(*key, original)
+        with library.connect(write=True) as db:
+            db.execute("ALTER TABLE paper_chats DROP COLUMN chat_session_id")
+        library = Library(self.root)
+        self.assertEqual(library.paper_chat(*key), original)
+        turn = OrcaTurn(lambda chat: library.save_paper_chat(*key, chat), original)
+        pending = {**original, "chatSessionId": "child", "requestId": "r2", "promptHash": "b" * 64}
+        turn.record(pending)
+        self.assertEqual(Library(self.root).paper_chat(*key), pending)
+        for invalid in ("other", "", "x" * 257, "bad\n", None, 1):
+            with self.assertRaises(HTTPException):
+                turn.record({**pending, "chatSessionId": invalid})
+        turn.record({"id": "root", "lastTurn": "c" * 64}, final=True)
+        with self.assertRaises(HTTPException):
+            library.save_paper_chat(*key, {**original, "chatSessionId": "other"})
+        self.assertEqual(Library(self.root).paper_chat(*key),
+                         {"id": "root", "chatSessionId": "child", "lastTurn": "c" * 64})
+        self.assertEqual((await self.client.get(f"items/{self.paper}/pdf")).content, self.pdf)
 
     async def test_recolor_and_legacy_toggle_leave_answers_and_other_papers_intact(self):
         request = {"anchor": ANCHOR, "highlighted": True}
@@ -224,6 +248,61 @@ class AnnotationAPI(unittest.IsolatedAsyncioTestCase):
                              {**source, "文件名": "Other.pdf", "题名": None,
                               "PDF路径": str(library.pdf(other).resolve())})
             self.assertEqual(bridge.await_count, 4)
+
+    async def test_recover_only_the_pending_qa_receipt_once_and_reset_only_this_paper(self):
+        library = Library(self.root)
+        other = await self.upload("Other.pdf")
+        self.bot = Xiaoshi(library=library)
+        self.start()
+        target = {"botId": "native", "agent": "codex", "model": "m",
+                  "agentOptions": [{"id": "codex", "model": "m"}]}
+        receipt = {"id": "old", "requestId": "pending", "promptHash": "e" * 64}
+        with patch("read.orca_translate._bridge", return_value=target) as bridge:
+            revision = (await self.bot.detect())["revision"]
+            recover = {**ASK, "revision": revision, "recover": True}
+            reset = {"revision": revision, "confirm": True}
+            key = self.bot._paper_key(self.paper, self.bot.current)
+            library.save_paper_chat(*key, receipt)
+            library.save_paper_chat(other, key[1], {"id": "another"})
+            library.save_paper_chat(self.paper, "translator", {"id": "translation"})
+            await self.post("highlight", {"anchor": ANCHOR, "highlighted": True})
+            await self.post("ask", {**recover, "recover": 1}, 422)
+            for invalid in (False, 1, "true", None):
+                await self.post("reset-chat", {**reset, "confirm": invalid}, 422)
+            await self.post("reset-chat", {**reset, "revision": "stale"}, 409)
+            await self.post("reset-chat", {**reset, "sessionId": "other"}, 422)
+            lock = self.bot._paper_locks[self.paper] = asyncio.Lock()
+            async with lock:
+                await self.post("reset-chat", reset, 409)
+                self.assertEqual((await self.post("ask", recover))[-1]["status"], 409)
+            self.assertEqual(library.paper_chat(*key), receipt)
+            bridge.assert_awaited_once_with("detect-xiaoshi")
+            bridge.reset_mock()
+            bridge.side_effect = HTTPException(409, "未能核对原回答")
+            self.assertEqual((await self.post("ask", recover))[-1]["detail"], "未能核对原回答")
+            self.assertEqual(library.paper_chat(*key), receipt)
+            bridge.side_effect = None
+            final = {"id": "old", "lastTurn": "b" * 64}
+            bridge.return_value = {"paperChat": final, "text": "已取回"}
+            group = (await self.post("ask", recover))[-1]["group"]
+            self.assertEqual([item["answer"] for item in group["answers"]], ["已取回"])
+            self.assertTrue(group["highlighted"])
+            self.assertEqual(library.paper_chat(*key), final)
+            self.assertIn("没有待取回", (await self.post("ask", recover))[-1]["detail"])
+            self.assertEqual(await self.post("reset-chat", reset), {"reset": True})
+            self.assertIsNone(library.paper_chat(*key))
+            self.assertEqual(library.paper_chat(other, key[1]), {"id": "another"})
+            self.assertEqual(library.paper_chat(self.paper, "translator"), {"id": "translation"})
+            self.assertEqual((await self.client.get(self.path)).json(), [group])
+            self.assertEqual(bridge.await_count, 2)
+            for call in bridge.await_args_list:
+                self.assertEqual(call.args, ("recover-ask",))
+                self.assertEqual(call.kwargs["paperChat"], receipt)
+                self.assertNotIn("live", call.kwargs)
+            bridge.return_value = {"text": "新回答", "paperChat": {"id": "new", "lastTurn": "c" * 64}}
+            next_group = (await self.post("ask", {**ASK, "revision": revision}))[-1]["group"]
+            self.assertEqual(len(next_group["answers"]), 2)
+            self.assertIsNone(bridge.await_args.kwargs["paperChat"])
 
     async def test_question_refuses_redirected_file_or_paper_trashed_while_queued(self):
         library = Library(self.root)

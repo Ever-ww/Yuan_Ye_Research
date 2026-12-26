@@ -110,6 +110,6 @@ export const guides: Record<string, Guide> = {
   },
   orca: {
     links: orcaLinks,
-    help: '请在 Orca 中使用支持 Low 推理强度的模型。同篇论文沿用对话，更换 Bot、Agent 或模型后会使用独立对话。每个标签单独确认发送。Orca 保留对话记录，模型服务可能计费。',
+    help: '小译的推理强度固定为 Low。请在 Orca 中使用支持 Low 的模型。同篇论文沿用对话，更换 Bot、Agent 或模型后会使用独立对话。每个标签单独确认发送。Orca 保留对话记录，模型服务可能计费。',
   },
 }

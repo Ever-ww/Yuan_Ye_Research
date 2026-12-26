@@ -116,5 +116,5 @@ export async function chatFixture(t, { empty = false, hold = false, approve = fa
     method:'POST',headers:{origin,'content-type':'application/json','x-yy-action':'1',...headers},
     body:JSON.stringify(body),
   })
-  return {state,post,origin,base,turns,created,decisions,calls,finish:finish.resolve}
+  return {state,post,origin,base,turns,created,decisions,calls,handlers,finish:finish.resolve}
 }

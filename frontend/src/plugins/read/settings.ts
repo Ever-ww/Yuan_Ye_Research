@@ -111,7 +111,7 @@ function configuration(item: Provider, row: HTMLDetailsElement, signal: AbortSig
         : '已启用 YY 内置小译，使用 Orca 的默认 Agent 和模型。首次翻译或测试时会在本机创建单独的文件夹工作区。'))
     }
     if (item.botMode !== 'native' && !item.botHint?.includes('请求批准')) {
-      body.append(node('p', '如需原生 Bot，在 Orca → Bots → 新建 Bot 中命名为「小译」。选择「请求批准」，推理强度选 Low。仅用于翻译，关闭例行活动。'))
+      body.append(node('p', '如需原生 Bot，在论文翻译栏选择「Orca · 小译」，点击「创建 Bot」。创建时权限固定为「请求批准」。'))
     }
     if (skills) body.append(skills.host)
     const actions = node('div', '', 'rs-actions')

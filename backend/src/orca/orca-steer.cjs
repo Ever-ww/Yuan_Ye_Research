@@ -5,6 +5,7 @@
 const { createHash } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 const { checkedReply } = require('./bot.cjs')
+const { readTurn } = require('./orca-journal.cjs')
 const { cancellableTurnId, completedQuestionText } = require('./orca-live-text.cjs')
 const { history } = require('./orca-switch.cjs')
 
@@ -59,16 +60,16 @@ function groupReply(page, id, previous, count, hash, interrupted = false) {
 
 // A confirmed steer may be followed by Stop, a disconnect, or a restart.
 // Reconcile the exact group without applying or resending a previous edit.
-async function recoverSteer({ call }, chat, checkpoint) {
+async function recoverSteer({ call }, chat, checkpoint, snapshot) {
   const match = /^steer:(\d+):(.+)$/.exec(chat.requestId)
   if (!match) throw Error('pending')
   const requestId = match[2]
-  const done = await call('agent.wait', { requestId, timeoutMs: 1500 }, { timeoutMs: 3500 })
+  const done = snapshot?.done ?? await call('agent.wait', { requestId, timeoutMs: 1500 }, { timeoutMs: 3500 })
   if (done.status !== 'done' || done.turn !== 'shared' || done.requestId !== requestId ||
       done.orcaSessionId !== chat.id || !['success', 'failure', 'cancellation'].includes(done.outcome)) {
     throw Error('pending')
   }
-  const page = await call('agent.read', { id: chat.id, limit: 100 })
+  const page = snapshot?.page ?? await readTurn(call, chat.id)
   const reply = groupReply(page, chat.id, chat.lastTurn ? chat : null, Number(match[1]),
     chat.promptHash, done.outcome !== 'success')
   const verified = { id: chat.id, lastTurn: reply.lastTurn }
@@ -217,7 +218,7 @@ class TurnControl {
     await Promise.all(this.additions.map(async ({ receipt: { requestId } }) => {
       check(await call('agent.wait', { requestId, timeoutMs: 1500 }, { timeoutMs: 3500 }), requestId)
     }))
-    const page = await call('agent.read', { id, limit: 100 })
+    const page = await readTurn(call, id, true, this.base.chat.sessionId)
     const reply = groupReply(page, id, this.previous, this.additions.length + 1, this.hash)
     const journal = await this.snapshot()
     requireProof(journal && completedQuestionText(this.base, this.prompt, journal, true) === reply.text)

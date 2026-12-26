@@ -1,5 +1,5 @@
 # Load only a throw-away build, never the real app entry point or a real profile.
-param([ValidateSet('Defaults','Selected','Application','Draw','Bundle','Settings')][string]$Test)
+param([ValidateSet('Defaults','Selected','Application','Draw','Bundle','Settings','Desktop')][string]$Test)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $base = (Get-Location).Path
@@ -36,6 +36,17 @@ if ($Test -eq 'Draw') {
         $bitmap.Save((Join-Path $base 'preview.png'),[Drawing.Imaging.ImageFormat]::Png)
         $bitmap.Dispose()
     } finally { $form.Dispose() }
+} elseif ($Test -eq 'Desktop') {
+    $job = [Activator]::CreateInstance($assembly.GetType('YYRemoval.Runner'),$flags,$null,[object[]]@($store,$hash),$null)
+    $other = Start-Process -FilePath "$base\YY-Research.exe" -ArgumentList '4000' -PassThru -WindowStyle Hidden
+    $own = Start-Process -FilePath "$root\YY-Research.exe" -ArgumentList '1200' -PassThru -WindowStyle Hidden
+    try {
+        $job.GetType().GetMethod('WaitForDesktop',$flags).Invoke($job,$null)
+        if (!$own.HasExited -or $other.HasExited) { throw 'Desktop wait must match the current package only' }
+    } finally {
+        $own.WaitForExit()
+        $other.WaitForExit()
+    }
 } elseif ($Test -eq 'Application' -or $Test -eq 'Bundle') {
     $type.GetMethod('Program',$flags).Invoke($store,[object[]]@($hash,[Action[int]]{}))
 } else {

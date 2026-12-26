@@ -5,12 +5,13 @@
 const { resolve } = require('node:path')
 const { mkdirSync, lstatSync } = require('node:fs')
 const { createInterface } = require('node:readline')
-const { BotError, check, checkModel, runtime, connection, createBot, submit } = require('../orca/bot.cjs')
+const { BotError, check, checkModel, runtime, connection, createBot, submit, confirmChat } = require('../orca/bot.cjs')
 
 const explainer = '小释'
+const translator = '小译'
 
 async function destination(call, question) {
-  const name = question ? explainer : '小译'
+  const name = question ? explainer : translator
   const [{ agents, settings: installed }, { botsEnabled, bots }] = await Promise.all([
     call('preflight.installedAgents', {}), call('bots.list'),
   ])
@@ -74,7 +75,7 @@ async function openChat(call, launch, folder, target) {
   else await call('repo.add', { path: folder, kind: 'folder' })
   const chat = await launch(folder, target.capabilities, target.agent)
   check(chat?.kind === 'structured' && chat.sessionId, 'chat')
-  await call('agentSession.rename', { sessionId: chat.sessionId, name: '小译' })
+  await call('agentSession.rename', { sessionId: chat.sessionId, name: translator })
   return chat.sessionId
 }
 
@@ -84,10 +85,16 @@ async function prepareTranslation({ call, optionEnvelope }, sessionId, expectedM
   try {
     const { current, models, modelsKnown } = await call('agentSession.options', { sessionId })
     checkModel(current, expectedModel)
-    if (current?.effort === 'low') return
     const model = models?.find(m => current?.model ? m.id === current.model : m.isDefault)
-    check(modelsKnown !== false && model?.effortsKnown !== false &&
-      model?.efforts?.some(e => e.value === 'low'), 'effort')
+    const levels = [...(model?.efforts ?? []), ...(model?.chatEfforts ?? [])]
+    const supportsLow = levels.some(e => e.value === 'low')
+    if (current?.effort === 'low') {
+      // A stale saved option must not override a known incompatibility.
+      const known = modelsKnown !== false && (model?.effortsKnown ?? (levels.length > 0))
+      check(!known || supportsLow, 'effort')
+      return
+    }
+    check(modelsKnown !== false && model?.effortsKnown !== false && supportsLow, 'effort')
     const { page } = await call('agentSession.history', { sessionId, direction: 'tail', limit: 1 })
     check(page?.sessionId === sessionId && Number.isSafeInteger(page.fence) && page.fence > 0, 'effort')
     const fields = { key: 'effort', value: 'low' }
@@ -128,10 +135,28 @@ async function withSkills(input, question) {
 
 async function run(transport, input, emit, checkpoint, signal) {
   const { call, launch } = transport
+  if (input.op === 'xiaoyi-options') {
+    const choices = await transport.creationOptions()
+    const agents = choices.agents.filter(a => a.permissions.includes('ask')).map(a => ({
+      id: a.id, permissions: ['ask'],
+      models: a.models.map(model => ({ ...model, efforts: model.efforts.filter(e => e.id === 'low') }))
+        .filter(model => model.efforts.length),
+    })).filter(a => a.models.length)
+    return { agents, defaultAgent: agents.find(a => a.id === choices.defaultAgent)?.id ?? agents[0]?.id ?? '' }
+  }
+  if (input.op === 'create-xiaoyi') {
+    // Recheck the exact policy on the trusted side. createBot also reads the
+    // current Orca catalog again before it can request temporary pairing.
+    const fields = input.fields
+    if (!fields?.agent || !fields.model || fields.effort !== 'low' || fields.permissionMode !== 'ask') {
+      return { state: 'rejected' }
+    }
+    return createBot(transport, input, translator, signal)
+  }
   if (input.op === 'xiaoshi-options') return transport.creationOptions()
   if (input.op === 'create-xiaoshi') return createBot(transport, input, explainer, signal)
   if (input.op === 'connect' || input.op === 'disconnect') return connection(transport, input)
-  const question = input.op === 'ask' || input.op === 'detect-xiaoshi'
+  const question = input.op === 'ask' || input.op === 'recover-ask' || input.op === 'detect-xiaoshi'
   const target = await destination(call, question)
   if (target.noBot) {
     check(input.op === 'detect-xiaoshi', 'changed')
@@ -147,6 +172,15 @@ async function run(transport, input, emit, checkpoint, signal) {
   signal?.throwIfAborted()
   const request = await withSkills(input, question)
   signal?.throwIfAborted()
+  if (input.op === 'recover-ask') {
+    // Only a server-held, unconfirmed receipt qualifies. Never open a chat,
+    // change options, or fall through to agent.send on a failed recovery.
+    const chat = input.paperChat
+    check(chat?.id && chat.requestId && chat.promptHash, 'context')
+    const reply = await confirmChat(call, chat, true, true)
+    check(reply?.text && reply.prompt === request.instruction + '\n\n' + request.text.trim(), 'context')
+    return { text: reply.text, paperChat: { id: chat.id, lastTurn: reply.lastTurn } }
+  }
   const id = input.paperChat?.id ?? await openChat(call, launch, input.folder, target)
   if (input.paperChat === null) checkpoint?.({ id })
   return submit(transport, id, request, {
@@ -165,7 +199,8 @@ if (require.main === module) {
       const input = JSON.parse(line)
       const emit = input.stream ? delta => process.stdout.write(JSON.stringify({ delta }) + '\n') : undefined
       const record = input.trackChat ? checkpoint => process.stdout.write(JSON.stringify({ checkpoint }) + '\n') : undefined
-      return run(runtime(input.launcher, explainer), input, emit, record, input.op === 'ask' ? controller.signal : undefined)
+      const name = input.op === 'create-xiaoyi' ? translator : explainer
+      return run(runtime(input.launcher, name), input, emit, record, input.op === 'ask' ? controller.signal : undefined)
     }).then(output, error => output({ error: error instanceof BotError ? error.message : 'protocol' }))
   })
 }

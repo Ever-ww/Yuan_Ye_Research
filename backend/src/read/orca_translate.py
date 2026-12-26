@@ -29,7 +29,7 @@ _ERRORS = {
     "ambiguous": "Orca 中有多个「小译」，请保留唯一同名 Bot 后重新检测。",
     "paused": "请在 Orca 中启用 Bots 并恢复「小译」。",
     "permissions": "在 Orca 左侧右键「小译」→「Bot 设置…」→「智能体」下的「权限」，选择「请求批准」，再点「重新检测」。",
-    "effort": "小译无法确认 Low 推理强度，未发送原文。请为当前智能体选择支持 Low 的模型。使用原生 Bot 时，可在「Bot 设置…」中调整模型和推理强度。",
+    "effort": "小译的推理强度固定为 Low。当前会话无法确认 Low，未发送原文。请在 Orca 中选择支持 Low 的模型，再重新检测。",
     "missing": "当前智能体未安装或未启用。请在 Orca 中检查小译的智能体设置，再回到 Read 重新检测。",
     "changed": "小译配置已变化或聊天模型与小译不一致。请重新检测并确认，若仍有提示，请核对 Orca 中这篇论文的聊天模型。未发送原文。",
     "context": "无法核对这篇论文的上轮译文。请检查小译聊天是否被修改或删除。本次未发送原文，也未另开聊天。",
@@ -54,7 +54,8 @@ async def _bridge(op: str, *, emit=None, turn=None, **fields) -> dict:
         fields["stream"] = True
     code, result = await invoke(
         "read/orca-bot.cjs", op, fields,
-        timeout={"translate": 52, "ask": 205, "connect": 30, "create-xiaoshi": 55}.get(op, 12),
+        timeout={"translate": 52, "ask": 205, "recover-ask": 45, "connect": 30,
+                 "create-xiaoshi": 55, "create-xiaoyi": 55}.get(op, 12),
         emit=emit, turn=turn,
     )
     if code:
@@ -94,6 +95,8 @@ class _PaperBot:
     """One instance per role. Detection never dispatches messages or pairs devices."""
 
     _question = False
+    _role = "xiaoyi"
+    _name = "小译"
 
     def __init__(self, initial: Provider, *, library=None):
         self.current = initial
@@ -110,14 +113,20 @@ class _PaperBot:
         self._library = library
         self._sessions = {}
         self._turns = set()
+        self._creating: asyncio.Task | None = None
+        self._creation_device: dict | None = None
+        self._revoking_creation = asyncio.Lock()
 
-    def _paper_turn(self, paper_id, provider):
+    def _paper_key(self, paper_id, provider):
         # Provider revision, tab and languages can change without changing who
         # receives the passage. Never reuse another Bot's or model's context.
         identity = [provider.bot_id, provider.agent, provider.models[0]]
         if self._question:
             identity.insert(0, "xiaoshi")
-        key = (paper_id, sha256(json.dumps(identity).encode()).hexdigest())
+        return paper_id, sha256(json.dumps(identity).encode()).hexdigest()
+
+    def _paper_turn(self, paper_id, provider):
+        key = self._paper_key(paper_id, provider)
         if self._library:
             return OrcaTurn(lambda chat: self._library.save_paper_chat(*key, chat),
                              self._library.paper_chat(*key))
@@ -135,14 +144,16 @@ class _PaperBot:
     @property
     def busy(self) -> bool:
         return (bool(self._turns) or self._pairing_lock.locked() or self._live_lock.locked()
+                or self._creating is not None or self._revoking_creation.locked()
                 or self._live_change is not None and not self._live_change[1].done())
 
     @property
     def has_devices(self) -> bool:
-        return self._live is not None or self._pending_disconnect is not None
+        return self._live is not None or self._pending_disconnect is not None or self._creation_device is not None
 
     async def release_devices(self) -> None:
-        await self.set_live(False)
+        # Revoke independent live and one-shot creation devices, even if one fails.
+        await asyncio.gather(self.set_live(False), self.disconnect_creation(), return_exceptions=True)
 
     async def set_live(self, connect: bool) -> dict[str, bool]:
         # A caller closing its tab must not discard the result of a pairing already underway.
@@ -204,7 +215,7 @@ class _PaperBot:
                     raise HTTPException(502, _ERRORS["live-disconnect"])
                 self._pending_disconnect = None
 
-    async def close_live(self):
+    async def _close_stream(self):
         # The YY host gives the worker 4.5 seconds before terminating it.
         if self._live is None and self._pending_disconnect is None and self._live_change is None:
             return
@@ -306,63 +317,30 @@ class _PaperBot:
                 log_event("read", "orca.live.fallback", level="warn")
                 self._pending_disconnect, self._live = live, None
                 self._live_task(False)
-            answer = result.get("text")
-            try:
-                answer = visible_text(answer) if isinstance(answer, str) else ""
-            except ValueError:
-                raise HTTPException(502, _ERRORS["reply"]) from None
-            if not answer:
-                raise HTTPException(502, INVALID_RESPONSE)
-            if turn:
-                turn.record(result.get("paperChat"), final=True)
-            return answer.strip()
+            return self._answer(result, turn)
         except HTTPException:
             self._expires = 0
             raise
 
-
-class Xiaoyi(_PaperBot):
-    async def detect(self, *, refresh=False, revision=None) -> Provider:
-        return await self._resolve(refresh=refresh, revision=revision)
-
-
-def _question_hint(message: str) -> str:
-    return message.replace("小译", "小释").replace("译文", "回答").replace("翻译", "问答")
-
-
-class Xiaoshi(_PaperBot):
-    """Only the user's native 小释 may receive a question, with its Orca settings."""
-
-    _question = True
-
-    def __init__(self, *, library=None, xiaoyi=None):
-        super().__init__(Provider("orca"), library=library)
-        self._creating: asyncio.Task | None = None
-        self._creation_device: dict | None = None
-        self._revoking_creation = asyncio.Lock()
-        if xiaoyi is not None:
-            # Pair offers rotate on the host. Serialize creation across roles,
-            # but never share a device, credential, approval or active chat.
-            self._pairing_lock = xiaoyi._pairing_lock
-
-    @property
-    def busy(self) -> bool:
-        return super().busy or self._creating is not None or self._revoking_creation.locked()
-
-    @property
-    def has_devices(self) -> bool:
-        return super().has_devices or self._creation_device is not None
-
-    async def release_devices(self) -> None:
-        # These two pairings are independent. Always settle both attempts.
-        await asyncio.gather(super().release_devices(), self.disconnect_creation(), return_exceptions=True)
+    @staticmethod
+    def _answer(result, turn):
+        answer = result.get("text")
+        try:
+            answer = visible_text(answer) if isinstance(answer, str) else ""
+        except ValueError:
+            raise HTTPException(502, _ERRORS["reply"]) from None
+        if not answer.strip():
+            raise HTTPException(502, INVALID_RESPONSE)
+        if turn:
+            turn.record(result.get("paperChat"), final=True)
+        return answer.strip()
 
     async def creation_options(self) -> dict:
         try:
-            result = CreationOptions.model_validate(await _bridge("xiaoshi-options")).model_dump()
+            result = CreationOptions.model_validate(await _bridge(f"{self._role}-options")).model_dump()
         except (HTTPException, ValidationError):
             if self._creation_device is None:
-                raise HTTPException(503, "未能读取小释的创建选项，请检查本机 Orca 后重试。") from None
+                raise HTTPException(503, f"未能读取{self._name}的创建选项，请检查本机 Orca 后重试。") from None
             # Preserve access to the revoke action even if Orca has gone offline.
             result = {"defaultAgent": "", "agents": []}
         return {**result, "pendingDisconnect": self._creation_device is not None}
@@ -370,7 +348,7 @@ class Xiaoshi(_PaperBot):
     async def create(self, fields: dict) -> dict:
         # Never queue a second creation behind a failed or unconfirmed request.
         if self._creating is not None or self._pairing_lock.locked():
-            raise HTTPException(409, "正在创建小释或连接 Orca，请稍后重新检测。")
+            raise HTTPException(409, f"正在创建{self._name}或连接 Orca，请稍后重新检测。")
         if self._creation_device is not None:
             return {"state": "unavailable", "pendingDisconnect": True}
         task = asyncio.create_task(self._create_once(fields))
@@ -386,12 +364,19 @@ class Xiaoshi(_PaperBot):
 
     async def _create_once(self, fields: dict) -> dict:
         async with self._pairing_lock:
-            status = await self.detect(refresh=True)
-            if status["state"] != "missing":
-                state = "existing" if status["state"] == "ready" else "unavailable"
-                return {"state": state, "pendingDisconnect": False}
+            # Only a confirmed absence permits pairing. The translator reports
+            # its built-in fallback instead of a missing-Bot status.
             try:
-                result = await _bridge("create-xiaoshi", fields=fields, confirm=True)
+                provider = await self._resolve(refresh=True)
+            except HTTPException:
+                return {"state": "unavailable", "pendingDisconnect": False}
+            if provider.bot_id:
+                return {"state": "existing", "pendingDisconnect": False}
+            missing = provider.bot_hint == _NO_XIAOSHI if self._question else bool(provider.url)
+            if not missing:
+                return {"state": "unavailable", "pendingDisconnect": False}
+            try:
+                result = await _bridge(f"create-{self._role}", fields=fields, confirm=True)
             except HTTPException:
                 # An interrupted private pipe may have lost the final response.
                 # Do not try to create again or infer success from a stale cache.
@@ -426,9 +411,33 @@ class Xiaoshi(_PaperBot):
             await self.disconnect_creation()
 
         try:
-            await asyncio.gather(super().close_live(), asyncio.wait_for(cleanup_creation(), _CLOSE_TIMEOUT))
+            await asyncio.gather(self._close_stream(), asyncio.wait_for(cleanup_creation(), _CLOSE_TIMEOUT))
         except asyncio.TimeoutError:
             pass
+
+
+class Xiaoyi(_PaperBot):
+    async def detect(self, *, refresh=False, revision=None) -> Provider:
+        return await self._resolve(refresh=refresh, revision=revision)
+
+
+def _question_hint(message: str) -> str:
+    return message.replace("小译", "小释").replace("译文", "回答").replace("翻译", "问答")
+
+
+class Xiaoshi(_PaperBot):
+    """Only the user's native 小释 may receive a question, with its Orca settings."""
+
+    _question = True
+    _role = "xiaoshi"
+    _name = "小释"
+
+    def __init__(self, *, library=None, xiaoyi=None):
+        super().__init__(Provider("orca"), library=library)
+        if xiaoyi is not None:
+            # Pair offers rotate on the host. Serialize creation across roles,
+            # but never share a device, credential, approval or active chat.
+            self._pairing_lock = xiaoyi._pairing_lock
 
     async def detect(self, *, refresh=False) -> dict:
         provider = await self._resolve(refresh=refresh)
@@ -446,15 +455,45 @@ class Xiaoshi(_PaperBot):
         except HTTPException as exc:
             raise HTTPException(exc.status_code, _question_hint(exc.detail)) from None
 
-    async def ask(self, *, paper_id: str, revision: str, passage: str, question: str, emit,
-                  pages: list[int] | None = None) -> str:
-        if not paper_id or not passage.strip() or not question.strip():
-            raise HTTPException(400, "请选中论文原文并输入问题。")
+    async def _question_provider(self, revision: str):
         provider = await self._resolve()
         if not provider.url or not provider.bot_id:
             raise HTTPException(409, _question_hint(provider.bot_hint or _START_ORCA))
         if provider.revision != revision:
             raise HTTPException(409, _question_hint(_ERRORS["changed"]))
+        return provider
+
+    async def reset_chat(self, paper_id: str, revision: str):
+        provider = await self._question_provider(revision)
+        lock = self._paper_locks.get(paper_id)
+        if lock and lock.locked():
+            raise HTTPException(409, "小释正在处理这篇论文的问题，请稍后再重置。")
+        key = self._paper_key(paper_id, provider)
+        if self._library:
+            self._library.reset_paper_chat(*key)
+        else:
+            self._sessions.pop(key, None)
+
+    async def _recover(self, provider, paper_id, instruction, text):
+        # Never enqueue a recovery behind another turn that might replace the receipt.
+        lock = self._paper_locks.setdefault(paper_id, asyncio.Lock())
+        if lock.locked():
+            raise HTTPException(409, "小释仍在处理这篇论文的问题，请稍后再取回。")
+        async with lock:
+            turn = self._paper_turn(paper_id, provider)
+            if not turn.previous or not turn.previous.get("requestId"):
+                raise HTTPException(409, "没有待取回的回答。未向小释发送问题。")
+            result = await _bridge(
+                "recover-ask", botId=provider.bot_id, agent=provider.agent, model=provider.models[0],
+                instruction=instruction, text=text(), paperChat=turn.previous,
+            )
+            return self._answer(result, turn)
+
+    async def ask(self, *, paper_id: str, revision: str, passage: str, question: str, emit,
+                  pages: list[int] | None = None, recover: bool = False) -> str:
+        if not paper_id or not passage.strip() or not question.strip():
+            raise HTTPException(400, "请选中论文原文并输入问题。")
+        provider = await self._question_provider(revision)
         # Orca's agent.send has no per-message system field. Keep the active
         # document scoped to this turn rather than editing a shared Bot.
         instruction = ("用中文回答，优先依据当前论文。在已有权限内按需用只读工具查阅 PDF，"
@@ -486,6 +525,8 @@ class Xiaoshi(_PaperBot):
             return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
         try:
+            if recover:
+                return await self._recover(provider, paper_id, instruction, text)
             return await self.send(provider, instruction, text, paper_id=paper_id, emit=emit)
         except HTTPException as exc:
             raise HTTPException(exc.status_code, _question_hint(exc.detail)) from None

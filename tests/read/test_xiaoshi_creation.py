@@ -1,4 +1,4 @@
-"""The direct Read form can create only 小释 and only after explicit consent."""
+"""Each direct Read form can create only its own Bot after explicit consent."""
 
 import asyncio
 import os
@@ -76,6 +76,36 @@ class XiaoshiCreation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.post("create", json=FORM, headers={"x-yy-read-token": "bad"})).status_code, 403)
         self.assertEqual((await self.client.get("create")).status_code, 405)
         self.bridge.assert_not_awaited()
+
+    async def test_xiaoyi_locks_low_and_ask_at_the_api_boundary(self):
+        root = "http://test/api/read/xiaoyi/"
+        body = {"purpose": "仅翻译", "confirm": True, "agent": "codex", "model": "quick"}
+        for override in ({"confirm": False}, {"model": ""}, {"agent": None}, {"effort": "high"},
+                         {"effort": None}, {"permissionMode": "auto"}, {"name": "小释"}):
+            response = await self.client.post(root + "create", json={**body, **override})
+            self.assertEqual(response.status_code, 422)
+        self.bridge.assert_not_awaited()
+        built_in = {"agent": "codex", "model": "quick", "botId": "",
+                    "agentOptions": [{"id": "codex", "model": "quick"}]}
+        self.bridge.side_effect = [
+            {"agents": [], "defaultAgent": ""}, {**built_in, "botId": "already"},
+            HTTPException(409, "paused"), built_in,
+            {"state": "created", "pendingDisconnect": DEVICE}, {"disconnected": True},
+        ]
+        self.assertEqual((await self.client.get(root + "options")).json()["agents"], [])
+        for state in ("existing", "unavailable", "created"):
+            self.assertEqual(await self.submit(body, action=root + "create"),
+                             {"state": state, "pendingDisconnect": state == "created"})
+        self.assertEqual(await self.submit({"confirm": True}, action="create/disconnect"),
+                         {"pendingDisconnect": False})
+        self.assertEqual(await self.submit({"confirm": True}, action=root + "create/disconnect"),
+                         {"pendingDisconnect": False})
+        self.assertEqual(self.bridge.await_args_list, [
+            call("xiaoyi-options"), call("detect"), call("detect"), call("detect"),
+            call("create-xiaoyi", fields={"purpose": "仅翻译", "agent": "codex", "model": "quick",
+                                           "effort": "low", "permissionMode": "ask"}, confirm=True),
+            call("disconnect", live=DEVICE),
+        ])
 
     async def test_confirmed_create_checks_fresh_status_keeps_choices_and_expires_detection(self):
         self.bridge.side_effect = [

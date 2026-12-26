@@ -2,6 +2,7 @@
 
 const { createHash } = require('node:crypto')
 const { checkedReply } = require('../orca/bot.cjs')
+const { readTurn } = require('../orca/orca-journal.cjs')
 const { recoverSteer } = require('../orca/orca-steer.cjs')
 const { recoverSwitch } = require('../orca/orca-switch.cjs')
 const { confirmProjectChat } = require('../orca/orca-workspace.cjs')
@@ -44,7 +45,7 @@ async function recoverWriter(transport, input, signal) {
   const done = switched ? null : await waitForReceipt(transport, id, steered?.[2] ?? requestId, signal, true)
   if (done && done.turn !== (steered ? 'shared' : 'own')) throw Error('turn')
   signal?.throwIfAborted()
-  const page = await read(transport, 'agent.read', { id, limit: 100 })
+  const page = await readTurn((method, params) => read(transport, method, params), id)
   if (page.state === 'working') throw Error('pending')
   if (!Array.isArray(page.entries) || (page.orcaSessionId && page.orcaSessionId !== id)) throw Error('context')
   const users = page.entries.filter(row => row.kind === 'message' && row.role === 'user')
@@ -68,11 +69,7 @@ async function recoverWriter(transport, input, signal) {
   if (steered) {
     // Reuse the exact same checked group and latest-pair verifier. Feed both
     // immutable reads from this attempt so a racing user cannot mix snapshots.
-    const verified = await recoverSteer({ call: async method => {
-      if (method === 'agent.wait') return done
-      if (method === 'agent.read') return page
-      throw Error('steer')
-    } }, chat, () => {})
+    const verified = await recoverSteer(transport, chat, () => {}, { done, page })
     reply = { text: answer.text.trim(), lastTurn: verified.lastTurn }
     // The group digest above covers the exact order and full text of every
     // appended instruction. Never expose an unverified history row.

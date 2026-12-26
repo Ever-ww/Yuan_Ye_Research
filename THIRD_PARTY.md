@@ -4,6 +4,7 @@
 
 | 范围 | 便携包中的文件 |
 | --- | --- |
+| [Electron](https://github.com/electron/electron) 与 Chromium（仅桌面版） | 包根目录的 `LICENSE`、`LICENSES.chromium.html` 和 `version`。桌面程序使用 YY 的图标及版本信息 |
 | PDF.js、CodeMirror、Lezer、Lucide、Feather、KaTeX、Marked、DOMPurify | `app/dist/pdfjs/LICENSE` 和各资源子目录的许可、`app/dist/*-LICENSE*.txt` |
 | core-js、Babel、regenerator、sirv、@polka/url 等 | `app/dist/frontend-LICENSES.txt`。包含 PDF.js 与 Note 使用的不同版本 |
 | 字体和原始版权声明 | `app/dist/fonts/NOTICE.md` 与同目录许可 |

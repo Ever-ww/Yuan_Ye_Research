@@ -1,7 +1,6 @@
 'use strict'
 
 const { setTimeout: delay } = require('node:timers/promises')
-const { projectHistory } = require('./orca-journal.cjs')
 
 const unavailable = new Set(['unread', 'host_stopped', 'receipt_unavailable', 'receipt_unreadable', 'admission_unknown'])
 
@@ -88,7 +87,7 @@ function observeProject(transport, signal, control) {
         !options && !signal?.aborted) {
       const result = await read(transport, method, params)
       if (method === 'agent.read' && result?.state === 'working') throw Error('pending')
-      return projectHistory(transport.call, method, params, result)
+      return result
     }
     if (method === 'agentSession.send' || (method === 'agent.send' && !params.now)) {
       signal?.throwIfAborted()
@@ -105,7 +104,7 @@ function observeProject(transport, signal, control) {
     if (method === 'agent.send' && result?.status === 'accepted' && result.receipt?.orcaSessionId === params.id)
       accepted.set(result.receipt.requestId, { id: params.id, steer: !!params.now })
     if (method === 'agentSession.send' && result?.ok) switched = true
-    return projectHistory(transport.call, method, params, result)
+    return result
   }
   return wrapper
 }

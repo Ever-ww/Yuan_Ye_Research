@@ -7,6 +7,7 @@ const { createHash } = require('node:crypto')
 const { setTimeout: delay } = require('node:timers/promises')
 const { createLiveText, completedQuestionText, cancellableTurnId } = require('./orca-live-text.cjs')
 const { checkedReply } = require('./bot.cjs')
+const { readHistory, readTurn } = require('./orca-journal.cjs')
 const { validateImages, uploadImages, projectedPrompt, imageMessage } = require('./orca-images.cjs')
 
 const hash = s => createHash('sha256').update(s).digest('hex')
@@ -20,7 +21,7 @@ const waiting = page => page.queuedMessages?.some(q => q.state === 'waiting')
 async function history(transport, sessionId) {
   let result
   try {
-    result = await transport.call('agentSession.history', { sessionId, direction: 'tail', limit: 200 })
+    result = await readHistory(transport.call.bind(transport), sessionId, 200)
   } catch { throw Error('context') }
   const page = result?.page
   if (result?.ok === false || page?.sessionId !== sessionId || page.hasNewer ||
@@ -226,7 +227,7 @@ async function switchHarness(transport, input) {
 // against the journal AND transcript before allowing a new submission.
 async function reconcileSwitch(transport, chat, record) {
   if (!chat?.requestId?.startsWith('switch:')) return chat
-  const page = await transport.call('agent.read', { id: chat.id, limit: 100 })
+  const page = await readTurn(transport.call.bind(transport), chat.id)
   const prompt = page.entries?.findLast(e => e.kind === 'message' && e.role === 'user')?.text
   if (!prompt || hash(prompt) !== chat.promptHash) throw Error('pending')
   const recovered = await recoverSwitch(transport, chat, prompt)
@@ -241,7 +242,7 @@ async function submitSwitch(transport, input) {
   const { id, previous, selection } = input
   const switched = await switchHarness(transport, input)
   const prompt = projectedPrompt(input.prompt, input.images?.length ?? 0)
-  const page = await transport.call('agent.read', { id, limit: 100 })
+  const page = await readTurn(transport.call.bind(transport), id)
   const reply = checkedReply(page, id, prompt, previous, true)
   if (reply.text !== switched.text || page.agent !== selection.agent) throw Error('reply')
   const { current } = await transport.call('agentSession.options', { sessionId: id })

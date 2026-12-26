@@ -48,6 +48,19 @@ class Ask(Body):
     anchor: Anchor
     question: str = Field(min_length=1, max_length=5000, pattern=r"\S")
     revision: str = Field(min_length=1, max_length=100, pattern=r"\S")
+    recover: bool = False
+
+
+class ResetChat(Body):
+    revision: str = Field(min_length=1, max_length=100, pattern=r"\S")
+    confirm: bool
+
+    @field_validator("confirm")
+    @classmethod
+    def confirmed(cls, value):
+        if not value:
+            raise ValueError("confirmation required")
+        return value
 
 
 class DeleteAnswers(Body):

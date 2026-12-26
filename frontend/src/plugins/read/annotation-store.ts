@@ -22,8 +22,15 @@ export function annotations(paperId: string, signal: AbortSignal) {
       request<Group | null>(path + '/highlight', signal, { anchor: anchorOf(anchor), highlighted, color }),
     remove: (id: string, answerId?: string) =>
       request<Group | null>(path + '/delete', signal, { id, answerId }),
-    async ask(anchor: Anchor, question: string, revision: string, cancel: AbortSignal, delta: (s: string) => void) {
-      const response = await responseFor(path + '/ask', cancel, { anchor: anchorOf(anchor), question, revision })
+    async resetChat(revision: string) {
+      const result = await request<{ reset: boolean }>(path + '/reset-chat', signal, { revision, confirm: true })
+      if (result.reset !== true) throw new Error('未能确认小释会话是否已重置。')
+    },
+    async ask(anchor: Anchor, question: string, revision: string, cancel: AbortSignal,
+      delta: (s: string) => void, recover = false) {
+      const response = await responseFor(path + '/ask', cancel, {
+        anchor: anchorOf(anchor), question, revision, ...(recover && { recover: true }),
+      })
       return readStream(response, cancel, delta, '问答连接中断，请检查 Orca 中的小释对话。', frame => {
         const result = frame?.group as Group | undefined
         if (result?.id === anchor.id && result.answers?.length) return result

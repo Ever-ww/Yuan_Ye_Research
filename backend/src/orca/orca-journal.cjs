@@ -3,13 +3,14 @@
 const { imageMessage } = require('./orca-images.cjs')
 
 // agent.read only exposes 100 entries, including every tool call. A native
-// build/repair task can outlive that window. Page its immutable history back
+// tool run can outlive that window. Page its immutable history back
 // to the *same* turn opener for the existing receipt and interrupt checks.
 const user = row => row.kind === 'message' && row.role === 'user'
 const assistant = row => row.kind === 'message' && row.role === 'assistant'
 const primary = row => row.agentId == null && row.parentAgentId == null && row.producerKind !== 'background'
 
-async function extendHistory(call, sessionId, result, includePrior = false) {
+async function readHistory(call, sessionId, limit, includePrior = false) {
+  const result = await call('agentSession.history', { sessionId, direction: 'tail', limit })
   const { page } = result
   const turn = page?.latestTurn
   const opener = turn?.turn?.userItemId
@@ -39,7 +40,8 @@ async function extendHistory(call, sessionId, result, includePrior = false) {
     }
     items.unshift(...prev.items)
     if (enough(items) || (!prev.hasOlder && items.some(row => row.itemId === opener))) {
-      return { ...result, page: { ...page, items, submissions:[...submissions.values()], hasOlder:prev.hasOlder } }
+      return { ...result, page: { ...page, items, submissions:[...submissions.values()], hasOlder:prev.hasOlder,
+        window: { ...page.window, oldest: prev.window.oldest } } }
     }
     if (!prev.hasOlder) break
     cursor = prev.window.oldest
@@ -56,20 +58,23 @@ function message(row) {
   return { kind:'message', role:row.body.role, text, createdAt:row.createdAt }
 }
 
-async function extendRead(call, id, result) {
+async function extendRead(call, id, result, sessionId) {
   // Orca's limited also means *any* shortened tool row, even when the
   // complete first exchange is present. A trailing tool can omit state.
   // Resolve both against the actual journal, never just clear limited.
   const end = result.entries?.at(-1)
   const startIndex = result.entries?.findLastIndex(user)
   const trailing = entry => ['tool','approval','question'].includes(entry?.kind)
-  if (!end || result.state === 'working' || result.kind !== 'chat' || result.source !== 'chat' ||
-      (!result.limited && !trailing(end) && !user(end) && !trailing(result.entries[startIndex - 1]))) return result
+  if (!end || result.state === 'working') return result
+  // A limited summary can omit the optional projection labels. Require the
+  // exact session ID and structured history in that case, too.
+  if (!result.limited && (result.kind !== 'chat' || result.source !== 'chat' ||
+      (!trailing(end) && !user(end) && !trailing(result.entries[startIndex - 1])))) return result
+  if ((result.kind && result.kind !== 'chat') || (result.source && result.source !== 'chat')) throw Error('reply')
   if (result.orcaSessionId !== id || end.pending || (!trailing(end) && !user(end) && !assistant(end))) throw Error('reply')
-  const tail = await call('agentSession.history', { sessionId:id, direction:'tail', limit:200 })
-  const { ok, page } = await extendHistory(call, id, tail, true)
+  const { ok, page } = await readHistory(call, sessionId, 200, true)
   const { turn, itemId } = page?.latestTurn ?? {}
-  if (!ok || page?.sessionId !== id || page.hasNewer || page.working || !itemId ||
+  if (!ok || page?.sessionId !== sessionId || page.hasNewer || page.working || !itemId ||
       page.actionablePromptIds?.length || page.queuedMessages?.some(q => q.state === 'waiting')) throw Error('reply')
   // Leave stopped/failed turns intact for explicit interruption recovery.
   if (['failure','cancellation'].includes(turn?.outcome)) return result
@@ -88,13 +93,13 @@ async function extendRead(call, id, result) {
   const raw = result.entries.filter(user)
   const current = raw.slice(-prompts.length)
   if ((!current.length && !result.limited) || current.some((row, index) =>
-      row.shortened || row.text !== prompts.at(index - current.length).text)) throw Error('reply')
+      row.shortened || row.pending || row.text !== prompts.at(index - current.length).text)) throw Error('reply')
   const last = rows.findLast(row => assistant(row.body))
   const answer = result.entries.slice(startIndex + 1).findLast(assistant)
   const final = []
   if (last) {
     if (last.turnScope?.kind !== 'turn' || last.turnScope.turnItemId !== itemId ||
-        !answer || answer.shortened || message(last).text !== answer.text ||
+        !answer || answer.shortened || answer.pending || message(last).text !== answer.text ||
         rows.slice(rows.indexOf(last) + 1).some(row => user(row.body))) throw Error('reply')
     final.push(answer)
   } else if (answer) throw Error('reply')
@@ -114,15 +119,13 @@ async function extendRead(call, id, result) {
     emptyReply:!final.length && !turn.steered && prompts.length === 1 }
 }
 
-async function projectHistory(call, method, params, result) {
-  if (method === 'agent.read' && params.limit === 100) {
-    // Only our own matching completed journal may mark an empty answer.
-    return extendRead(call, params.id, { ...result, emptyReply:false })
-  }
-  if (method === 'agentSession.history' && params.direction === 'tail' && params.limit > 1) {
-    return extendHistory(call, params.sessionId, result)
-  }
-  return result
+// All final and checkpoint reads enter here, even for Bots without a project
+// observer. Never project away tools on the text-only translation/review path.
+async function readTurn(call, id, allowTools = true, sessionId = id) {
+  const result = await call('agent.read', { id, limit: allowTools ? 100 : 12 })
+  if (!allowTools) return result
+  // Only a matching completed journal may mark an empty answer.
+  return extendRead(call, id, { ...result, emptyReply: false }, sessionId)
 }
 
-module.exports = { projectHistory }
+module.exports = { readTurn, readHistory }

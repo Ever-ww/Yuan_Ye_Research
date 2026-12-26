@@ -8,6 +8,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createNoteAgent } from '../../backend/src/note/agent.mjs'
+import { historyFaults, shortenFirstTool } from './shortened-tool.mjs'
 
 const path = '论文/示例.md'
 const agent = 'codex'
@@ -165,7 +166,7 @@ async function fixture(t, options = {}) {
     }
     assert.fail('did not observe expected Note turn state')
   }
-  return { data, post, get, catalog, until, service, sends, launches, answers, calls,
+  return { data, post, get, catalog, until, service, sends, launches, answers, calls, handlers,
     sentWith, changes, finish: finish.resolve, connections: () => connections }
 }
 
@@ -269,6 +270,23 @@ test('Note passes only the server vault to verified 小记 side chats and never 
   assert.doesNotMatch(f.sends[2].text, /yy-note-read|笔记只读技能/)
   assert.doesNotMatch(f.sends[2].text, /当前笔记"/)
   assert.equal(f.calls.some(method => /^(repo|worktree)\./.test(method)), false)
+})
+
+test('小记首轮工具被截短仍能在原支线续问，拒收截短回答和其他会话的历史', async t => {
+  for (const fault of historyFaults) {
+    const f = await fixture(t)
+    shortenFirstTool(f.handlers, fault)
+    const run = async text => (await events(await f.post('send', { ...chat(text), live: false }))).at(-1)
+    const first = await run('检索笔记')
+    if (fault) assert.equal(first.type, 'error', fault)
+    else {
+      assert.deepEqual(first, { type: 'done', text: '已整理 1' })
+      assert.deepEqual(await run('继续整理'), { type: 'done', text: '已整理 2' })
+      assert.equal(f.sends[0].id, f.sends[1].id)
+    }
+    assert.equal(f.launches.length, 1)
+    assert.equal(f.sends.length, fault ? 1 : 2)
+  }
 })
 
 test('小记 inherits a local Bot model, streams owned text and verifies explicit approval without resending', async t => {

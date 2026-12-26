@@ -115,8 +115,10 @@ Read、Write 和 Skills 使用同一个 Python 虚拟环境，Note 使用独立�
 
 ## 打包与验收
 
-1. 在 Windows x64 上运行 `npm.cmd run package:windows`，在 `release/` 生成便携压缩包。构建使用 Windows .NET Framework 的 C# 编译器，无需安装 Orca。可通过 `YY_PACKAGE_DIR` 指定独立输出目录。
-2. 在同一终端运行 `npm.cmd run test:package`。它会在隔离目录检查各插件和重复启动，并在另一份全新解压目录中验证内置卸载清单和自清理。
+**Windows x64 便携包** 包含默认桌面入口 `YY-Research.exe` 和浏览器入口 `YY-Research-Web.exe`。桌面端通过私有进程通道启动 [launch-yy.mjs](../scripts/launch-yy.mjs)，只负责本次启动的服务，沿用同一套插件、数据目录与卸载向导。详见[桌面版说明](../desktop/README.md)。
+
+1. 在 Windows x64 上运行 `npm.cmd run package:windows`，在 `release/` 生成可运行目录、`YY-Research-Windows-x64.zip` 和 `SHA256SUMS.txt`。构建使用 Windows .NET Framework 的 C# 编译器，无需安装 Orca。可通过 `YY_PACKAGE_DIR` 指定独立输出目录。
+2. 在同一终端分别运行 `npm.cmd run test:desktop:package` 及 `npm.cmd run test:package`，使用同一份包检查双入口、各插件、重复启动、校验文件和卸载清单。
 3. 验证源码首次启动时，将 `YY_SOURCE_ARCHIVE` 指向受信任的项目源码 ZIP，运行 `node --test tests/windows/source-smoke.mjs`。这项测试会联网下载运行环境和依赖，再检查离线启动。
 
 ### 便携包许可验收

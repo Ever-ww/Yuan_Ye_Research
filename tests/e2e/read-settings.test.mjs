@@ -300,7 +300,8 @@ test('Read 配置跳转、密钥更新、外发授权、固定与清除、本机
   await testBot.waitFor()
   assert.ok(await testBot.isDisabled())
   await orca.getByText('尚未启动本机 Orca。').waitFor()
-  await orca.getByText(/Orca → Bots → 新建 Bot/).waitFor()
+  await orca.getByText(/推理强度固定为 Low/).waitFor()
+  await orca.getByText(/在论文翻译栏选择.*创建 Bot/).waitFor()
   assert.equal(await orca.getByRole('button').count(), 2)
   assert.equal(await orca.getByRole('link', { name: 'Orca Bot 使用指南' }).getAttribute('href'), 'https://orca.dev/docs/bots')
   assert.equal(botRequests.length, 0)
@@ -469,23 +470,21 @@ test('Read 配置跳转、密钥更新、外发授权、固定与清除、本机
   // The native site is a separately hosted application. Never pair or touch a real Bot.
   assert.equal(await page.locator('.rt-create-bot').count(), 0)
   assert.equal(probes, 0)
-  let helperVerified = false
-  await page.route('http://127.0.0.1:6768/**', route => route.fulfill({
-    contentType: 'text/html', body: `<!doctype html><html lang="zh"><meta charset="utf-8"><style>
-      body { text-align: center; font: 14px system-ui; padding: 4rem 0 }
-    </style><strong>Orca</strong><p>新建 bot</p><button disabled>创建</button><script>
-      const tell = state => parent.postMessage({
-        type: 'yy:xiaoyi-form', state, ...(${helperVerified} ? {permission: 'ask', effort: 'low'} : {}),
-      }, '*')
-      window.addEventListener('message', e => {
-        if (e.data.type !== 'yy:prepare-xiaoyi' || window.name !== 'yy-xiaoyi-form') return
-        tell('filled')
-        tell('created')
-        document.querySelector('button').disabled = false
-      })
-      tell('ready')
-    </script>`,
-  }))
+  const creationRequests = []
+  let compatible = false
+  await page.route('**/api/read/xiaoyi/options', route => route.fulfill({ json: {
+    defaultAgent: 'codex', pendingDisconnect: false, agents: compatible ? [
+      { id: 'codex', permissions: ['ask'], models: [
+        { id: 'quick', label: 'Quick', efforts: [{ id: 'low', label: 'Low' }] },
+        { id: 'faster', label: 'Faster', efforts: [{ id: 'low', label: 'Low' }] },
+      ] },
+    ] : [],
+  } }))
+  await page.route('**/api/read/xiaoyi/create', route => {
+    creationRequests.push(route.request().postDataJSON())
+    Object.assign(bot, { botMode: 'native', revision: 'created', agent: 'codex', models: ['faster'] })
+    return route.fulfill({ json: { state: 'created', pendingDisconnect: false } })
+  })
   Object.assign(bot, { botMode: 'builtin', revision: 'new-builtin' })
   await openOrcaSettings()
   await orca.getByText(/已启用 YY 内置小译/).waitFor()
@@ -493,11 +492,13 @@ test('Read 配置跳转、密钥更新、外发授权、固定与清除、本机
   await page.getByRole('button', { name: '管理配置' }).waitFor()
   const setup = page.getByRole('dialog', { name: '创建小译' })
   await click('创建 Bot')
-  await setup.getByText(/名称和身份已填好/).waitFor()
-  await setup.getByText(/请手动核对「请求批准」和 Low/).waitFor()
+  await setup.getByText(/未找到同时支持 Low/).waitFor()
+  assert.ok(await setup.getByRole('button', { name: '创建', exact: true }).isDisabled())
   assert.equal(await setup.getByLabel('Bot 名称').inputValue(), '小译')
   assert.match(await setup.getByLabel('Bot 身份').inputValue(), /仅翻译当次指定的原文/)
-  assert.equal(await setup.locator('iframe').getAttribute('src'), 'http://127.0.0.1:6768/web-index.html')
+  assert.equal(await setup.locator('iframe').count(), 0)
+  assert.ok(await setup.locator('.rs-native').isHidden())
+  assert.equal(creationRequests.length, 0)
   assert.equal(await page.locator('.rt-input').textContent(), 'Research on sparse')
   await click('返回 Read')
   await setup.waitFor({ state: 'hidden' })
@@ -506,17 +507,33 @@ test('Read 配置跳转、密钥更新、外发授权、固定与清除、本机
   await click('允许并翻译')
   await page.getByText('译文示例').waitFor()
   await click('固定译文')
-  helperVerified = true
+  compatible = true
   await click('创建 Bot')
-  await setup.getByText(/已核对「请求批准」和 Low/).waitFor()
+  const selectedModel = setup.locator('select[name=model]')
+  await selectedModel.selectOption('faster')
+  const locked = async (field, expected) => {
+    const select = setup.locator('select[name=' + field + ']')
+    assert.equal(await select.inputValue(), expected)
+    assert.ok(await select.isDisabled())
+    assert.equal(await select.locator('option').count(), 1)
+  }
+  await locked('effort', 'low')
+  await locked('permission', 'ask')
+  assert.equal(await selectedModel.locator('option').count(), 2)
   assert.ok(await setup.evaluate(el => el.clientWidth >= el.scrollWidth))
   await page.setViewportSize({ width: 390, height: 800 })
-  assert.ok(await setup.evaluate(el => el.clientWidth >= el.scrollWidth && el.querySelector('iframe').clientHeight > 300))
+  assert.ok(await setup.evaluate(el => el.clientWidth >= el.scrollWidth))
   await page.setViewportSize({ width: 1366, height: 860 })
-  await page.frameLocator('iframe[name=yy-xiaoyi-form]').getByRole('button', { name: '创建' }).click()
-  Object.assign(bot, { botMode: 'native', revision: 'created' })
+  await setup.getByRole('button', { name: '创建', exact: true }).click()
+  await setup.getByText(/本次配对可在本机运行命令/).waitFor()
+  assert.equal(creationRequests.length, 0)
+  const purpose = await setup.getByLabel('Bot 身份').inputValue()
+  await setup.getByRole('button', { name: '连接并创建' }).click()
   await setup.waitFor({ state: 'hidden' })
-  assert.ok(probes >= 3)
+  assert.deepEqual(creationRequests, [{
+    confirm: true, purpose, agent: 'codex', model: 'faster', effort: 'low', permissionMode: 'ask',
+  }])
+  assert.ok(probes >= 1)
   await checkNativeToolbar()
   assert.equal(await page.locator('.rt-create-bot').count(), 0)
   assert.equal(await page.locator('.rt-input').textContent(), 'Research on sparse')

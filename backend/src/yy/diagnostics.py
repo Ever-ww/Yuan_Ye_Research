@@ -23,7 +23,8 @@ _REQUEST_ID = ContextVar("yy_request_id", default=None)
 _WRITERS = {}
 # All business fields are opt-in. Text values must be one of these fixed labels.
 _LABELS = {
-    "operation": set(("detect detect-xiaoshi xiaoshi-options create-xiaoshi connect disconnect translate ask "
+    "operation": set(("detect detect-xiaoshi xiaoshi-options create-xiaoshi xiaoyi-options create-xiaoyi "
+                      "connect disconnect translate ask recover-ask "
                       "write list commands recover options create").split()),
     "provider": set("libretranslate deepl google microsoft baidu tencent youdao volcengine ollama openai claude orca".split()),
     "engine": {"pdflatex", "xelatex", "lualatex", "tectonic"},

@@ -1,7 +1,7 @@
 {
   "name": "yy-research-workspace",
   "private": true,
-  "version": "0.1.9",
+  "version": "0.1.10",
   "type": "module",
   "scripts": {
     "setup:read": "node scripts/setup-read.mjs",
@@ -10,15 +10,21 @@
     "setup:note": "node scripts/setup-note.mjs",
     "setup:write:ieee": "node scripts/setup-write-ieee.mjs",
     "start": "vite",
+    "desktop": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-yy.ps1 -Desktop",
+    "setup:desktop": "node scripts/setup-desktop.mjs",
     "build": "tsc -p frontend/tsconfig.json --noEmit && vite build && npm run check:fonts",
     "check:fonts": "node scripts/font-audit.mjs",
     "package:windows": "node scripts/setup-read.mjs --package && npm run build && node scripts/package-windows.mjs",
+    "test:desktop": "node --test --test-concurrency=1 \"tests/desktop/*.test.mjs\" tests/desktop/smoke.mjs",
+    "test:desktop:package": "node --test tests/windows/desktop-package.mjs && node tests/desktop/smoke.mjs --packaged",
     "test:package": "node --test --test-concurrency=1 tests/windows/package-smoke.mjs tests/windows/uninstall-package.mjs",
     "preview": "vite preview",
     "test": "node --test --test-concurrency=4 \"tests/**/*.test.mjs\""
   },
   "devDependencies": {
+    "electron": "45.8.2",
     "playwright-core": "1.63.0",
+    "resedit": "3.1.1",
     "sirv": "3.0.2",
     "typescript": "5.9.3",
     "vite": "7.3.8"

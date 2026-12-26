@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -17,13 +18,20 @@ from yy.bot_models import BotCreationFields, ConfirmCreationAction, LiveConnecti
 from yy.diagnostics import log_event
 from yy.service_lifecycle import ServiceLifecycle
 
-from .annotations import AnnotationStore, Ask, DeleteAnswers, Highlight
+from .annotations import AnnotationStore, Ask, DeleteAnswers, Highlight, ResetChat
 from .library import Library
 from .paper_events import paper_routes
 from .orca_translate import Xiaoshi, Xiaoyi
 from .provider_config import ProviderStore, Settings, configure, providers
 from .translation import Selection, discover, guarded, translate
 from .translation_context import TranslationContexts
+
+
+class XiaoyiCreationFields(BotCreationFields):
+    agent: str = Field(pattern=r"^[a-zA-Z0-9._-]{1,64}$")
+    model: str = Field(min_length=1, max_length=512)
+    effort: Literal["low"] = "low"
+    permissionMode: Literal["ask"] = "ask"
 
 
 class Folder(BaseModel):
@@ -173,6 +181,18 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
             "Content-Disposition": "inline",
         })
 
+    @app.get("/api/read/xiaoyi/options")
+    async def xiaoyi_options():
+        return await xiaoyi.creation_options()
+
+    @app.post("/api/read/xiaoyi/create")
+    async def create_xiaoyi(body: XiaoyiCreationFields):
+        return await xiaoyi.create(body.model_dump(exclude={"confirm"}))
+
+    @app.post("/api/read/xiaoyi/create/disconnect")
+    async def disconnect_xiaoyi_creation(_body: ConfirmCreationAction):
+        return await xiaoyi.disconnect_creation()
+
     @app.get("/api/read/xiaoshi")
     async def xiaoshi_status(refresh: bool = False):
         return await xiaoshi.detect(refresh=refresh)
@@ -211,6 +231,13 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
             raise HTTPException(409, "此选段正在回答，请先停止或等待完成。")
         return annotations.delete(uid, body)
 
+    @app.post("/api/read/items/{uid}/annotations/reset-chat")
+    async def reset_chat(uid: str, body: ResetChat):
+        if any(paper == uid for paper, _ in answering):
+            raise HTTPException(409, "小释正在处理这篇论文的问题，请稍后再重置。")
+        await xiaoshi.reset_chat(uid, body.revision)
+        return {"reset": True}
+
     @app.post("/api/read/items/{uid}/annotations/ask")
     async def ask(uid: str, body: Ask):
         annotations.validate(uid, body.anchor)
@@ -224,7 +251,7 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
                 answer = await xiaoshi.ask(
                     paper_id=uid, revision=body.revision, passage=body.anchor.text,
                     pages=sorted({rect.page for rect in body.anchor.rects}),
-                    question=body.question, emit=emit,
+                    question=body.question, emit=emit, **({"recover": True} if body.recover else {}),
                 )
                 if not answer or not answer.strip():
                     raise HTTPException(502, "小释未返回有效回答。")

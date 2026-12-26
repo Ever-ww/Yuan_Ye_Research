@@ -335,11 +335,46 @@ test('小译无法确认 Low 时不发出原文，不回退到高推理', async 
   for (const orca of [
     effortSession(['high']), effortSession([]), effortSession(['low'], { ok: false }),
     effortSession(['low'], { ok: true, value: { options: { effort: 'medium' } } }),
+    mockOrca({ 'agentSession.options': () => ({
+      current: { model: 'codex-model', effort: 'low' },
+      models: [{ id: 'codex-model', efforts: [{ value: 'high' }] }],
+    }) }),
   ]) {
     await assert.rejects(run(orca, input), { message: 'effort' })
     assert.ok(!orca.methods().includes('agent.send'))
   }
 })
+
+for (const native of [true, false]) {
+  test(`${native ? '原生' : '内置'}小译复用支线仍锁定 Low，模型缺少 Low 时不发送`, async () => {
+    const options = { model: 'codex-model', effort: 'high' }
+    const handlers = {
+      'bots.list': () => ({ botsEnabled: true, bots: native ? [{ ...bot, launch: {
+        model: 'codex-model', options: { effort: 'high' },
+      } }] : [] }),
+      'agentSession.options': () => ({ current: options,
+        models: [{ id: options.model, efforts: [], chatEfforts: [{ value: 'low' }] }] }),
+      'agentSession.history': ({ sessionId }) => ({ page: { sessionId, fence: 15 } }),
+      'agentSession.setOption': () => ({ ok: true, value: { options: { ...options, effort: 'low' } } }),
+      'agent.read': prompt => ({ entries: prompt ? [userMessage(prompt), answer] : [] }),
+    }
+    const orca = mockOrca(handlers)
+    orca.optionEnvelope = (sessionId, expectedRuntimeFence) => ({ sessionId, expectedRuntimeFence })
+    const request = { ...input, botId: native ? bot.id : '', paperChat: { id: receipt.orcaSessionId }, effort: 'high' }
+    await run(orca, request)
+    const update = orca.actions().find(action => action.method === 'agentSession.setOption')
+    assert.equal(update.params.value, 'low')
+    assert.equal(orca.methods().filter(key => key === 'agent.send').length, 1)
+    const unsupported = mockOrca({
+      ...handlers, 'agentSession.options': () => ({
+        current: { ...options, effort: 'low' },
+        models: [{ id: options.model, effortsKnown: true, efforts: [] }],
+      }),
+    })
+    await assert.rejects(run(unsupported, request), { message: 'effort' })
+    assert.ok(!unsupported.methods().includes('agent.send'))
+  })
+}
 
 test('changing the effort cannot change the translation model', async () => {
   const orca = effortSession(['low'], { ok: true, value: { options: { effort: 'low', model: 'other' } } })
@@ -463,6 +498,28 @@ function setupTransport(list = () => ({ botsEnabled: true, bots: [bot] })) {
     async createBot(fields) { calls.push(fields); return { state: 'created' } },
   }
 }
+
+test('小译表单只列出可用的 Low 模型，创建时复核权限、模型与明确授权', async () => {
+  const orca = setupTransport(() => ({ botsEnabled: true, bots: [explainer] }))
+  assert.deepEqual(await run(orca, { op: 'xiaoyi-options' }), {
+    defaultAgent: 'codex', agents: [{ id: 'codex', permissions: ['ask'],
+      models: [{ id: 'quick', efforts: [{ id: 'low' }] }] }],
+  })
+  const fields = { purpose: '翻译', agent: 'codex', model: 'quick', effort: 'low', permissionMode: 'ask' }
+  const creation = { op: 'create-xiaoyi', confirm: true, fields }
+  for (const invalid of [{ effort: 'high' }, { effort: undefined }, { permissionMode: 'auto' },
+    { model: 'deep' }, { model: 'custom' }, { agent: 'claude' }]) {
+    assert.deepEqual(await run(orca, { ...creation, fields: { ...fields, ...invalid } }), { state: 'rejected' })
+  }
+  assert.deepEqual(await run(orca, { ...creation, confirm: false }), { state: 'rejected' })
+  assert.ok(orca.calls.every(key => key === 'options'))
+  assert.deepEqual(await run(setupTransport(), creation), { state: 'existing' })
+  assert.deepEqual(await run(orca, creation), { state: 'created' })
+  assert.deepEqual(orca.calls.at(-1), {
+    name: '小译', seed: { purpose: '翻译' }, agent: 'codex',
+    launch: { model: 'quick', options: { effort: 'low' } }, permissionMode: 'ask',
+  })
+})
 
 test('打开小释表单只查询选项，缺少明确确认时不申请配对', async () => {
   const orca = setupTransport()

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { validateImages } from '../../backend/src/orca/orca-images.cjs'
-import { projectHistory } from '../../backend/src/orca/orca-journal.cjs'
+import { readTurn } from '../../backend/src/orca/orca-journal.cjs'
 import { PromptCards } from '../../backend/src/orca/orca-prompts.cjs'
 import { submitSwitch, recoverSwitch, reconcileSwitch } from '../../backend/src/orca/orca-switch.cjs'
 
@@ -197,8 +197,9 @@ test('原生流式回答、审批和中断必须绑定同一张图片与发起�
 test('长工具记录通过图片占位符与原生 agent.read 一致，混入 URL 则拒绝', async () => {
   const { input, transport, page, entries } = fixture()
   await submitSwitch(transport, input)
-  const read = () => projectHistory(transport.call, 'agent.read', { id, limit: 100 },
-    { orcaSessionId: id, source: 'chat', kind: 'chat', limited: true, entries: entries() })
+  const read = () => readTurn((method, params) => method === 'agent.read'
+    ? { orcaSessionId: id, source: 'chat', kind: 'chat', limited: true, entries: entries() }
+    : transport.call(method, params), id)
   assert.deepEqual((await read()).entries.map(e => e.text), entries().map(e => e.text))
   page.items[0].body.blocks[1] = { type: 'image-ref', url: 'https://example.org/not-this-image' }
   await assert.rejects(read(), /reply/)

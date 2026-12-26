@@ -79,7 +79,7 @@ export const readGuide = {
         {id:'engine', title:'选择翻译引擎', target:['read-service','read-expand','read-translation-toggle'], alternate: openPaper,
           body:'在设置的 Read 页面展开服务，按链接申请 API Key，填入并测试连接。回到论文，在翻译栏选择该引擎与目标语言。'},
         {id:'translator', title:'使用大语言模型翻译', target:['read-llm','read-expand','read-translation-toggle'], alternate: openPaper,
-          body:'选「大语言模型 → Orca · 小译」即可使用内置小译。如需原生 Bot，点创建按钮，在 Orca 表单核对并确认。选段会发送给所选模型。'},
+          body:'选「大语言模型 → Orca · 小译」即可使用内置小译。推理强度固定为 Low。如需原生 Bot，点击「创建 Bot」并核对授权。选段会发送给所选模型。'},
         {id:'feedback', title:'切换实时译文', target:['read-live','read-service','read-expand','read-translation-toggle'], alternate: openPaper,
           body:'普通模式可能一次显示整段译文。点小译旁的插头，确认连接后可逐步查看返回内容，再点可断开。'},
       ],

@@ -36,6 +36,7 @@
 .rs-create :is(button,textarea,input,select):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .rs-create button:enabled:hover { background: var(--hover); }
 .rs-create button:disabled, .rs-create select:disabled { opacity: .58; cursor: default; }
+.rs-create select.rs-fixed:disabled { appearance: none; opacity: 1; background: var(--sidebar); color: var(--secondary); }
 .rs-create svg { width: 17px; height: 17px; flex: none; stroke-width: 1.8; }
 .rs-body { padding: 6px 22px 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .rs-profile { margin-bottom: 12px; }

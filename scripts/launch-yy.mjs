@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -12,6 +13,7 @@ const host = '127.0.0.1'
 const port = Number(process.env.YY_PORT || 5173)
 const origin = 'http://' + host + ':' + port
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+const desktop = process.env.YY_DESKTOP_CHILD === '1'
 
 async function isWorkspaceRunning() {
   try {
@@ -34,33 +36,20 @@ function openWorkspace() {
   browser.unref()
 }
 
-if (!existsSync(join(dist, 'index.html'))) {
-  diagnose('host', 'workspace.assets.missing', {}, 'error')
-  await flushLogs()
-  throw new Error('YY 网页缺失，请重新解压完整的 Windows 包。')
-}
-const middleware = createWorkspaceMiddleware({exit:shutdown})
-const serve = sirv(dist, { dev: true, etag: true, extensions: [] })
-const server = createServer((request, response) => {
-  if (![host + ':' + port, 'localhost:' + port].includes(request.headers.host)) {
-    response.writeHead(403).end()
-    return
-  }
-  middleware(request, response, () => {
-    if (request.url === '/') request.url = '/index.html'
-    serve(request, response)
-  })
-})
+const server = createServer()
+let middleware
 let exiting = false
 async function shutdown() {
   if (exiting) return
   exiting = true
   const closed = new Promise(resolve => server.close(resolve))
   server.closeAllConnections()
-  let code = 0
+  let code = process.exitCode ?? 0
   try {
-    await middleware.shutdown()
-    console.log('YY 已退出。')
+    if (middleware) {
+      await middleware.shutdown()
+      console.log('YY 已退出。')
+    }
   } catch (error) {
     code = 1
     console.error(error.message)
@@ -71,21 +60,72 @@ async function shutdown() {
   process.exit(code)
 }
 
-server.once('error', async error => {
-  if (error.code === 'EADDRINUSE' && await isWorkspaceRunning()) {
-    diagnose('host', 'workspace.reused', { port })
-    openWorkspace()
-    return
+async function start() {
+  if (!existsSync(join(dist, 'index.html'))) {
+    diagnose('host', 'workspace.assets.missing', {}, 'error')
+    console.error('YY 网页缺失，请重新解压完整的 Windows 包。')
+    return { type: 'error', code: 'ASSETS_MISSING' }
   }
-  diagnose('host', 'workspace.listen.error', { error, port }, 'error')
-  console.error(error.code === 'EADDRINUSE' ? '端口 ' + port + ' 已被其他程序占用。' : error.message)
-  process.exitCode = 1
-})
-server.listen(port, host, () => {
+  try {
+    server.listen(port, host)
+    await once(server, 'listening')
+  } catch (error) {
+    if (error.code !== 'EADDRINUSE') throw error
+    if (await isWorkspaceRunning()) {
+      diagnose('host', 'workspace.reused', { port })
+      return { type: 'ready', owned: false }
+    }
+    diagnose('host', 'workspace.listen.error', { error, port }, 'error')
+    console.error('端口 ' + port + ' 已被其他程序占用。')
+    return { type: 'error', code: 'EADDRINUSE' }
+  }
+  if (exiting) return
+  // Only the process that bound the port creates or shuts down local services.
+  const serve = sirv(dist, { dev: true, etag: true, extensions: [] })
+  middleware = createWorkspaceMiddleware({ exit: shutdown })
+  server.on('request', (request, response) => {
+    if (![host + ':' + port, 'localhost:' + port].includes(request.headers.host)) {
+      response.writeHead(403).end()
+      return
+    }
+    middleware(request, response, () => {
+      if (request.url === '/') request.url = '/index.html'
+      serve(request, response)
+    })
+  })
   diagnose('host', 'workspace.listening', { port })
   void observeInstallations()
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, shutdown)
-  openWorkspace()
-  console.log('关闭此窗口或按 Ctrl+C 可退出 YY，同时停止本次启动的后台。')
-  console.log('关闭网页不会停止服务。退出前请保存工作并等待任务完成。')
+  return { type: 'ready', owned: true }
+}
+
+if (desktop) {
+  // The parent can disappear while Node is loading modules or probing a busy port.
+  if (!process.connected) process.exit(0)
+  process.once('disconnect', shutdown)
+  process.on('message', message => {
+    if (message?.type === 'shutdown') void shutdown()
+  })
+}
+
+const status = await start().catch(error => {
+  diagnose('host', 'workspace.listen.error', { error, port }, 'error')
+  console.error(error.message)
+  return { type: 'error', code: 'START_FAILED' }
 })
+if (!exiting) {
+  if (status.type === 'error') process.exitCode = 1
+  if (desktop) {
+    // Wait for the IPC write before exiting a probe that owns no server.
+    const failed = !process.connected || await new Promise(resolve => process.send(status, resolve))
+    if (failed || !status.owned) await shutdown()
+  } else if (status.type === 'ready') {
+    openWorkspace()
+    if (status.owned) {
+      console.log('关闭此窗口或按 Ctrl+C 可退出 YY，同时停止本次启动的后台。')
+      console.log('关闭网页不会停止服务。退出前请保存工作并等待任务完成。')
+    }
+  } else {
+    await shutdown()
+  }
+}
