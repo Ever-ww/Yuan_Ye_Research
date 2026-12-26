@@ -68,7 +68,7 @@ export async function responseFor(path: string, signal?: AbortSignal, body?: obj
 async function readResult<T>(path: string, response: Response): Promise<T> {
   const result = await response.json().catch(() => undefined)
   if (response.ok && result === null && /\/annotations\/(highlight|delete)$/.test(path)) return result as T
-  if (path === '/settings' && (response.status === 404 || (response.ok && result == null))) {
+  if (path.split('?')[0] === '/settings' && (response.status === 404 || (response.ok && result == null))) {
     throw new Error('当前 YY 后台尚未支持翻译设置。请保存任务，退出旧版 YY 启动窗口，再从新版目录启动。')
   }
   if (path === '/easyscholar/settings' && (response.status === 404 || (response.ok && !result?.revision))) {
@@ -202,7 +202,15 @@ export const api = {
   pdf: (id: string) => base + '/items/' + encodeURIComponent(id) + '/pdf',
   patch: (id: string, fields: Patch, signal?: AbortSignal) =>
     request<Item>('/items/' + encodeURIComponent(id), signal, fields, 'PATCH'),
-  providerSettings: (signal?: AbortSignal) => catalog.settings(() => readProviders<Provider>('/settings', signal), signal),
+  providerSettings: (signal: AbortSignal, local: (items: Provider[]) => void) =>
+    catalog.settings(async () => {
+      const items = await readProviders<Provider & { needsProbe?: boolean }>('/settings?cached=true', signal)
+      if (signal.aborted || !items.some(item => item.needsProbe)) return items
+      // Paint local forms immediately. Publish only the resolved list to the
+      // reader, under one revision, so a late probe cannot undo a form save.
+      local(items.filter(item => !item.needsProbe))
+      return readProviders<Provider>('/settings', signal)
+    }, signal),
   saveProvider: (id: string, input: ProviderInput, signal?: AbortSignal) => update(id, 'save', input, signal),
   clearProvider: (id: string, revision: string, signal?: AbortSignal) => update(id, 'clear', { revision }, signal),
   testProvider: (id: string, input: ProviderInput, signal?: AbortSignal) =>

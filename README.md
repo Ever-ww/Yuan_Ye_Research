@@ -30,7 +30,7 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 
 **论文信息**　Read 在本机识别 PDF 首页的摘要、年份和发表来源。旧论文可在文献详情点「补全论文信息」，也可用「批量补全」勾选多篇。需要自动整理遗漏论文时，在文献库右下角开启「小记自动补全」（默认关闭）。如果还没有小记，可从这里进入 Note 创建。小记会把论文内容发送给模型，生成中文摘要和笔记，可能产生费用。详见[补全论文信息](backend/src/read/README.md#补全论文信息)。
 
-**期刊评级**　在「设置 → Read → 文献库 → easyScholar · 期刊评级」中[申请 API Key](https://www.easyscholar.cc/console/user/open)，粘贴 SecretKey，测试连接并保存。选中文献即可在详情中查询评级。列表默认显示有数据的 IF、JCR、中科院分区和 CCF，可在「文献列表标签」中按需勾选高校评级、自定义评级及其他指标。自动查询默认关闭。详见[查询与缓存](backend/src/read/README.md#期刊评级)。
+**期刊评级**　在「设置 → Read → 文献库 → easyScholar · 期刊评级」中[申请 API Key](https://www.easyscholar.cc/console/user/open)，粘贴 SecretKey，测试连接并保存。选中文献即可在详情中查询评级。列表默认显示有数据的 IF、JCR、中科院分区和 CCF。可按全称或简称搜索 19 所高校和 26 个期刊、会议指标。需要其他学校或学科时，在[数据集市场](https://www.easyscholar.cc/console/rank/market)添加目录，再回到 Read 点击「同步指标」。自动查询默认关闭。详见[查询与缓存](backend/src/read/README.md#期刊评级)。
 
 **论文编译**　Write 优先使用已安装的 LaTeX。Windows 上若没有编译器，可在初稿或微调模式的 PDF 预览区点击「一键安装 TinyTeX」，或点「编译」按提示安装并继续。便携包不内置 TeX，首次下载需要联网，请预留 2 GB 空间。详见[编译与选区](backend/src/write/README.md#编译与选区)。
 
@@ -87,7 +87,7 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 
 | 场景 | 参考项目 | 参考范围 |
 | --- | --- | --- |
-| Read 期刊评级 | [Zotero Style](https://github.com/MuiseDestiny/zotero-style) 与[请求频率讨论](https://github.com/MuiseDestiny/zotero-style/issues/1446)、[Green Frog](https://github.com/redleafnew/zotero-updateifsE/issues/38)、[RankLens](https://github.com/xlnn/RankLens) | 发表来源识别、评级标签、查询限速与缓存 |
+| Read 期刊评级 | [Zotero Style](https://github.com/MuiseDestiny/zotero-style)、[同名数据集示例](https://github.com/MuiseDestiny/zotero-style/issues/904)与[请求频率讨论](https://github.com/MuiseDestiny/zotero-style/issues/1446)、[Green Frog](https://github.com/redleafnew/zotero-updateifsE/issues/38) 与[自定义目录示例](https://github.com/redleafnew/zotero-updateifsE/issues/72)、[RankLens](https://github.com/xlnn/RankLens)、[MyScholar](https://greasyfork.org/zh-CN/scripts/591001)、[easyScholar 公开目录](https://www.easyscholar.cc/document/detail) | 发表来源识别、评级字段与别名、查询限速与缓存 |
 | Read 翻译与文献库 | [PDF Reader Translate](https://github.com/klu6163-droid/pdf-reader-translate)、[PaperPilot Web](https://github.com/wyhao2333/paperpilot-web)、[Zotero PDF Translate](https://github.com/windingwind/zotero-pdf-translate) | 选段到 Python 的请求流程、文献库与多服务选择、译文侧栏交互 |
 | Read 阅读器与存储 | [EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer)、[Zotero Reader](https://github.com/zotero/reader)、[Zotero Web Library](https://github.com/zotero/web-library)、[Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) | 评估 PDF 选区、多文档界面、资料库和文档接口。最终阅读器使用 PDF.js |
 | Read 其他候选 | [Readest](https://github.com/readest/readest)、[Agentero](https://github.com/poco-ai/Agentero)、[paper-companion](https://github.com/zty142857/paper-companion)、[ReadPI](https://github.com/PiDesign-314/ReadPI)、[paper-hub](https://github.com/jomify/paper-hub) | 仅查阅公开项目介绍 |

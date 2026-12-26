@@ -27,6 +27,8 @@
 }
 .read-settings summary::-webkit-details-marker { display: none; }
 .read-settings summary:hover { background: var(--hover); }
+.read-settings .rs-pending { padding: 4px 6px 12px; }
+.read-settings .rs-pending .rs-links { margin-bottom: 8px; }
 .read-settings summary svg { color: var(--secondary); }
 .read-settings details[open] > summary svg { transform: rotate(90deg); }
 .read-settings .rs-state { display: flex; gap: 6px; align-items: center; color: var(--secondary); font-weight: 400; font-size: 12px; }

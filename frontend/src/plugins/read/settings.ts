@@ -350,31 +350,63 @@ export function mount(container: HTMLElement) {
   const scholar = entry(section('文献库'), 'easyscholar', 'easyScholar · 期刊评级')
   const links = guideLinks([['申请 API Key', 'https://www.easyscholar.cc/console/user/open']])
   configureEasyScholar(scholar, links, lifetime.signal, secretField)
+  const groups = { bots: section('Orca 助手'), engine: section('翻译引擎'), llm: section('大语言模型') }
+  configureXiaoshi(entry(groups.bots, 'xiaoshi', 'Orca · 小释'), guideLinks(guides.orca.links), lifetime.signal)
+
+  // Create stable details/summary elements synchronously, including deep links.
+  // Never mount editable fields with placeholder revisions or blank credentials.
+  const pending = new Map<string, HTMLDetailsElement>()
+  for (const [id, guide] of Object.entries(guides)) {
+    if (!guide.entry) continue
+    const [group, name] = guide.entry
+    const row = entry(groups[group], id, name)
+    const info = node('div', '', 'rs-pending')
+    info.append(guideLinks(guide.links), node('p', guide.help), node('p', '', 'rs-result'))
+    row.append(info)
+    pending.set(id, row)
+  }
+
+  function populate(items: Provider[]) {
+    if (lifetime.signal.aborted) return
+    for (const item of items) {
+      const row = pending.get(item.id)
+      if (!row) continue // A late probe or retry must not replace an open form.
+      const info = row.querySelector<HTMLElement>('.rs-pending')!
+      const focused = info.contains(document.activeElement)
+      info.remove()
+      row.removeAttribute('aria-busy')
+      configuration(item, row, lifetime.signal)
+      pending.delete(item.id)
+      if (focused) row.querySelector('summary')!.focus({ preventScroll: true })
+    }
+  }
+
+  function status(error?: string) {
+    for (const [id, row] of pending) {
+      row.setAttribute('aria-busy', String(!error))
+      const state = row.querySelector<HTMLElement>('.rs-state')!
+      const result = row.querySelector<HTMLElement>('.rs-result')!
+      state.textContent = error ? '读取失败' : id === 'orca' ? '正在检测…' : '读取中…'
+      result.textContent = error || ''
+      if (error) {
+        result.dataset.state = 'error'
+        const retry = button('重试')
+        retry.onclick = () => { void load() }
+        result.append(' ', retry)
+      }
+    }
+  }
+
   async function load() {
-    const message = node('p', '正在读取助手和翻译设置…')
-    message.setAttribute('role', 'status')
-    root.append(message)
+    status()
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(35000)])
     try {
-      const items = await api.providerSettings(lifetime.signal)
-      if (lifetime.signal.aborted) return
-      message.remove()
-      if (items.some(item => !('proxyMode' in item))) {
-        root.append(node('p', '当前 Read 后台版本较旧。请保存工作并重启 YY，启用各服务的代理设置。'))
-      }
-      const bots = section('Orca 助手')
-      configureXiaoshi(entry(bots, 'xiaoshi', 'Orca · 小释'), guideLinks(guides.orca.links), lifetime.signal)
-      const groups = { engine: section('翻译引擎'), llm: section('大语言模型') }
-      for (const item of items) {
-        const group = item.id === 'orca' ? bots : groups[item.kind]
-        configuration(item, entry(group, item.id, item.name), lifetime.signal)
-      }
+      const items = await api.providerSettings(signal, populate)
+      if (signal.aborted) return
+      populate(items)
+      if (pending.size) status('Read 服务未返回此项配置。')
     } catch (error) {
-      if (lifetime.signal.aborted) return
-      message.textContent = (error as Error).message
-      const retry = button('重试')
-      retry.onclick = () => { message.remove(); void load() }
-      message.append(' ', retry)
-      root.append(message)
+      if (!lifetime.signal.aborted) status(signal.aborted ? '读取超时，请重试。' : (error as Error).message)
     }
   }
   void load()

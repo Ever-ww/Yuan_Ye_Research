@@ -131,6 +131,13 @@ class SettingsTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await asyncio.wait_for(probing.wait(), timeout=2)
                 cached = await asyncio.wait_for(self.client.get("providers?cached=true"), timeout=2)
+                local = await asyncio.wait_for(self.client.get("settings?cached=true"), timeout=2)
+                self.assertEqual(local.status_code, 200)
+                forms = {item["id"]: item for item in local.json()}
+                self.assertEqual(set(forms), {item["id"] for item in cached.json()})
+                self.assertEqual(forms["google"]["proxyMode"], "system")
+                self.assertIs(forms["orca"]["needsProbe"], True)
+                self.assertNotIn("key", forms["google"])
                 self.assertFalse(pending.done())
                 self.assertIs(next(p for p in cached.json() if p["id"] == "orca")["needsProbe"], True)
                 bridge.assert_awaited_once_with("detect")

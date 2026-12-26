@@ -3,6 +3,8 @@ import { orcaLinks } from '../../shared/orca'
 // Keep the outbound destinations in the client. Never build links from user
 // configuration, model names, keys or provider responses.
 export interface Guide {
+  // Used for the first paint, before the local service has returned any data.
+  entry?: [group: 'engine' | 'llm' | 'bots', title: string]
   links: [label: string, href: string][]
   help: string
   key?: string
@@ -13,6 +15,7 @@ export interface Guide {
 
 export const guides: Record<string, Guide> = {
   libretranslate: {
+    entry: ['engine', 'LibreTranslate'],
     links: [
       ['下载 LibreTranslate', 'https://github.com/LibreTranslate/LibreTranslate/releases'],
       ['部署指南', 'https://docs.libretranslate.com/guides/installation/'],
@@ -21,6 +24,7 @@ export const guides: Record<string, Guide> = {
     url: true, key: 'API Key',
   },
   deepl: {
+    entry: ['engine', 'DeepL'],
     links: [
       ['申请 DeepL API', 'https://www.deepl.com/en/developers'],
       ['查看 API Key', 'https://www.deepl.com/en/your-account/keys'],
@@ -29,6 +33,7 @@ export const guides: Record<string, Guide> = {
     key: 'API Key',
   },
   google: {
+    entry: ['engine', 'Google 翻译'],
     links: [
       ['启用 Cloud Translation API', 'https://console.cloud.google.com/apis/library/translate.googleapis.com'],
       ['创建 API Key', 'https://console.cloud.google.com/apis/credentials'],
@@ -37,6 +42,7 @@ export const guides: Record<string, Guide> = {
     key: 'API Key',
   },
   microsoft: {
+    entry: ['engine', '微软翻译'],
     links: [
       ['创建 Azure 翻译器', 'https://portal.azure.com/#create/Microsoft.CognitiveServices/apitype/TextTranslation'],
       ['查看密钥和区域', 'https://learn.microsoft.com/zh-cn/azure/ai-services/translator/how-to/create-translator-resource'],
@@ -45,6 +51,7 @@ export const guides: Record<string, Guide> = {
     key: 'API Key', region: '例如 eastasia',
   },
   baidu: {
+    entry: ['engine', '百度翻译'],
     links: [
       ['开通通用翻译', 'https://fanyi-api.baidu.com/product/11'],
       ['查看 APP ID 和密钥', 'https://fanyi-api.baidu.com/manage/developer'],
@@ -53,6 +60,7 @@ export const guides: Record<string, Guide> = {
     appId: 'APP ID', key: '密钥',
   },
   tencent: {
+    entry: ['engine', '腾讯翻译'],
     links: [
       ['申请 TokenHub API Key', 'https://console.cloud.tencent.com/tokenhub/apikey'],
       ['翻译模型文档', 'https://cloud.tencent.com/document/product/1823/132252'],
@@ -69,6 +77,7 @@ export const guides: Record<string, Guide> = {
     appId: 'SecretId', key: 'SecretKey', region: '例如 ap-guangzhou',
   },
   youdao: {
+    entry: ['engine', '有道翻译'],
     links: [
       ['创建有道智云应用', 'https://ai.youdao.com/console/'],
       ['文本翻译文档', 'https://ai.youdao.com/DOCSIRMA/html/trans/api/wbfy/index.html'],
@@ -77,6 +86,7 @@ export const guides: Record<string, Guide> = {
     appId: '应用 ID', key: '应用密钥',
   },
   volcengine: {
+    entry: ['engine', '火山翻译'],
     links: [
       ['创建访问密钥', 'https://console.volcengine.com/iam/keymanage/'],
       ['获取密钥指南', 'https://docs.volcengine.com/docs/machine-translation/46-get-the-key?lang=zh'],
@@ -85,6 +95,7 @@ export const guides: Record<string, Guide> = {
     appId: 'Access Key ID', key: 'Secret Access Key', region: '例如 cn-north-1',
   },
   ollama: {
+    entry: ['llm', 'Ollama'],
     links: [
       ['下载 Ollama', 'https://ollama.com/download'],
       ['查看模型库', 'https://ollama.com/library'],
@@ -93,6 +104,7 @@ export const guides: Record<string, Guide> = {
     url: true, key: 'API Key',
   },
   openai: {
+    entry: ['llm', 'OpenAI 兼容'],
     links: [
       ['申请 OpenAI API Key', 'https://platform.openai.com/api-keys'],
       ['接入指南', 'https://developers.openai.com/api/docs/quickstart'],
@@ -101,6 +113,7 @@ export const guides: Record<string, Guide> = {
     url: true, key: 'API Key',
   },
   claude: {
+    entry: ['llm', 'Claude'],
     links: [
       ['申请 Claude API Key', 'https://platform.claude.com/keys/api-keys'],
       ['接入指南', 'https://platform.claude.com/docs/en/get-api-key'],
@@ -109,6 +122,7 @@ export const guides: Record<string, Guide> = {
     key: 'API Key',
   },
   orca: {
+    entry: ['bots', 'Orca · 小译'],
     links: orcaLinks,
     help: '小译的推理强度固定为 Low。请在 Orca 中使用支持 Low 的模型。同篇论文沿用对话，更换 Bot、Agent 或模型后会使用独立对话。每个标签单独确认发送。Orca 保留对话记录，模型服务可能计费。',
   },

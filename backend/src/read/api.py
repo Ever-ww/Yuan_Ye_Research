@@ -297,7 +297,14 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
         return [(await service(uid)).public() for uid in services.defaults]
 
     @app.get("/api/read/settings")
-    async def service_settings():
+    async def service_settings(cached: bool = False):
+        if cached:
+            # All form values are local. A fresh Bot probe can finish separately.
+            return [
+                {**xiaoyi.current.settings(), "needsProbe": xiaoyi.needs_probe}
+                if uid == "orca" else services.get(uid).settings()
+                for uid in services.defaults
+            ]
         return [(await service(uid)).settings() for uid in services.defaults]
 
     @app.post("/api/read/providers/{uid}/save")

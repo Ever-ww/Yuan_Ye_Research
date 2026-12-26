@@ -48,6 +48,10 @@ def venue_key_for(name: str) -> str:
     return unicodedata.normalize("NFKC", name).casefold()
 
 
+def _selected(keys: list[str]) -> list[str]:
+    return list(dict.fromkeys(map(easyscholar.canonical_key, keys)))
+
+
 def _cache(row) -> dict:
     if not row or not isinstance(row["checked"], str) or not row["checked"]:
         return {}
@@ -56,14 +60,23 @@ def _cache(row) -> dict:
         if not isinstance(metrics, list) or any(not isinstance(m, dict) or
                 not all(isinstance(m.get(k), str) for k in ("key", "label", "value")) for m in metrics):
             return {}
+        # A newly identified key should use its current name immediately, even
+        # when this venue's values are still fresh and need no network request.
+        distinct = {}
+        for metric in metrics:
+            key = easyscholar.canonical_key(metric["key"])
+            metric["key"] = key
+            metric["label"] = easyscholar.KNOWN_METRICS.get(key, metric["label"])
+            distinct.setdefault(key, metric)
         expiry = datetime.fromisoformat(row["checked"].replace("Z", "+00:00")) + timedelta(days=30 if metrics else 1)
-        return {"metrics": metrics, "checked": row["checked"], "stale": expiry <= datetime.now(timezone.utc)}
+        return {"metrics": list(distinct.values()), "checked": row["checked"],
+                "stale": expiry <= datetime.now(timezone.utc)}
     except (ValueError, TypeError, OverflowError, RecursionError):
         # A damaged optional cache record must never block the PDF library.
         return {}
 
 
-def _lookup(key: str, venue: str) -> list:
+def _lookup(key: str, venue: str) -> easyscholar.Ranks:
     try:
         return easyscholar.lookup(key, venue)
     except easyscholar.EasyScholarError as exc:
@@ -73,8 +86,17 @@ def _lookup(key: str, venue: str) -> list:
 def _catalog(db):
     options = easyscholar.KNOWN_METRICS.copy()
     for key, label in db.execute("SELECT metric_key, label FROM publication_metric_options ORDER BY label, metric_key"):
-        options.setdefault(key, label)
+        options.setdefault(easyscholar.canonical_key(key), label)
     return options
+
+
+def _remember_options(db, result: easyscholar.Ranks):
+    # The directory outlives cached values. A miss can still tell us about
+    # an available dataset, but only for this account.
+    db.executemany("""
+        INSERT INTO publication_metric_options VALUES (?, ?)
+        ON CONFLICT(metric_key) DO UPDATE SET label=excluded.label
+    """, ((key, label) for key, label in result.catalog.items() if key not in easyscholar.KNOWN_METRICS))
 
 
 def _preview(db):
@@ -115,7 +137,7 @@ class Ratings:
                                  selectedMetrics=record.get("selectedMetrics", self.selected))
             self.secret = fields.key or ""
             self.automatic = bool(self.secret) and fields.automatic
-            self.selected = fields.selectedMetrics
+            self.selected = _selected(fields.selectedMetrics)
         except (OSError, TypeError, ValueError):
             # No inherited account on missing or unreadable credentials.
             pass
@@ -128,7 +150,7 @@ class Ratings:
         if body.revision != self.revision:
             raise HTTPException(409, "期刊评级设置已更新，请重新打开设置或刷新文献库。")
 
-    def credentials(self, body: Query | Credentials) -> str:
+    def credentials(self, body: Revision) -> str:
         with self.lock:
             self.check(body)
             if isinstance(body, Query) and body.automatic and not self.automatic:
@@ -142,6 +164,7 @@ class Ratings:
         with self.lock, self.library.connect() as db:
             options = _catalog(db) if self.secret else easyscholar.KNOWN_METRICS
             result = {**self.state(), "cacheCount": 0,
+                      "marketSuggestions": easyscholar.market_suggestions(),
                       "metricOptions": [easyscholar.metric_option(k, v) for k, v in options.items()]}
             if self.secret:
                 result["cacheCount"] = db.execute("SELECT count(*) FROM publication_ratings").fetchone()[0]
@@ -149,13 +172,21 @@ class Ratings:
                     result["ratingPreview"] = preview
             return result
 
+    def sync(self, body: Revision):
+        result = _lookup(self.credentials(body), "Nature")
+        with self.lock:
+            self.check(body)
+            with self.library.connect(write=True) as db:
+                _remember_options(db, result)
+            return self.settings()
+
     def configure(self, body: Revision, action: str):
         with self.lock:
             self.check(body)
             key, automatic = self.secret, self.automatic
             if isinstance(body, Preferences):
                 key, automatic = self.credentials(body), body.automatic
-                selected = list(dict.fromkeys(body.selectedMetrics))
+                selected = _selected(body.selectedMetrics)
                 with self.library.connect() as db:
                     allowed = _catalog(db) if self.secret else easyscholar.KNOWN_METRICS
                 if any(metric not in allowed for metric in selected):
@@ -278,34 +309,31 @@ class Ratings:
                     cached = _cache(db.execute(
                         "SELECT * FROM publication_ratings WHERE venue_key=?", (venue_key,)
                     ).fetchone())
-                fetch = body.refresh or not cached or cached["stale"]
-                if fetch:
-                    metrics = _lookup(key, venue)
-                    if not metrics and cached.get("metrics"):
-                        raise HTTPException(502, "easyScholar 本次未返回评级，已保留上次结果。")
-                    cached = {"metrics": metrics, "checked": now(), "stale": False}
+                result = _lookup(key, venue) if body.refresh or not cached or cached["stale"] else None
+                preserve = result is not None and not result.metrics and bool(cached.get("metrics"))
                 with self.lock, self.library.connect(write=True) as db:
                     self.check(body)
                     self.library.require_pdf(db, uid)
-                    if fetch:
-                        db.execute("INSERT OR REPLACE INTO publication_ratings VALUES (?, ?, ?)",
-                                   (venue_key, json.dumps(cached["metrics"], ensure_ascii=False), cached["checked"]))
-                        # Persist the dynamic dictionary separately from values.
-                        # Cache expiry and clearing must not erase user choices.
-                        db.executemany("""
-                            INSERT INTO publication_metric_options VALUES (?, ?)
-                            ON CONFLICT(metric_key) DO UPDATE SET label=excluded.label
-                        """, ((m["key"], m["label"]) for m in cached["metrics"]
-                              if m["key"] not in easyscholar.KNOWN_METRICS))
-                    db.execute("INSERT OR REPLACE INTO paper_publications VALUES (?, ?, ?, ?)",
-                               (uid, doi, venue, venue_key))
-                    return {**self.state(), "publication": venue, "doi": doi, **cached, "fromCache": not fetch}
+                    if result is not None:
+                        _remember_options(db, result)
+                        if not preserve:
+                            cached = {"metrics": result.metrics, "checked": now(), "stale": False}
+                            db.execute("INSERT OR REPLACE INTO publication_ratings VALUES (?, ?, ?)",
+                                       (venue_key, json.dumps(result.metrics, ensure_ascii=False), cached["checked"]))
+                    if not preserve:
+                        db.execute("INSERT OR REPLACE INTO paper_publications VALUES (?, ?, ?, ?)",
+                                   (uid, doi, venue, venue_key))
+                        return {**self.state(), "publication": venue, "doi": doi, **cached, "fromCache": result is None}
+                # Commit just the available options, leaving the existing
+                # venue, values and freshness timestamp intact.
+                raise HTTPException(502, "easyScholar 本次未返回评级，已保留上次结果。")
 
 
 def rating_routes(service: Ratings) -> APIRouter:
     router = APIRouter(prefix="/api/read")
     router.add_api_route("/items", service.items, methods=["GET"])
     router.add_api_route("/easyscholar/settings", service.settings, methods=["GET"])
+    router.add_api_route("/easyscholar/sync", service.sync, methods=["POST"])
     router.add_api_route("/items/{uid}/rating", service.query, methods=["POST"])
     router.add_api_route("/items/{uid}/complete", service.complete, methods=["POST"])
 
@@ -323,8 +351,8 @@ def rating_routes(service: Ratings) -> APIRouter:
 
     @router.post("/easyscholar/test")
     def test(body: Credentials):
-        metrics = _lookup(service.credentials(body), "Nature")
-        if not metrics:
+        result = _lookup(service.credentials(body), "Nature")
+        if not result.metrics:
             raise HTTPException(502, "未获得 Nature 的评级，请检查密钥和账号的数据权限。")
         return {"message": "连接成功，已获取 Nature 的期刊评级。"}
 

@@ -54,7 +54,9 @@ class EasyScholarClient(unittest.TestCase):
             },
         })
         with self.assertNoLogs(level="INFO"):
-            tags = client.lookup(SECRET, VENUE)
+            result = client.lookup(SECRET, VENUE)
+        tags = result.metrics
+        self.assertEqual(result.catalog, {tag["key"]: tag["label"] for tag in tags})
         self.transport.assert_called_once()
         request, = self.transport.call_args.args
         url = urlsplit(request.full_url)
@@ -83,12 +85,60 @@ class EasyScholarClient(unittest.TestCase):
             },
             "select": {"uibe": "C", "new-rank": 0, "newRank_2026": "wrong"},
         }}}, SECRET)
-        self.assertEqual(result, [
+        self.assertEqual(result.metrics, [
             {"key": "uibe", "label": "对外经济贸易大学", "value": "B"},
             {"key": "newRank_2026", "label": "newRank_2026", "value": "A"},
             {"key": "新大学", "label": "新大学", "value": "1"},
             {"key": "new-rank", "label": "new-rank", "value": "0"},
         ])
+        self.assertEqual(result.catalog, {
+            "uibe": "对外经济贸易大学", "newRank_2026": "newRank_2026", "新大学": "新大学",
+            "empty": "empty", "new-rank": "new-rank",
+        })
+
+    def test_empty_official_values_offer_options_and_only_known_variants_merge(self):
+        result = client._parse({"code": 200, "data": {"officialRank": {
+            "all": {"CPU": "A", "emptyField": "", "futureSchool": None, "caseX": None, "token": None},
+            "select": {"cpu": "B", "emptyField": 0, "blank": "  ", "casex": "other", "secretKey": ""},
+        }}}, SECRET)
+        self.assertEqual(result.catalog, {
+            "cpu": client.KNOWN_METRICS["cpu"], "emptyField": "emptyField", "futureSchool": "futureSchool",
+            "caseX": "caseX", "blank": "blank", "casex": "casex",
+        })
+        self.assertEqual(result.metrics, [
+            {"key": "cpu", "label": client.KNOWN_METRICS["cpu"], "value": "A"},
+            {"key": "emptyField", "label": "emptyField", "value": "0"},
+            {"key": "casex", "label": "casex", "value": "other"},
+        ])
+
+    def test_unmatched_custom_datasets_never_create_badges_or_expose_identifiers(self):
+        custom = {"rankInfo": [
+            {"uuid": "dataset-A", "fullName": "本校论文分区", "abbName": "校内", "oneRankText": "优秀"},
+            {"uuid": "dataset-B", "name": "学科评估", "abbName": "评估"},
+            {"uuid": "dataset-C", "fullName": "只含全称"},
+            {"uuid": "dataset-D", "name": "同名", "abbName": "同名"},
+            {"uuid": "dataset-E", "name": "<script>"},
+            {"uuid": "dataset-F", "fullName": SECRET, "abbName": quote_plus(SECRET)},
+            {"uuid": SECRET, "name": "invalid"}, {"uuid": None, "abbName": "invalid"},
+            {"uuid": "invalid&&&1", "name": "invalid"}, {}, None,
+        ]}
+        for rank in (None, [], ["dataset-C&&&10", "dataset-B&&&0"], "not-an-array"):
+            if rank is not None:
+                custom["rank"] = rank
+            result = client._parse({"code": 200, "data": {"customRank": custom}}, SECRET)
+            self.assertEqual(result.metrics, [])
+            self.assertCountEqual(result.catalog.values(), [
+                "自定义 · 本校论文分区（校内）", "自定义 · 学科评估（评估）", "自定义 · 只含全称", "自定义 · 同名",
+            ])
+            for key in result.catalog:
+                self.assertRegex(key, r"^custom:[0-9a-f]{32}$")
+        custom["rank"] = ["dataset-A&&&1"]
+        hit = client._parse({"code": 200, "data": {"customRank": custom}}, SECRET)
+        self.assertEqual(hit.catalog, result.catalog)
+        self.assertEqual(len(hit.metrics), 1)
+        tag, = hit.metrics
+        self.assertEqual(tag, {"key": tag["key"], "label": result.catalog[tag["key"]], "value": "优秀"})
+        self.assertNotIn("dataset-", str(hit))
 
     def test_all_custom_ranks_have_stable_keys_independent_of_name_order_and_count(self):
         info = [{"uuid": f"user-{i}", "abbName": "校内分级", "oneRankText": f"等级 {i}"} for i in range(30)]
@@ -103,7 +153,7 @@ class EasyScholarClient(unittest.TestCase):
         def parse():
             return client._parse({"code": 200, "data": {"customRank": {
                 "rankInfo": info, "rank": ranks,
-            }}}, SECRET)
+            }}}, SECRET).metrics
 
         original = parse()
         self.assertEqual(len(original), 30)
@@ -117,13 +167,13 @@ class EasyScholarClient(unittest.TestCase):
     def test_empty_match_partial_results_and_no_echo(self):
         for data in (None, {}, {"officialRank": None}, {"officialRank": {"all": {}}},
                      {"customRank": {"rankInfo": [], "rank": []}}):
-            self.assertEqual(client._parse({"code": 200, "data": data}, SECRET), [])
+            self.assertEqual(client._parse({"code": 200, "data": data}, SECRET), client.Ranks([], {}))
         data = {"officialRank": {"select": {
             "sci": " Q2 ", "sciif": SECRET, "sciUp": quote_plus(SECRET), "sciBase": "a" * 81,
             "cssci": "<b>untrusted</b>", "ccf": False, "jci": {"secret": SECRET}, "eii": ["EI"],
         }}}
         self.assertEqual(client._parse({"code": "200", "data": data}, SECRET),
-                         [{"key": "sci", "label": "JCR", "value": "Q2"}])
+                         client.Ranks([{"key": "sci", "label": "JCR", "value": "Q2"}], {"sci": "JCR"}))
 
     def test_no_redirects_even_to_another_https_endpoint(self):
         self.transport.return_value = response(status=302, headers={"Location": "https://example.org/"})
@@ -175,7 +225,7 @@ class EasyScholarClient(unittest.TestCase):
                 with self.assertRaisesRegex(client.EasyScholarError, "频繁"):
                     client.lookup(SECRET, "Other")
                 clock.monotonic.return_value = 19
-                self.assertEqual(client.lookup(SECRET, "Other"), [])
+                self.assertEqual(client.lookup(SECRET, "Other"), client.Ranks([], {}))
                 clock.sleep.assert_not_called()
 
     def test_threads_share_the_two_per_second_limit(self):
@@ -187,6 +237,7 @@ class EasyScholarClient(unittest.TestCase):
 
         self.transport.side_effect = send
         with ThreadPoolExecutor(max_workers=3) as pool:
-            self.assertEqual(list(pool.map(lambda n: client.lookup(SECRET, f"Journal {n}"), range(3))), [[], [], []])
+            self.assertEqual(list(pool.map(lambda n: client.lookup(SECRET, f"Journal {n}"), range(3))),
+                             [client.Ranks([], {})] * 3)
         self.assertEqual(len(starts), 3)
         self.assertGreaterEqual(starts[2] - starts[0], 1.0)

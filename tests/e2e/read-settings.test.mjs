@@ -94,11 +94,21 @@ test('Read 配置跳转、密钥更新、外发授权、固定与清除、本机
     return route.abort()
   })
   let probes = 0
-  for (const path of ['settings', 'providers', 'providers?cached=true']) {
+  const localRead = Promise.withResolvers(), lateProbe = Promise.withResolvers()
+  let firstSettings = true
+  for (const path of ['settings', 'settings?cached=true', 'providers', 'providers?cached=true']) {
     await page.route('**/api/read/' + path, async route => {
       const response = await route.fetch()
       const items = await response.json()
-      await route.fulfill({ response, json: items.map(item => item.id === 'orca' ? bot : item) })
+      let translator = bot
+      if (firstSettings && path === 'settings?cached=true') {
+        await localRead.promise
+        translator = {...bot, needsProbe:true}
+      } else if (firstSettings && path === 'settings') {
+        await lateProbe.promise
+        firstSettings = false
+      }
+      await route.fulfill({ response, json: items.map(item => item.id === 'orca' ? translator : item) })
     })
   }
   await page.route('**/api/read/providers/orca/*', route => {
@@ -153,9 +163,39 @@ test('Read 配置跳转、密钥更新、外发授权、固定与清除、本机
   const headerPosition = await header.boundingBox()
   await selector.selectOption({ label: 'Read' })
   await google.locator('summary').waitFor()
+  assert.equal(await settings.locator('details').count(), 14)
+  assert.deepEqual(await settings.locator('h3').allTextContents(), ['文献库','Orca 助手','翻译引擎','大语言模型'])
+  await google.locator('.rs-state').getByText('读取中…').waitFor()
+  assert.equal(await google.locator('input, select').count(), 0)
   assert.deepEqual(await dialog.boundingBox(), agentSize)
+  const scholarRead = Promise.withResolvers()
+  const scholar = settings.locator('[data-guide="read.easyscholar"]')
+  await page.route('**/api/read/easyscholar/settings', async route => {
+    await scholarRead.promise
+    await route.continue()
+  }, {times:1})
+  await scholar.locator('summary').click()
+  await scholar.getByText('正在读取配置…').waitFor()
   await google.locator('summary').click()
+  await google.getByRole('link', {name:'启用 Cloud Translation API'}).waitFor()
+  const firstRow = await google.elementHandle()
+  localRead.resolve()
   await key.waitFor()
+  await orca.locator('.rs-state').getByText('正在检测…').waitFor()
+  await key.fill('pending-test')
+  lateProbe.resolve()
+  await orca.locator('.rs-state').getByText('暂不可用').waitFor()
+  assert.equal(await firstRow.evaluate(row => row.isConnected && row.open), true)
+  assert.equal(await key.inputValue(), 'pending-test')
+  assert.ok(await key.evaluate(el => document.activeElement === el))
+  await key.scrollIntoViewIfNeeded()
+  scholarRead.resolve()
+  await scholar.locator('.rs-state').getByText('未配置').waitFor()
+  assert.ok(await key.evaluate(el => {
+    const rect = el.getBoundingClientRect(), parent = el.closest('.settings-content').getBoundingClientRect()
+    return document.activeElement === el && rect.top >= parent.top && rect.bottom <= parent.bottom
+  }), '慢速评级配置不能把用户滚回上一个表单')
+  await key.clear()
   assert.equal(await proxy(google).inputValue(), 'system')
   assert.equal(await settings.locator('select[name=proxyMode]').count(), 11)
   assert.equal(await orca.locator('input, select').count(), 0)

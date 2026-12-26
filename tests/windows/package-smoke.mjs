@@ -184,6 +184,7 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     const page = await browser.newPage()
     await returningUser(page)
     let settingsRequests = 0
+    let settingsSnapshots = 0
     let pairRequests = 0
     await page.route(url => pairRoutes.includes(url.origin + url.pathname), route => {
       pairRequests++
@@ -191,6 +192,7 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     })
     page.on('request', request => {
       if (request.url() === origin + '/api/read/settings') settingsRequests++
+      if (request.url() === origin + '/api/read/settings?cached=true') settingsSnapshots++
     })
     await page.goto(origin)
     if (state.available) {
@@ -243,13 +245,17 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     t.diagnostic('Orca Web available=' + state.available)
     // Once the workbench is open, an update may remove the old UI chunks.
     assert.equal(settingsRequests, 0)
+    assert.equal(settingsSnapshots, 0)
+    const snapshot = page.waitForResponse(origin + '/api/read/settings?cached=true')
     const oldAssets = /\/assets\/(settings|provider-guides)-[^/]+\.(js|css)$/
     await page.route(oldAssets, route => route.fulfill({ status: 404 }))
     await dialog.getByLabel('选择设置页面').selectOption({ label: 'Read' })
     const readSettings = page.getByRole('dialog', { name: 'YY 设置 Read' })
-    await readSettings.locator('details[data-provider="orca"]').waitFor()
+    await readSettings.locator('details[data-provider="orca"] form').waitFor({state:'attached'})
     await page.unroute(oldAssets)
-    assert.equal(settingsRequests, 1)
+    const local = await (await snapshot).json()
+    assert.equal(settingsSnapshots, 1)
+    assert.equal(settingsRequests, local.some(item => item.needsProbe) ? 1 : 0)
     assert.equal(await readSettings.locator('details[data-provider]:not([data-provider=xiaoshi])').count(), 12)
     assert.equal(await readSettings.locator('details[data-provider=xiaoshi]').count(), 1)
     assert.equal(await readSettings.locator('details[data-provider="orca"] :is(input, select)').count(), 0)
@@ -270,7 +276,16 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     assert.equal(ratingSettings.configured, true)
     assert.equal(ratingSettings.automatic, false)
     assert.deepEqual(ratingSettings.selectedMetrics, ['sciif', 'sci', 'sciUp', 'ccf'])
-    assert.ok(ratingSettings.metricOptions.some(item => item.category === 'school' && item.key === 'uibe'))
+    const metrics = new Map(ratingSettings.metricOptions.map(item => [item.key, item]))
+    assert.ok([...metrics.values()].filter(item => item.category === 'school').length >= 19)
+    assert.equal(metrics.get('uibe').category, 'school')
+    assert.equal(metrics.get('cpu').category, 'school')
+    assert.equal(metrics.get('cpu').label, '中国药科大学')
+    assert.ok(metrics.get('cpu').aliases.includes('中国药大'))
+    for (const [key, label] of [['sciUpSmall', '中科院小类'], ['xrTop', '新锐 TOP']]) {
+      assert.equal(metrics.get(key).category, 'publication', key)
+      assert.equal(metrics.get(key).label, label)
+    }
     assert.equal(JSON.stringify(ratingSettings).includes(fixture), false)
     const credentials = join(env.YY_READ_DATA, 'easyscholar.dat')
     assert.equal(readFileSync(credentials).includes(Buffer.from(fixture)), false)

@@ -2,10 +2,11 @@ import { request } from './api'
 import { ratingChanges, type RatingSettings } from './ratings'
 import { metricPicker } from './metric-picker'
 
-type Action = 'settings' | 'save' | 'test' | 'clear' | 'clear-cache'
+type Action = 'settings' | 'save' | 'test' | 'clear' | 'clear-cache' | 'sync'
 const pending: Record<Action, string> = {
   settings: '正在读取配置…', save: '正在保存…', test: '正在查询 Nature…',
   clear: '正在清除配置…', 'clear-cache': '正在清除缓存…',
+  sync: '正在通过 Nature 查询同步指标…',
 }
 
 export function configureEasyScholar(
@@ -102,20 +103,28 @@ export function configureEasyScholar(
     clearCache.textContent = '清除缓存（' + data.cacheCount + '）'
     key.required = !data.configured
     key.placeholder = data.configured ? '密钥已保存，留空保留' : '请输入 easyScholar 密钥'
-    if (action !== 'clear-cache') automatic.checked = data.automatic
-    picker.load(data, action === 'clear-cache')
+    const preserve = action === 'clear-cache' || action === 'sync'
+    if (!preserve) automatic.checked = data.automatic
+    picker.sync.hidden = !data.configured
+    picker.load(data, preserve)
     // The first read or a retry can finish after the user has pasted a key.
     if (action === 'save' || action === 'clear') {
       key.value = ''
       hideKey()
     }
-    if (action !== 'clear-cache') showKey(!data.configured || !!key.value)
+    if (!preserve) showKey(!data.configured || !!key.value)
   }
 
   async function run(action: Action) {
     if (busy || signal.aborted || (action !== 'settings' && !settings)) return
     const withKey = action === 'test' || action === 'save'
     const secret = key.value.trim()
+    if (action === 'sync' && secret) {
+      showKey(true)
+      report('请先保存新密钥，或清空输入后使用已保存的密钥同步。', 'error')
+      key.focus()
+      return
+    }
     if (withKey && (secret ? !/^[!-~]{1,512}$/.test(secret) : !settings?.configured)) {
       key.setAttribute('aria-invalid', 'true')
       showKey(true)
@@ -134,6 +143,7 @@ export function configureEasyScholar(
     busy = body.disabled = preferences.disabled = manage.disabled = true
     key.disabled = !loading
     if (action === 'save') form.append(result)
+    else if (action === 'sync') form.querySelector('.rs-discover')!.after(result)
     else credentials.after(result)
     retry.hidden = true
     report(pending[action], 'pending')
@@ -150,10 +160,17 @@ export function configureEasyScholar(
       if (!Array.isArray(data.metricOptions) || !Array.isArray(data.selectedMetrics)) {
         throw Error('当前 Read 后台缺少评级选项，请保存工作并从新版目录重启 YY。')
       }
+      const before = settings?.metricOptions.length ?? 0
       update(data, action)
+      if (action === 'sync') {
+        const added = data.metricOptions.length - before
+        report(added > 0 ? '同步完成，新增 ' + added + ' 项可选指标。' : '同步完成，暂未发现新指标。')
+        return
+      }
       if (action === 'settings') {
         report('')
-        if (row.open && document.activeElement !== key) row.scrollIntoView({ block: 'start' })
+        // A slow initial read may complete after the user has moved to another service.
+        if (row.open && document.activeElement === row.querySelector('summary')) row.scrollIntoView({ block: 'start' })
       }
       else {
         ratingChanges.dispatchEvent(new CustomEvent('change', { detail: displayOnly ? 'display' : action }))
@@ -211,6 +228,7 @@ export function configureEasyScholar(
   }
   retry.onclick = () => { void run('settings') }
   test.onclick = () => { void run('test') }
+  picker.sync.onclick = () => { void run('sync') }
   clear.onclick = () => confirmClear('clear')
   clearCache.onclick = () => confirmClear('clear-cache')
   form.oninput = () => {

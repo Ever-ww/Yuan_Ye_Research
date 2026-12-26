@@ -4,6 +4,8 @@ export interface MetricOption {
   key: string
   label: string
   category: 'school' | 'publication' | 'custom'
+  aliases?: string[]
+  school?: boolean
 }
 
 export interface RatingSettings {
@@ -12,6 +14,7 @@ export interface RatingSettings {
   automatic: boolean
   selectedMetrics: string[]
   metricOptions: MetricOption[]
+  marketSuggestions: { label: string; aliases: string[]; school: boolean }[]
   ratingPreview?: { publication: string; year?: string; metrics: Metric[] }
   cacheCount: number
 }

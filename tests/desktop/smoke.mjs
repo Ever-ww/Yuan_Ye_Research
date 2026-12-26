@@ -101,7 +101,7 @@ async function waitForRead(origin, busy) {
 }
 
 const defaultMetrics = ['sciif', 'sci', 'sciUp', 'ccf']
-const savedMetrics = [...defaultMetrics, 'zju']
+const savedMetrics = [...defaultMetrics, 'zju', 'cpu']
 
 async function checkRatingSettings(page, origin) {
   const form = page.getByRole('form', {name:'easyScholar 配置'})
@@ -112,7 +112,10 @@ async function checkRatingSettings(page, origin) {
   const settings = await (await initial).json()
   assert.equal(settings.configured, false)
   assert.deepEqual(settings.selectedMetrics, defaultMetrics)
-  assert.ok(settings.metricOptions.some(option => option.key === 'zju' && option.category === 'school'))
+  const schools = new Map(settings.metricOptions.filter(item => item.category === 'school').map(item => [item.key, item.label]))
+  assert.ok(schools.size >= 19)
+  assert.equal(schools.get('zju'), '浙江大学')
+  assert.equal(schools.get('cpu'), '中国药科大学')
   await form.getByRole('tab', {name:'高校评级', selected:true}).waitFor()
   for (const name of ['影响因子 IF', 'JCR 分区', '中科院分区', 'CCF']) {
     assert.equal(await checkbox(name).isChecked(), true, name)
@@ -123,6 +126,10 @@ async function checkRatingSettings(page, origin) {
   await search.fill('ZJU')
   await checkbox('对外经济贸易大学').waitFor({state:'hidden'})
   await checkbox('浙江大学').check()
+  // Match a real alias that is neither the API key nor part of the full name.
+  await search.fill('中国药大')
+  await checkbox('浙江大学').waitFor({state:'hidden'})
+  await checkbox('中国药科大学').check()
   // The fake key is only written to the disposable Read profile. The route
   // allowlist blocks connection tests, automatic lookups and manual queries.
   await form.getByLabel('API Key', {exact:true}).fill('desktop-fixture-only')
@@ -138,8 +145,10 @@ async function checkRatingSettings(page, origin) {
   await button('期刊评级设置').click()
   await checkbox('浙江大学').waitFor()
   assert.equal(await checkbox('浙江大学').isChecked(), true)
+  assert.equal(await checkbox('中国药科大学').isChecked(), true)
   await form.getByRole('button', {name:'恢复默认'}).click()
   assert.equal(await checkbox('浙江大学').isChecked(), false)
+  assert.equal(await checkbox('中国药科大学').isChecked(), false)
   await button('关闭设置').click()
 }
 

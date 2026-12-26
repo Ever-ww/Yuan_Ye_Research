@@ -217,7 +217,8 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
   await page.locator('[data-guide="read.easyscholar"]').getByText('未配置', { exact:true }).waitFor()
   assert.equal(await key.inputValue(), 'demo-secret')
   assert.equal(await key.getAttribute('type'), 'password')
-  assert.equal(await form.getByRole('link').getAttribute('href'),'https://www.easyscholar.cc/console/user/open')
+  assert.equal(await form.getByRole('link',{name:'申请 API Key'}).getAttribute('href'),'https://www.easyscholar.cc/console/user/open')
+  assert.equal(await form.getByRole('button', {name:'同步指标'}).count(), 0)
   await button('测试连接',form).click()
   await form.getByText('测试成功').waitFor()
   assert.equal(settings.configured,false)
@@ -298,6 +299,9 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
   const { page, origin } = await libraryPage(t)
   const errors = [], saves = []
   const custom = 'custom:6bbb1a20a27227c2d5ac4dbdf5bb153a'
+  let syncs = 0
+  const marketSuggestions = [{label:'上海财经大学',aliases:['SUFE','上财'],school:true},
+    {label:'Scopus',aliases:[],school:false}]
   const schools = {fdu:'复旦大学', sjtu:'上海交通大学', zju:'浙江大学', nju:'南京大学', ruc:'中国人民大学',
     xmu:'厦门大学', swufe:'西南财经大学', xdu:'西安电子科技大学', uibe:'对外经济贸易大学'}
   const metricOptions = [
@@ -320,7 +324,14 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
     if (host !== origin) { errors.push('external request'); return route.abort() }
     if (!pathname.startsWith('/api/')) return route.continue()
     const json = value => route.fulfill({json:value})
-    const settingsResponse = () => json({...settings, cacheCount:1, metricOptions, ratingPreview})
+    const settingsResponse = () => json({...settings, cacheCount:1, metricOptions, ratingPreview, marketSuggestions})
+    if (pathname === '/api/read/easyscholar/sync' && req.method() === 'POST') {
+      assert.equal(req.headers()['x-yy-action'], '1')
+      assert.deepEqual(req.postDataJSON(), {revision:settings.revision})
+      syncs++
+      metricOptions.push({key:'custom:school',label:'自定义 · SUFE',aliases:['上财','上海财经大学'],category:'custom',school:true})
+      return settingsResponse()
+    }
     if (pathname === '/api/read/easyscholar/save' && req.method() === 'POST') {
       const body = req.postDataJSON()
       assert.equal(req.headers()['x-yy-action'], '1')
@@ -382,6 +393,29 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
     if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/ratings-options-' + width + '.png'})
   }
   await page.setViewportSize({width:1440, height:880})
+  assert.equal(await form.getByRole('link', {name:'数据集市场'}).getAttribute('href'),
+    'https://www.easyscholar.cc/console/rank/market')
+  await search.fill('JCR')
+  await form.getByText('上方常用指标中有 1 项匹配').waitFor()
+  await search.fill('Scopus')
+  await form.getByRole('button', { name:'在「全部」查看 1 项结果' }).click()
+  await form.locator('.rs-market').getByText('Scopus').waitFor()
+  await tab('高校评级').click()
+  await search.fill('上财')
+  await form.locator('.rs-market').getByText('上海财经大学').waitFor()
+  assert.equal(syncs, 0)
+  await check('CCF').uncheck()
+  await button('同步指标').click()
+  await form.getByText('同步完成，新增 1 项可选指标。').waitFor()
+  assert.equal(syncs, 1)
+  assert.equal(await search.inputValue(), '上财')
+  assert.equal(await check('CCF').isChecked(), false)
+  await check('CCF').check()
+  await check('自定义 · SUFE').check()
+  await tab('自定义').click()
+  assert.ok(await check('自定义 · SUFE').isChecked())
+  await check('自定义 · SUFE').uncheck()
+  await tab('高校评级').click()
   await search.fill('fieldX')
   await form.getByRole('button', { name:'在「全部」查看 1 项结果' }).click()
   assert.equal(await tab('全部').getAttribute('aria-selected'), 'true')
