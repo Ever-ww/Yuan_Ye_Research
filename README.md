@@ -30,7 +30,7 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 
 **论文信息**　Read 在本机识别 PDF 首页的摘要、年份和发表来源。旧论文可在文献详情点「补全论文信息」，也可用「批量补全」勾选多篇。需要自动整理遗漏论文时，在文献库右下角开启「小记自动补全」（默认关闭）。如果还没有小记，可从这里进入 Note 创建。小记会把论文内容发送给模型，生成中文摘要和笔记，可能产生费用。详见[补全论文信息](backend/src/read/README.md#补全论文信息)。
 
-**期刊评级**　在「设置 → Read → 文献库 → easyScholar · 期刊评级」中[申请 API Key](https://www.easyscholar.cc/console/user/open)，粘贴 SecretKey，测试连接并保存。选中文献即可在详情中查询评级。列表默认显示有数据的 IF、JCR、中科院分区和 CCF。可按全称或简称搜索 19 所高校和 26 个期刊、会议指标。需要其他学校或学科时，在[数据集市场](https://www.easyscholar.cc/console/rank/market)添加目录，再回到 Read 点击「同步指标」。自动查询默认关闭。详见[查询与缓存](backend/src/read/README.md#期刊评级)。
+**期刊评级**　在「设置 → Read → 文献库 → easyScholar · 期刊评级」中[申请 API Key](https://www.easyscholar.cc/console/user/open)，粘贴 SecretKey，测试连接并保存。选中文献即可在详情中查询评级。列表默认显示有数据的 IF、JCR、中科院分区和 CCF。设置中可搜索 19 所高校和 26 个期刊、会议指标，已勾选的扩展项也会保留。「同步指标」可补充接口能识别的目录，更多高校和自定义数据集将在后续版本中陆续支持。自动查询默认关闭。详见[查询与缓存](backend/src/read/README.md#期刊评级)。
 
 **论文编译**　Write 优先使用已安装的 LaTeX。Windows 上若没有编译器，可在初稿或微调模式的 PDF 预览区点击「一键安装 TinyTeX」，或点「编译」按提示安装并继续。便携包不内置 TeX，首次下载需要联网，请预留 2 GB 空间。详见[编译与选区](backend/src/write/README.md#编译与选区)。
 

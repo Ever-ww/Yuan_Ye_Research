@@ -14,7 +14,7 @@ from urllib.parse import unquote_plus, urlencode
 from urllib.request import Request, build_opener
 
 from .http_publication import RawStatus
-from .rating_catalog import KNOWN_METRICS, canonical_key, market_suggestions, metric_option
+from .rating_catalog import KNOWN_METRICS, canonical_key, metric_option
 
 
 _ENDPOINT = "https://www.easyscholar.cc/open/getPublicationRank"

@@ -14,7 +14,6 @@ export interface RatingSettings {
   automatic: boolean
   selectedMetrics: string[]
   metricOptions: MetricOption[]
-  marketSuggestions: { label: string; aliases: string[]; school: boolean }[]
   ratingPreview?: { publication: string; year?: string; metrics: Metric[] }
   cacheCount: number
 }

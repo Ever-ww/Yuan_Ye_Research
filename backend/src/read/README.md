@@ -35,11 +35,11 @@
 1. 打开「设置 → Read → 文献库 → easyScholar · 期刊评级」，点击[申请 API Key](https://www.easyscholar.cc/console/user/open)。登录后复制开放接口的 SecretKey，粘贴到密钥框。「测试连接」只查询 Nature，需点击「保存」才能保留配置。
 2. 在文献库单击一篇 PDF，在右侧「期刊评级」点击「查询评级」。留空会在本机检查 PDF 元数据和首页，再用 DOI 向 Crossref 查询发表来源。也可填写 DOI，或直接输入期刊、会议名称跳过 Crossref。无法确认来源时请手动填写。点铅笔更正，清空后提交会重新识别 PDF。
 3. 默认手动查询。启用「自动查询期刊评级」后，导入论文或查看文献详情时按需请求，不批量回扫整个文献库。评级查询向 easyScholar 发送密钥和刊名或会议名，识别来源仅向 Crossref 发送 DOI。两者均不接收 PDF。外部请求受账号权限和额度限制。
-4. 在「文献列表标签」选择要显示的指标。默认勾选 IF、JCR 分区、中科院分区（升级版）和 CCF，高校与自定义评级默认关闭。首次打开可选[开放接口附录 1](https://www.easyscholar.cc/console/user/open)列出的 19 所高校和 26 个期刊、会议指标，支持按全称、简称和字段名搜索。查询时还会补充接口返回的新字段和账号自定义目录，即使当前文献没有命中相应评级。
+4. 在「文献列表标签」选择要显示的指标。默认勾选 IF、JCR 分区、中科院分区（升级版）和 CCF，高校与自定义评级默认关闭。设置默认列出[开放接口附录 1](https://www.easyscholar.cc/console/user/open)列出的 19 所高校和 26 个期刊、会议指标，同时保留已勾选的扩展项。搜索只匹配可选指标的名称、简称和字段名。
 5. 预览使用文献库中最近查到评级的文献，没有数据时仅演示标签名称。更改显示选项不会发起新的评级请求。点击「保存」应用选择，全部取消勾选可隐藏列表标签。「恢复默认」后也需保存。已配置时，密钥、自动查询和缓存操作在「管理密钥」中。
 6. 列表和网格按勾选顺序显示当前文献有值的前三项，悬停在 `+N` 上查看其余已选项。详情保留所有已解析指标，自定义评级单独标明。可按来源、DOI 和指标搜索，按分区筛选或按 IF 降序排列。日期表示查询时间，不能用来推断分区年份。
 
-**查找更多高校与学科**　搜索「上财」「清华」或「Scopus」等词。「市场检索词」根据[公开数据集目录](https://www.easyscholar.cc/document/detail)整理，同一高校可能有不同学科、年份的目录。先在 [easyScholar 数据集市场](https://www.easyscholar.cc/console/rank/market)将所需目录添加到当前账号，回到 Read 点击「同步指标」。此操作使用已保存的密钥查询一次 Nature，消耗一次接口额度，只补充选项，不改文献评级或勾选。账号返回的自定义目录才可勾选，能识别的高校目录也会出现在「高校评级」。同名自定义目录按标识区分。要更新已缓存文献的评级，请在文献详情中刷新。
+**更多指标**　可打开 [easyScholar 数据集市场](https://www.easyscholar.cc/console/rank/market)浏览目录。保存密钥后，点击「同步指标」会查询一次 Nature，消耗一次接口额度，并展示当前账号历次查询中已识别的扩展项。接口可能遗漏名称为空或未返回的目录，更多高校和自定义数据集将在后续版本中陆续支持。同步保留当前勾选，不刷新文献评级。勾选后点击「保存」，下次打开仍可管理这些选项。要更新已缓存文献的评级，请在文献详情中刷新。
 
 密钥和偏好保存在 Read 数据目录的 `easyscholar.dat`。Windows 使用当前用户的 DPAPI，其他平台使用仅当前用户可读写的本地文件。设置接口不回传密钥。SQLite 的 `paper_publications` 按论文保存 DOI 和发表来源，`publication_ratings` 按规范化刊名或会议名共用结果。有评级时缓存 30 天，空结果缓存 1 天。手动刷新跳过缓存，失败时保留已有评级。
 
@@ -109,8 +109,8 @@ Windows 默认数据目录为 `%LOCALAPPDATA%\YY-Research\Read`。关闭 YY 后�
 | 路由 | 用途 |
 | --- | --- |
 | `GET /api/read/items` | 取得当前索引，包括稳定 ID、目录关系、收藏、回收状态、最近阅读和书签。未删除的 PDF 可附带 `rating` 本地信息，读取索引不触发外部查询 |
-| `GET /api/read/easyscholar/settings` | 返回 `revision`、`configured`、`automatic`、`cacheCount`、`selectedMetrics`、`metricOptions`（键名、显示名、分类及可选别名）、`marketSuggestions`（市场检索词）及可选的 `ratingPreview`。以下评级 POST 均需带当前 `revision`，版本过期时返回 409 |
-| `POST /api/read/easyscholar/sync` | 只接收 `revision`，用已保存的密钥查询 Nature，合并指标目录后返回最新设置。切换账号时丢弃旧请求结果 |
+| `GET /api/read/easyscholar/settings` | 返回 `revision`、`configured`、`automatic`、`cacheCount`、`selectedMetrics`、`metricOptions`（内置及已选扩展项的键名、显示名、分类和可选别名）及可选的 `ratingPreview`。以下评级 POST 均需带当前 `revision`，版本过期时返回 409 |
+| `POST /api/read/easyscholar/sync` | 只接收 `revision`，用已保存的密钥查询 Nature，合并目录后返回包含所有已识别扩展项的设置。切换账号时丢弃旧请求结果 |
 | `POST /api/read/easyscholar/test` | 用可选的 `key` 或已保存密钥查询 Nature，不写入配置和缓存 |
 | `POST /api/read/easyscholar/save` | 保存 `automatic`、可选的 `key` 和有序指标键列表 `selectedMetrics`。空数组隐藏所有列表标签，省略时使用默认四项。已配置时省略密钥可保留原值 |
 | `POST /api/read/easyscholar/clear-cache`、`POST /api/read/easyscholar/clear` | 分别清除缓存、清除配置和缓存 |

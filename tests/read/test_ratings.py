@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -72,6 +73,14 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
     async def settings(self):
         return await self.request("GET", "easyscholar/settings")
 
+    def assert_options(self, result, *extensions):
+        self.assertNotIn("marketSuggestions", result)
+        self.assertCountEqual([row["key"] for row in result["metricOptions"]], [*KNOWN_METRICS, *extensions])
+
+    def stored_options(self):
+        with closing(sqlite3.connect(self.root / "library.sqlite3")) as db:
+            return dict(db.execute("SELECT metric_key, label FROM publication_metric_options"))
+
     async def change(self, action, status=200, **body):
         result = await self.request("POST", f"easyscholar/{action}", status,
                                     json={"revision": self.revision, **body})
@@ -129,6 +138,7 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.settings())["configured"])
         self.assertEqual((await self.settings())["cacheCount"], 0)
         self.assertNotIn("accountField", str(await self.settings()))
+        self.assertEqual(self.stored_options(), {})
 
     async def test_secret_roundtrip_revision_and_account_isolation(self):
         uid = await self.paper(doi=DOI)
@@ -184,7 +194,7 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         fresh = await self.settings()
         self.assertFalse(fresh["configured"])
         self.assertNotIn("ratingPreview", fresh)
-        self.assertTrue(fresh["marketSuggestions"])
+        self.assert_options(fresh)
         self.assertEqual(fresh["selectedMetrics"], DEFAULTS)
         options = {row["key"]: row for row in fresh["metricOptions"]}
         for key in (*DEFAULTS, "sciif5", "jci", "eii", "cssci"):
@@ -201,7 +211,7 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stored["selectedMetrics"], DEFAULTS)
         self.lookup.assert_not_called()
 
-    async def test_builtin_fields_and_market_search_terms_are_separate(self):
+    async def test_only_builtin_fields_are_offered_by_default(self):
         settings = await self.settings()
         options = settings["metricOptions"]
         # Check the appendix independently of the dictionary used by the API.
@@ -221,11 +231,9 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({row["key"]: row["label"] for row in options if row["category"] == "school"}, schools)
         self.assertCountEqual([row["key"] for row in options if row["category"] == "publication"], publications)
         self.assertEqual(len(options), len(schools) + len(publications))
-        suggestions = {row["label"]: row for row in settings["marketSuggestions"]}
-        self.assertIn("SUFE", suggestions["上海财经大学"]["aliases"])
-        self.assertTrue(suggestions["上海财经大学"]["school"])
-        self.assertFalse(suggestions["Scopus"]["school"])
-        self.assertTrue(all("key" not in row for row in suggestions.values()))
+        self.assertNotIn("marketSuggestions", settings)
+        self.assertNotIn("上海财经大学", str(settings))
+        self.assertNotIn("Scopus", str(settings))
         await self.change("save", 422, key=KEY, automatic=False, selectedMetrics=["SUFE"])
         self.lookup.assert_not_called()
 
@@ -237,6 +245,8 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
             {"uuid": "example", "name": "White list"},
         ]}}}, KEY)
         settings = await self.change("sync")
+        self.assertNotIn("marketSuggestions", settings)
+        self.assert_options(await self.settings())
         custom = [row for row in settings["metricOptions"] if row["category"] == "custom"]
         self.assertEqual(len(custom), 3)
         schools = [row for row in custom if row.get("school")]
@@ -247,9 +257,17 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         selected = [row["key"] for row in schools]
         self.assertEqual(len(set(selected)), 2)
         saved = await self.change("save", automatic=False, selectedMetrics=selected)
+        self.assert_options(saved, *selected)
+        self.assertEqual([row for row in saved["metricOptions"] if row["category"] == "custom"], schools)
         self.assertEqual(saved["selectedMetrics"], selected)
         self.assertEqual(saved["cacheCount"], 0)
         self.assertNotIn("ratingPreview", saved)
+        await self.start()
+        self.assert_options(await self.settings(), *selected)
+        deselected = await self.change("save", automatic=False, selectedMetrics=selected[:1])
+        self.assert_options(deselected, selected[0])
+        self.assert_options(await self.settings(), selected[0])
+        self.assertEqual(self.stored_options(), {row["key"]: row["label"] for row in custom})
         self.lookup.assert_called_once_with(KEY, "Nature")
 
     async def test_dynamic_catalog_selections_preview_and_cache_isolation(self):
@@ -276,11 +294,16 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         await self.query(second, publication="Other")
         settings = await self.settings()
         self.assertEqual(settings["ratingPreview"], {"publication": "Other", "year": "2024", "metrics": two})
-        options = {row["key"]: row for row in settings["metricOptions"]}
+        self.assert_options(settings)
+        directory = {custom: "自定义 · 目录", "新大学": "新大学", "newIndex": "newIndex"}
+        self.assertEqual(self.stored_options(), directory)
+        self.assertEqual(settings["selectedMetrics"], DEFAULTS)
+        complete = await self.change("save", automatic=False, selectedMetrics=list(directory))
+        self.assert_options(complete, *directory)
+        options = {row["key"]: row for row in complete["metricOptions"]}
         self.assertEqual(options[custom]["category"], "custom")
         self.assertEqual(options["新大学"]["category"], "school")
         self.assertEqual(options["newIndex"]["category"], "publication")
-        self.assertEqual(settings["selectedMetrics"], DEFAULTS)
         self.lookup.return_value = ranks([])
         third = await self.paper("empty.pdf")
         await self.query(third, publication="No data")
@@ -291,7 +314,9 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         selected = ["uibe", "newIndex", custom]
         saved = await self.change("save", automatic=False, selectedMetrics=[*selected, "uibe"])
         self.assertEqual(saved["selectedMetrics"], selected)
+        self.assert_options(saved, "newIndex", custom)
         await self.start()
+        self.assert_options(await self.settings(), "newIndex", custom)
         restored = (await self.ratings())[first]
         self.assertEqual(restored["selectedMetrics"], selected)
         self.assertNotIn("metricOptions", restored)
@@ -300,14 +325,18 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.query(first))["fromCache"])
         cleared = await self.change("clear-cache")
         self.assertNotIn("ratingPreview", cleared)
-        self.assertEqual(cleared["metricOptions"], settings["metricOptions"])
+        self.assertEqual(cleared["metricOptions"], saved["metricOptions"])
+        self.assert_options(cleared, "newIndex", custom)
         self.assertEqual(cleared["selectedMetrics"], selected)
-        await self.change("save", automatic=False, selectedMetrics=[])
+        self.assert_options(await self.change("save", automatic=False, selectedMetrics=[]))
         await self.start()
         self.assertEqual((await self.settings())["selectedMetrics"], [])
+        self.assert_options(await self.settings())
+        self.assertEqual(self.stored_options(), directory)
         switched = await self.change("save", key=OTHER_KEY, automatic=False, selectedMetrics=selected)
         self.assertEqual(switched["selectedMetrics"], ["uibe"])
-        self.assertTrue({custom, "newIndex", "新大学"}.isdisjoint(row["key"] for row in switched["metricOptions"]))
+        self.assert_options(switched)
+        self.assertEqual(self.stored_options(), {})
         await self.change("save", 422, automatic=False, selectedMetrics=[custom])
         self.assertEqual((await self.change("clear"))["selectedMetrics"], DEFAULTS)
         self.assertEqual(self.lookup.call_count, 3)
@@ -323,13 +352,18 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.query(uid, publication="Journal"))["metrics"], [])
         settings = await self.settings()
         self.assertNotIn("ratingPreview", settings)
-        options = {row["key"]: row for row in settings["metricOptions"]}
-        code, = [key for key in options if key.startswith("custom:")]
-        self.assertEqual(options[code]["label"], "自定义 · 院内分区（校内）")
-        self.assertTrue({"unknownSchool", "futureIndex"} <= options.keys())
+        self.assert_options(settings)
+        directory = self.stored_options()
+        code, = [key for key in directory if key.startswith("custom:")]
+        self.assertEqual(directory[code], "自定义 · 院内分区（校内）")
+        self.assertTrue({"unknownSchool", "futureIndex"} <= directory.keys())
         self.assertNotIn("fixture-id", str(settings))
         selected = [code, "unknownSchool", "futureIndex"]
-        await self.change("save", automatic=False, selectedMetrics=selected)
+        saved = await self.change("save", automatic=False, selectedMetrics=selected)
+        self.assert_options(saved, *selected)
+        self.assertNotIn("fixture-id", str(saved))
+        options = {row["key"]: row for row in saved["metricOptions"]}
+        self.assertEqual(options[code]["label"], directory[code])
         await self.start()
         self.assertEqual((await self.settings())["selectedMetrics"], selected)
         self.assertTrue((await self.query(uid))["fromCache"])
@@ -341,12 +375,14 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hit["metrics"], [{"key": code, "label": options[code]["label"], "value": "A"}])
         self.lookup.return_value = Ranks([], {"lateIndex": "lateIndex"})
         await self.query(uid, 502, refresh=True)
-        self.assertIn("lateIndex", {row["key"] for row in (await self.settings())["metricOptions"]})
+        self.assertIn("lateIndex", self.stored_options())
+        self.assert_options(await self.settings(), *selected)
         self.assertEqual((await self.ratings())[uid]["metrics"], hit["metrics"])
         self.assertEqual((await self.change("clear-cache"))["selectedMetrics"], selected)
         switched = await self.change("save", key=OTHER_KEY, automatic=False, selectedMetrics=selected)
         self.assertEqual(switched["selectedMetrics"], [])
-        self.assertTrue(set(selected + ["lateIndex"]).isdisjoint(row["key"] for row in switched["metricOptions"]))
+        self.assert_options(switched)
+        self.assertEqual(self.stored_options(), {})
         self.assertEqual(self.lookup.call_count, 3)
         self.crossref.assert_not_called()
 
@@ -356,24 +392,28 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.lookup.return_value = Ranks(BADGES, {"priorIndex": "priorIndex"})
         await self.query(uid, publication="Saved venue")
         original = await self.settings()
+        self.assert_options(original)
         self.lookup.return_value = _parse({"code": 200, "data": {
             "officialRank": {"all": {"sciif": "99", "unmatchedIndex": None}},
             "customRank": {"rankInfo": [{"uuid": "hidden-id", "name": "示例大学期刊分区", "abbName": "校内"}]},
         }}, KEY)
         await self.change("test", key=OTHER_KEY)
         self.assertEqual(await self.settings(), original)
+        self.assertEqual(self.stored_options(), {"priorIndex": "priorIndex"})
         self.lookup.reset_mock()
         await self.change("sync", 422, key=OTHER_KEY)
         await self.change("sync", 409, revision="stale")
         self.lookup.assert_not_called()
         updated = await self.change("sync")
         self.lookup.assert_called_once_with(KEY, "Nature")
-        self.assertEqual(await self.settings(), updated)
+        self.assertEqual(await self.settings(), original)
+        self.assertEqual(await self.request("GET", "easyscholar/settings?include_discovered=true"), original)
         options = {row["key"]: row for row in updated["metricOptions"]}
         self.assertTrue({"priorIndex", "unmatchedIndex"} <= options.keys())
         custom, = [row for row in options.values() if row["category"] == "custom"]
         self.assertEqual(custom["label"], "自定义 · 示例大学期刊分区（校内）")
         self.assertTrue(custom["school"])
+        self.assert_options(updated, "priorIndex", "unmatchedIndex", custom["key"])
         self.assertNotIn("hidden-id", str(updated))
         self.assertEqual({**original, "metricOptions": updated["metricOptions"]}, updated)
         self.assertEqual(updated["cacheCount"], 1)
@@ -381,12 +421,17 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.ratings())[uid]["metrics"], BADGES)
         self.lookup.side_effect = EasyScholarError("查询失败。")
         await self.change("sync", 502)
-        self.assertEqual(await self.settings(), updated)
+        self.assertEqual(await self.settings(), original)
+        self.assertEqual(self.stored_options(), {k: v["label"] for k, v in options.items() if k not in KNOWN_METRICS})
         self.lookup.side_effect = None
         self.lookup.return_value = Ranks([], {"emptyIndex": "emptyIndex"})
         new = await self.change("sync")
         self.assertTrue(options.keys() | {"emptyIndex"} <= {row["key"] for row in new["metricOptions"]})
-        await self.change("save", selectedMetrics=[custom["key"], "emptyIndex"], automatic=True)
+        saved = await self.change("save", selectedMetrics=[custom["key"], "emptyIndex"], automatic=True)
+        self.assert_options(saved, custom["key"], "emptyIndex")
+        self.assertEqual(await self.settings(), saved)
+        self.assert_options(await self.change("clear"))
+        self.assertEqual(self.stored_options(), {})
         self.assertEqual(self.lookup.call_count, 3)
         self.crossref.assert_not_called()
 
@@ -410,6 +455,7 @@ class RatingsAPI(unittest.IsolatedAsyncioTestCase):
         self.lookup.assert_called_once_with(KEY, "Nature")
         self.assertEqual(await self.settings(), switched)
         self.assertNotIn("firstAccount", str(switched))
+        self.assertEqual(self.stored_options(), {})
 
     async def test_cached_label_and_key_corrections_apply_without_refresh(self):
         uid = await self.paper()

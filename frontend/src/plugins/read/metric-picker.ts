@@ -16,7 +16,7 @@ const inCategory = (item: MetricOption, category: Category) => category === 'all
 export function metricPicker(root: HTMLElement) {
   root.innerHTML = `
     <header><h4>文献列表标签</h4><button type="button" class="rs-reset">恢复默认</button></header>
-    <p class="rs-note">查询时自动补充新指标。其他高校和学科目录可在数据集市场添加后同步。</p>
+    <p class="rs-note">默认显示 easyScholar 内置指标。更多高校和自定义数据集将在后续版本中陆续支持。</p>
     <section role="group" aria-label="常用指标">
       <h5>常用指标 <span class="rs-count" aria-live="polite"></span></h5>
       <div class="rs-common"></div>
@@ -25,7 +25,7 @@ export function metricPicker(root: HTMLElement) {
       <div class="rs-discover">
         <h5>更多指标</h5>
         <a href="https://www.easyscholar.cc/console/rank/market" target="_blank" rel="noopener noreferrer">数据集市场</a>
-        <button type="button" class="rs-sync" hidden title="用已保存的密钥查询一次 Nature，补充账号中的指标">同步指标</button>
+        <button type="button" class="rs-sync" hidden title="用已保存的密钥查询一次 Nature，补充可识别的指标">同步指标</button>
       </div>
       <div class="rs-search">
         <input type="search" aria-label="搜索指标、学校名称或缩写" placeholder="搜索指标、学校名称或缩写" autocomplete="off">
@@ -47,11 +47,6 @@ export function metricPicker(root: HTMLElement) {
   const sync = root.querySelector<HTMLButtonElement>('.rs-sync')!
   sync.prepend(icon(RefreshCw))
   root.querySelector('.rs-discover a')!.append(icon(ExternalLink))
-  const market = document.createElement('div')
-  market.className = 'rs-market'
-  const hint = document.createElement('span')
-  hint.className = 'rs-note'
-  hint.textContent = '市场检索词 · 在 easyScholar 添加后同步'
   const [commonCount, extraCount] = root.querySelectorAll<HTMLElement>('.rs-count')
   const preview = root.querySelector<HTMLElement>('.rs-metric-preview div')!
   const empty = document.createElement('p')
@@ -65,7 +60,6 @@ export function metricPicker(root: HTMLElement) {
   let current: Category = 'school'
   let selected = new Set<string>()
   let visible = 0
-  let suggestions: RatingSettings['marketSuggestions'] = []
   const options = new Map<string, { item: MetricOption; input: HTMLInputElement; label: HTMLLabelElement; terms: string }>()
   const buttons = (Object.keys(categories) as Category[]).map(category => {
     const button = document.createElement('button')
@@ -136,22 +130,9 @@ export function metricPicker(root: HTMLElement) {
       else if (found) elsewhere++
     }
     visible = matches
-    market.replaceChildren(hint)
-    for (const { label, aliases, school } of suggestions) {
-      if (query && ![label, ...aliases].some(term => normalize(term).includes(query))) continue
-      if ((current === 'school' && !school) || (current === 'publication' && school)) {
-        elsewhere++
-        continue
-      }
-      const term = document.createElement('span')
-      term.textContent = label
-      term.title = [label, ...aliases].join(' · ')
-      market.append(term)
-    }
-    market.hidden = market.childElementCount === 1
-    empty.hidden = matches > 0 || (!query && !market.hidden)
+    empty.hidden = matches > 0
     empty.textContent = pinned ? '上方常用指标中有 ' + pinned + ' 项匹配'
-      : query ? '当前分类下没有已添加的匹配项' : '暂未收到此类指标'
+      : query ? '当前分类下没有匹配的指标' : '暂未收到此类指标'
     if (!matches && query && elsewhere) {
       showAll.textContent = '在「全部」查看 ' + elsewhere + ' 项结果'
       empty.append(' ', showAll)
@@ -168,7 +149,6 @@ export function metricPicker(root: HTMLElement) {
 
   function load(data: RatingSettings, keepSelection = false) {
     sample = data.ratingPreview
-    suggestions = data.marketSuggestions ?? []
     if (!keepSelection) {
       search.value = ''
       current = 'school'
@@ -202,7 +182,7 @@ export function metricPicker(root: HTMLElement) {
       const container = common.has(key) ? primary : panel
       container.append(label)
     }
-    panel.append(empty, market)
+    panel.append(empty)
     select(keepSelection ? [...selected] : data.selectedMetrics)
     filter()
   }

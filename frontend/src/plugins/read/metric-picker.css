@@ -96,17 +96,6 @@
   scrollbar-gutter: stable;
 }
 .rs-options [role=status] { grid-column: 1 / -1; text-align: center; padding: 16px 0; margin: 0; }
-.rs-market {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  gap: 6px 10px;
-  padding: 8px 3px;
-  color: var(--secondary);
-  font-size: 12px;
-  user-select: text;
-}
-.rs-market .rs-note { grid-column: 1 / -1; font-weight: 500; color: var(--foreground); }
 .rs-metric-preview {
   --rl-blue: var(--focus);
   gap: 12px;

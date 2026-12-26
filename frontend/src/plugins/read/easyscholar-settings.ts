@@ -93,6 +93,8 @@ export function configureEasyScholar(
   }
 
   function update(data: RatingSettings, action: Action) {
+    // Clearing cached ratings must not discard a pending selection from a manual sync.
+    if (action === 'clear-cache' && settings) data = { ...data, metricOptions: settings.metricOptions }
     settings = data
     tag.hidden = false
     tag.classList.toggle('rs-ready', data.configured)

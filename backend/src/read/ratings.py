@@ -83,10 +83,17 @@ def _lookup(key: str, venue: str) -> easyscholar.Ranks:
         raise HTTPException(502, str(exc)) from None
 
 
-def _catalog(db):
+def _catalog(db, *, selected: list[str] | None = None):
+    # Only sync and validation need the entire directory. Keep selected
+    # extensions visible in normal settings so users can disable them.
     options = easyscholar.KNOWN_METRICS.copy()
+    extensions = None if selected is None else set(selected).difference(options)
+    if extensions is not None and not extensions:
+        return options
     for key, label in db.execute("SELECT metric_key, label FROM publication_metric_options ORDER BY label, metric_key"):
-        options.setdefault(easyscholar.canonical_key(key), label)
+        key = easyscholar.canonical_key(key)
+        if extensions is None or key in extensions:
+            options.setdefault(key, label)
     return options
 
 
@@ -161,10 +168,13 @@ class Ratings:
             return key
 
     def settings(self):
+        return self._settings(include_discovered=False)
+
+    def _settings(self, *, include_discovered: bool):
         with self.lock, self.library.connect() as db:
-            options = _catalog(db) if self.secret else easyscholar.KNOWN_METRICS
+            selected = None if include_discovered else self.selected
+            options = _catalog(db, selected=selected) if self.secret else easyscholar.KNOWN_METRICS
             result = {**self.state(), "cacheCount": 0,
-                      "marketSuggestions": easyscholar.market_suggestions(),
                       "metricOptions": [easyscholar.metric_option(k, v) for k, v in options.items()]}
             if self.secret:
                 result["cacheCount"] = db.execute("SELECT count(*) FROM publication_ratings").fetchone()[0]
@@ -178,7 +188,7 @@ class Ratings:
             self.check(body)
             with self.library.connect(write=True) as db:
                 _remember_options(db, result)
-            return self.settings()
+            return self._settings(include_discovered=True)
 
     def configure(self, body: Revision, action: str):
         with self.lock:

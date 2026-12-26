@@ -164,10 +164,13 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
         settings.configured = true
         settings.automatic = body.automatic
         settings.selectedMetrics = body.selectedMetrics
-      } else {
+      } else if (p.endsWith('/clear') || p.endsWith('/clear-cache')) {
         for (const paper of papers) delete paper.rating
         cacheCount = 0
         if (p.endsWith('/clear')) settings.configured = settings.automatic = false
+      } else {
+        errors.push(p)
+        return route.abort()
       }
       settings.revision = String(Number(settings.revision) + 1)
       return json(configuration())
@@ -295,27 +298,28 @@ test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清
   assert.deepEqual(errors,[])
 })
 
-test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表无需查询外部服务', { timeout: 60000 }, async t => {
+test('Read 评级默认显示内置及已选项，按需同步扩展项，预览、取消和保存不额外查询', { timeout: 60000 }, async t => {
   const { page, origin } = await libraryPage(t)
   const errors = [], saves = []
-  const custom = 'custom:6bbb1a20a27227c2d5ac4dbdf5bb153a'
   let syncs = 0
-  const marketSuggestions = [{label:'上海财经大学',aliases:['SUFE','上财'],school:true},
-    {label:'Scopus',aliases:[],school:false}]
+  const retained = {key:'fieldX2026', label:'fieldX2026', category:'publication'}
+  const synced = {key:'custom:6bbb1a20a27227c2d5ac4dbdf5bb153a', label:'自定义 · SUFE',
+    aliases:['上海财经大学','上财'], category:'custom', school:true}
   const schools = {fdu:'复旦大学', sjtu:'上海交通大学', zju:'浙江大学', nju:'南京大学', ruc:'中国人民大学',
     xmu:'厦门大学', swufe:'西南财经大学', xdu:'西安电子科技大学', uibe:'对外经济贸易大学'}
   const metricOptions = [
     ...standardOptions,
+    {key:'sciUpSmall', label:'中科院小类', category:'publication', aliases:['中科院升级版小类分区']},
     ...Object.entries(schools).map(([key, label]) => ({key, label, category:'school'})),
-    {key:'fieldX2026', label:'fieldX2026', category:'publication'},
-    {key:custom, label:'自定义 · 研究所分区', category:'custom'},
+    {key:'cpu', label:'中国药科大学', category:'school', aliases:['中国药大','药大']},
   ]
   const metrics = [
     {key:'ccf', label:'CCF', value:'A'}, {key:'uibe', label:'对外经济贸易大学', value:'B'},
-    {key:'fieldX2026', label:'fieldX2026', value:'12'}, {key:custom, label:'自定义 · 研究所分区', value:'一级'},
+    {key:'zju', label:'浙江大学', value:'A'}, {key:'sjtu', label:'上海交通大学', value:'一级'},
+    {key:synced.key, label:synced.label, value:'A类'},
   ]
   const ratingPreview = {publication:'ICLR', year:'2024', metrics}
-  const settings = {configured:true, revision:'0', automatic:true, selectedMetrics:defaults}
+  const settings = {configured:true, revision:'0', automatic:true, selectedMetrics:[...defaults, retained.key]}
   const pdf = samplePDF('Conference paper')
   page.on('pageerror', error => errors.push(error.message))
   await page.route('**/*', async route => {
@@ -324,13 +328,15 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
     if (host !== origin) { errors.push('external request'); return route.abort() }
     if (!pathname.startsWith('/api/')) return route.continue()
     const json = value => route.fulfill({json:value})
-    const settingsResponse = () => json({...settings, cacheCount:1, metricOptions, ratingPreview, marketSuggestions})
+    // The cached paper has a custom rank. Its definition is not in the
+    // selectable catalog until the user explicitly requests a sync.
+    const settingsResponse = (sync = false) => json({...settings, cacheCount:1, ratingPreview,
+      metricOptions:metricOptions.concat([retained, synced].filter(item => sync || settings.selectedMetrics.includes(item.key)))})
     if (pathname === '/api/read/easyscholar/sync' && req.method() === 'POST') {
       assert.equal(req.headers()['x-yy-action'], '1')
       assert.deepEqual(req.postDataJSON(), {revision:settings.revision})
       syncs++
-      metricOptions.push({key:'custom:school',label:'自定义 · SUFE',aliases:['上财','上海财经大学'],category:'custom',school:true})
-      return settingsResponse()
+      return settingsResponse(true)
     }
     if (pathname === '/api/read/easyscholar/save' && req.method() === 'POST') {
       const body = req.postDataJSON()
@@ -343,7 +349,7 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
       settings.revision = String(saves.length)
       return settingsResponse()
     }
-    if (req.method() !== 'GET' || pathname.endsWith('/rating')) {
+    if (req.method() !== 'GET' || pathname.endsWith('/rating') || pathname.endsWith('/sync')) {
       errors.push(pathname)
       return route.abort()
     }
@@ -380,12 +386,20 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
   assert.deepEqual(await paper.locator('.rl-badges > *').allTextContents(), ['CCF A'])
   await button('期刊评级设置').click()
   await button('管理密钥').waitFor()
+  const future = '更多高校和自定义数据集将在后续版本中陆续支持。'
+  await form.getByText('默认显示 easyScholar 内置指标。' + future, {exact:true}).waitFor()
+  assert.deepEqual(await form.getByRole('tab').allTextContents(), ['全部','期刊与会议','高校评级','自定义'])
+  assert.equal(await form.getByRole('link', {name:'数据集市场'}).getAttribute('href'),
+    'https://www.easyscholar.cc/console/rank/market')
+  assert.ok(await button('同步指标').isEnabled())
+  assert.equal(await form.locator('.rs-market').count(), 0)
+  assert.equal(await form.getByText(/市场检索词|上海财经大学|Scopus/).count(), 0)
   for (const name of common) assert.ok(await check(name).isChecked())
   for (const name of ['五年 IF','JCI','EI','CSSCI','对外经济贸易大学']) assert.equal(await check(name).isChecked(), false)
   assert.equal(await tab('高校评级').getAttribute('aria-selected'), 'true')
   await preview.getByText('CCF A').waitFor()
   assert.equal(await preview.getByText('对外经济贸易大学 B').count(), 0)
-  for (const [width, colorScheme] of [[1440,'light'], [768,'dark'], [320,'light']]) {
+  for (const [width, colorScheme] of [[1440,'light'], [1024,'light'], [768,'dark'], [320,'light']]) {
     await page.emulateMedia({colorScheme})
     await page.setViewportSize({width, height:820})
     assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
@@ -393,34 +407,27 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
     if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/ratings-options-' + width + '.png'})
   }
   await page.setViewportSize({width:1440, height:880})
-  assert.equal(await form.getByRole('link', {name:'数据集市场'}).getAttribute('href'),
-    'https://www.easyscholar.cc/console/rank/market')
+  await tab('自定义').click()
+  await form.getByRole('tabpanel').getByText('暂未收到此类指标', {exact:true}).waitFor()
+  assert.equal(await form.getByText(future).count(), 1)
+  assert.equal(await form.getByRole('tabpanel').getByRole('checkbox').count(), 0)
+  await tab('高校评级').click()
   await search.fill('JCR')
   await form.getByText('上方常用指标中有 1 项匹配').waitFor()
-  await search.fill('Scopus')
-  await form.getByRole('button', { name:'在「全部」查看 1 项结果' }).click()
-  await form.locator('.rs-market').getByText('Scopus').waitFor()
-  await tab('高校评级').click()
   await search.fill('上财')
-  await form.locator('.rs-market').getByText('上海财经大学').waitFor()
-  assert.equal(syncs, 0)
-  await check('CCF').uncheck()
-  await button('同步指标').click()
-  await form.getByText('同步完成，新增 1 项可选指标。').waitFor()
-  assert.equal(syncs, 1)
-  assert.equal(await search.inputValue(), '上财')
-  assert.equal(await check('CCF').isChecked(), false)
-  await check('CCF').check()
-  await check('自定义 · SUFE').check()
-  await tab('自定义').click()
-  assert.ok(await check('自定义 · SUFE').isChecked())
-  await check('自定义 · SUFE').uncheck()
-  await tab('高校评级').click()
-  await search.fill('fieldX')
+  await form.getByText('当前分类下没有匹配的指标', {exact:true}).waitFor()
+  assert.equal(await form.getByRole('tabpanel').getByRole('checkbox').count(), 0)
+  assert.equal(await form.getByText('上海财经大学').count(), 0)
+  await search.fill('中国药大')
+  assert.equal(await check('中国药科大学').isChecked(), false)
+  await search.fill('中科院升级版小类分区')
   await form.getByRole('button', { name:'在「全部」查看 1 项结果' }).click()
   assert.equal(await tab('全部').getAttribute('aria-selected'), 'true')
-  assert.equal(await check('fieldX2026').isChecked(), false)
+  assert.equal(await check('中科院小类').isChecked(), false)
   await search.clear()
+  await check(retained.label).uncheck()
+  await check('CCF').uncheck()
+  await preview.getByText('该文献暂无匹配标签').waitFor()
   await tab('高校评级').click()
   await search.fill('UIBE')
   await search.press('Enter')
@@ -437,25 +444,67 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
   assert.equal(saves.length, 0)
   await page.locator('[data-guide="read.easyscholar"] summary').click()
   assert.equal(await check('浙江大学').isChecked(), false)
+  assert.equal(await check('对外经济贸易大学').isChecked(), false)
+  assert.ok(await check('CCF').isChecked())
+  await tab('高校评级').press('Home')
+  assert.equal(await tab('全部').getAttribute('aria-selected'), 'true')
+  assert.ok(await check(retained.label).isChecked())
+  await check(retained.label).uncheck()
   await check('对外经济贸易大学').check()
-  await tab('期刊与会议').click()
-  await check('fieldX2026').check()
+  await search.fill('上财')
+  await form.getByText('当前分类下没有匹配的指标', {exact:true}).waitFor()
+  assert.equal(await check(synced.label).count(), 0)
+  assert.equal(syncs, 0)
+  await button('同步指标').click()
+  await form.getByText('同步完成，新增 1 项可选指标。').waitFor()
+  assert.equal(syncs, 1)
+  assert.equal(await search.inputValue(), '上财')
+  assert.equal(await check(synced.label).isChecked(), false)
+  await tab('高校评级').click()
+  await check(synced.label).check()
+  await tab('自定义').click()
+  assert.ok(await check(synced.label).isChecked())
+  await check(synced.label).uncheck()
+  await search.clear()
+  await tab('全部').click()
+  assert.equal(await check(retained.label).isChecked(), false)
+  assert.ok(await check('对外经济贸易大学').isChecked())
+  await tab('全部').press('ArrowRight')
+  assert.equal(await tab('期刊与会议').getAttribute('aria-selected'), 'true')
+  await check('中科院小类').check()
   await tab('期刊与会议').press('End')
   assert.equal(await tab('自定义').getAttribute('aria-selected'), 'true')
-  await check('自定义 · 研究所分区').check()
+  await tab('自定义').press('ArrowLeft')
+  assert.equal(await tab('高校评级').getAttribute('aria-selected'), 'true')
+  await check('浙江大学').check()
+  await check('上海交通大学').check()
+  await tab('自定义').click()
+  await check(synced.label).check()
   await tab('全部').click()
-  await search.fill('fieldx')
-  assert.ok(await check('fieldX2026').isChecked())
+  await search.fill('sciupsmall')
+  assert.ok(await check('中科院小类').isChecked())
   await search.clear()
+  const expectedBadges = ['CCF A','对外经济贸易大学 B','浙江大学 A','+2']
+  const overflow = '上海交通大学 一级\n自定义 · SUFE A类'
+  assert.deepEqual(await preview.locator('.rl-badges > *').allTextContents(), expectedBadges)
+  assert.equal(await preview.getByText('+2', {exact:true}).getAttribute('title'), overflow)
   await save()
-  assert.deepEqual(saves[0], [...defaults,'uibe','fieldX2026',custom])
+  assert.deepEqual(saves[0], [...defaults,'uibe','sciUpSmall','zju','sjtu',synced.key])
   await paper.getByText('对外经济贸易大学 B').waitFor()
-  assert.equal(await paper.getByText('+1', {exact:true}).getAttribute('title'), '自定义 · 研究所分区 一级')
-  await details.getByText('自定义 · 研究所分区 一级').waitFor()
+  assert.deepEqual(await paper.locator('.rl-badges > *').allTextContents(), expectedBadges)
+  assert.equal(await paper.getByText('+2', {exact:true}).getAttribute('title'), overflow)
+  await details.getByText('上海交通大学 一级').waitFor()
+  await details.getByText('自定义 · SUFE A类').waitFor()
   await button('期刊评级设置').click()
   await check('对外经济贸易大学').waitFor()
   assert.ok(await check('对外经济贸易大学').isChecked())
+  await tab('全部').click()
+  assert.equal(await check(retained.label).count(), 0)
+  assert.ok(await check('中科院小类').isChecked())
+  assert.ok(await check(synced.label).isChecked())
   await button('恢复默认').click()
+  assert.equal(await check(synced.label).isChecked(), false)
+  assert.equal(await check('中科院小类').isChecked(), false)
   assert.equal(await check('对外经济贸易大学').isChecked(), false)
   assert.equal(await preview.getByText('对外经济贸易大学 B').count(), 0)
   await save()
@@ -464,6 +513,9 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
   assert.deepEqual(await paper.locator('.rl-badges > *').allTextContents(), ['CCF A'])
   await details.getByText('对外经济贸易大学 B').waitFor()
   await button('期刊评级设置').click()
+  await tab('自定义').click()
+  await form.getByText('暂未收到此类指标').waitFor()
+  assert.equal(await check(synced.label).count(), 0)
   for (const name of common) await check(name).uncheck()
   await preview.getByText('不显示评级标签').waitFor()
   await save()
@@ -471,6 +523,7 @@ test('Read 动态评级可搜索、预览、取消和恢复默认，更新列表
   await paper.locator('.rl-badges').waitFor({state:'detached'})
   await details.getByText('CCF A').waitFor()
   await page.waitForTimeout(500) // Allow the 400 ms automatic lookup timer to fire.
+  assert.equal(syncs, 1)
   assert.deepEqual(errors, [])
 })
 
