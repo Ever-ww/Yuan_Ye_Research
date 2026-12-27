@@ -22,6 +22,7 @@ export interface Item {
   inspected?: boolean
   noteState?: 'waiting' | 'running' | 'blocked' | 'done' | null
   noteAbstract?: string | null
+  citationCount?: number | null
 }
 
 export type AutoSummary = {
@@ -187,10 +188,11 @@ export const api = {
   paperSubscription: (signal: AbortSignal) => request<{available: boolean}>('/paper-subscription', signal),
   complete: (id: string, signal: AbortSignal) =>
     request<Item>('/items/' + encodeURIComponent(id) + '/complete', signal, {}),
-  summarize: (id: string, signal: AbortSignal) =>
-    request<Pick<Item, 'noteState'>>('/items/' + encodeURIComponent(id) + '/summarize', signal, { confirm: true }),
+  summarize: (id: string, signal: AbortSignal, includeCitations = false) =>
+    request<Pick<Item, 'noteState' | 'citationCount'>>('/items/' + encodeURIComponent(id) + '/summarize', signal,
+      includeCitations ? { confirm: true, includeCitations: true } : { confirm: true }),
   metadata: (id: string, signal: AbortSignal) =>
-    request<Pick<Item, 'id' | 'modified' | 'abstract' | 'title' | 'author' | 'year' | 'noteState' | 'noteAbstract'>>(
+    request<Pick<Item, 'id' | 'modified' | 'abstract' | 'title' | 'author' | 'year' | 'noteState' | 'noteAbstract' | 'citationCount'>>(
       '/items/' + encodeURIComponent(id) + '/metadata', signal),
   folder: (name: string, parentId: string | null, signal?: AbortSignal) =>
     request<Item>('/folders', signal, { name, parentId }),

@@ -41,7 +41,7 @@ export const guide = {
     { id:'choices', title:'打开小记自动化', target:'note-guide-calendar', side:'bottom', advance:'click',
       body:'点小记顶部的日历按钮，可以分别设置「Read 新论文摘要」和「Orca 每日总结」。练习不会改变你的设置。' },
     { id:'papers', title:'管理新论文摘要', target:'note-guide-papers', side:'right',
-      body:'创建小记后默认开启。小记会为新导入的 PDF 生成论文笔记，补全 Read 摘要。论文内容可能发给模型并计费，可在这里关闭。' },
+      body:'创建小记后默认开启，可在这里关闭。小记会为新导入的 PDF 生成论文笔记和引用，补全 Read 摘要。论文内容将发送给小记使用的模型，可能产生费用。' },
     { id:'diary', title:'自行决定是否开启每日总结', target:'note-guide-diary', side:'right',
       body:'默认关闭。开启后，小记会把当天有权读取的全部 Orca 聊天发给模型，可能计费。完成引导后回到原来的笔记。' },
   ],
@@ -90,7 +90,7 @@ export const guide = {
       id: 'automation', title: '论文订阅与每日总结', trigger: 'note-papers', steps: assistantSteps([
         {
           id: 'papers', title: '选择是否订阅 Read', target: ['note-papers', 'note-automation', ...assistant],
-          body: '开启后，小记会把新导入的 PDF 整理到「论文」，并回填 Read 缺失的摘要和文献信息。论文内容可能发送给模型并计费，可在这里关闭订阅。',
+          body: '小记会在「论文」中生成笔记，在「引用」中保存可引用的证据，并补全 Read 摘要。论文内容将发送给小记使用的模型，可能产生费用，可在这里关闭订阅。',
         },
         {
           id: 'privacy', title: '开启每日总结前先确认范围', target: ['note-diary', 'note-automation', ...assistant],

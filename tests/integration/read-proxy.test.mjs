@@ -9,11 +9,13 @@ import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createReadService } from '../../backend/src/read-proxy.mjs'
-import { createWorkspaceMiddleware } from '../../backend/src/workspace.mjs'
+import { createWorkspaceMiddleware, workspaceEvents } from '../../backend/src/workspace.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const python = join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
-const workspace = () => createWorkspaceMiddleware({ services: [createReadService()] })
+const workspace = events => createWorkspaceMiddleware({ services: [createReadService(events)] })
+const blankPdf = () => execFileSync(python, ['-E', '-s', '-B', '-c',
+  'import sys; from pypdf import PdfWriter; w=PdfWriter(); w.add_blank_page(612,792); w.write(sys.stdout.buffer)'])
 
 test('Read 在启动 Python 前校验来源、操作标记、方法和长度', async () => {
   const app = workspace()
@@ -37,8 +39,8 @@ test('Read 在启动 Python 前校验来源、操作标记、方法和长度', a
   await app.shutdown()
 })
 
-async function listen() {
-  const app = workspace()
+async function listen(events) {
+  const app = workspace(events)
   const server = createServer((req, res) => app(req, res, () => res.writeHead(404).end()))
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
   const origin = 'http://127.0.0.1:' + server.address().port
@@ -58,8 +60,7 @@ test('Read 并发请求只启动一个本机后台，支持 PDF 分段读取，�
   skip: !existsSync(python) && '请先运行 npm run setup:read',
   timeout: 75000,
 }, async () => {
-  const pdf = execFileSync(python, ['-E', '-s', '-B', '-c',
-    'import sys; from pypdf import PdfWriter; w=PdfWriter(); w.add_blank_page(612,792); w.write(sys.stdout.buffer)'])
+  const pdf = blankPdf()
   const previous = process.env.YY_READ_DATA
   const previousPort = process.env.YY_READ_PORT
   const temp = resolve(tmpdir())
@@ -134,4 +135,77 @@ test('Read 并发请求只启动一个本机后台，支持 PDF 分段读取，�
     assert.match(basename(data), /^yy-read-proxy-[a-zA-Z0-9]+$/)
     await rm(data, { recursive: true })
   }
+})
+
+test('Read 仅在明确确认后为已整理的论文派发一次补充引用任务', {
+  skip: !existsSync(python) && '请先运行 npm run setup:read',
+  timeout: 75000,
+}, async t => {
+  const data = await mkdtemp(join(tmpdir(), 'yy-read-citations-'))
+  const env = { YY_READ_DATA: data, YY_READ_PORT: '0', YY_READ_ORCA_DISABLED: '1' }
+  const previous = new Map(Object.keys(env).map(key => [key, process.env[key]]))
+  Object.assign(process.env, env)
+  const events = workspaceEvents()
+  let host
+  t.after(async () => {
+    try { await host?.close() } finally {
+      for (const [key, value] of previous) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      await rm(data, { recursive: true, maxRetries: 3 })
+    }
+  })
+  host = await listen(events)
+  const form = new FormData()
+  form.set('file', new Blob([blankPdf()], { type: 'application/pdf' }), '论文.pdf')
+  const response = await host.read('files', { method: 'POST', headers: host.headers, body: form })
+  assert.equal(response.status, 201)
+  const { id: paperId } = await response.json()
+  const path = 'items/' + paperId
+  const provider = events.provider('read.paper.created')
+  const { libraryId: book, latest } = await provider.list(0)
+  await provider.update(book, latest, { paperId, abstract: '已有摘要' })
+  async function submit(body, expected = 200, headers = host.headers) {
+    const result = await host.read(path + '/summarize', {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    assert.equal(result.status, expected)
+    return result.json()
+  }
+  const explicit = { confirm: true, includeCitations: true }
+  await submit(explicit, 409)
+  events.provide('read.paper.subscriber', { since: null, botId: 'test-bot' })
+  await submit(explicit, 403, { ...host.headers, origin: 'https://example.org' })
+  for (const payload of [{ includeCitations: true }, { ...explicit, confirm: false },
+    { ...explicit, botId: 'other' }, { ...explicit, citationCount: 3 },
+    { ...explicit, includeCitations: 1 }, { ...explicit, includeCitations: null },
+    { ...explicit, includeCitations: 'true' }]) await submit(payload, 422)
+  assert.equal((await submit({ confirm: true })).noteState, 'done')
+  assert.equal((await submit({ confirm: true, includeCitations: false })).noteState, 'done')
+  assert.equal((await provider.list(0)).latest, latest)
+  let wakeups = 0
+  events.subscribe('read.paper.created', () => { wakeups++ })
+  assert.equal((await submit(explicit)).noteState, 'waiting')
+  assert.equal(wakeups, 1)
+  assert.equal((await submit(explicit)).noteState, 'waiting')
+  const queued = await provider.list(latest)
+  assert.equal(queued.events.length, 1)
+  const [{ seq, botId }] = queued.events
+  assert.equal(seq, latest + 1)
+  assert.equal(botId, 'test-bot')
+  assert.equal((await provider.get(book, seq)).citationsOnly, true)
+  await assert.rejects(provider.progress(book, latest, { paperId, state: 'done' }), { status: 404 })
+  await provider.progress(book, seq, { paperId, state: 'running' })
+  assert.equal((await submit(explicit)).noteState, 'running')
+  await provider.update(book, seq, { paperId, citationCount: 108 })
+  assert.deepEqual(await submit(explicit), { noteState: 'done', citationCount: 108 })
+  assert.equal((await provider.list(0)).latest, seq)
+  const items = await (await host.read('items')).json()
+  assert.equal(items.find(item => item.id === paperId).citationCount, 108)
+  const state = await (await host.read(path + '/metadata')).json()
+  assert.equal(state.citationCount, 108)
+  assert.equal(state.abstract, '已有摘要')
+  assert.equal(state.noteState, 'done')
+  assert.equal('botId' in state, false)
 })

@@ -142,7 +142,7 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
         const note = await checkNote(lifetime)
         if (lifetime.aborted) return
         if (note.bot === 'missing') {
-          description.textContent = '需要先创建小记。小记会阅读 PDF，生成中文摘要并在 Note 中保存论文笔记。创建后请返回 Read 确认开启。'
+          description.textContent = '需要先创建小记。小记会生成中文摘要，在 Note 中保存论文笔记和引用。创建后请返回 Read 确认开启。'
           action('去 Note 创建小记', () => noteSettings('create-xiaoji'))
         } else if (note.bot !== 'ready') {
           description.textContent = note.bot === 'conflict' ? '检测到多个同名小记，请在 Orca 中核对。'
@@ -153,8 +153,9 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
           action('去 Note 开启订阅', () => noteSettings('xiaoji-automation'))
         } else {
           const count = items().filter(item => item.kind === 'pdf' && !item.deleted && !item.noteState).length
-          description.textContent = '小记将检查整个文献库，逐篇整理遗漏的论文，生成中文摘要和 Note 笔记，保留原文摘要。' +
-            (count ? '当前有 ' + count + ' 篇论文尚未交给小记。' : '当前没有待补全的论文。') +
+          description.textContent = '小记将为尚未整理的论文生成中文摘要，保留原文摘要，并在 Note 的「论文」和「引用」目录保存笔记和引用。' +
+            (count ? '当前有 ' + count + ' 篇论文尚未交给小记。' : '当前没有待自动补全的论文。') +
+            '已整理的论文不会重复提交。如需补充引用，请在「补全论文信息」中勾选小记。' +
             '论文内容将发送给小记使用的模型，可能产生费用。'
           action('开启自动补全', () => save(true))
         }

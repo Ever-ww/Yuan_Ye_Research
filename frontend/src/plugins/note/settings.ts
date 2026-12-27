@@ -111,7 +111,7 @@ export function mount(host: HTMLElement) {
     info.textContent = bot.pendingDisconnect ? '临时配对尚未撤销，请重试撤销。' :
       ready && host.dataset.section === 'create-xiaoji' ? '小记已就绪。关闭设置后，可在 Read 文献库开启历史论文自动补全。' :
       ready ? '输入框下方可切换 Harness、模型和思考强度，只影响当前对话。插头控制下一条消息是否流式显示。'
-      : bot.state === 'missing' ? '创建小记后会自动加载 NoteDiscovery-markdown，默认订阅 Read 新论文。每日总结需单独开启。' : bot.hint
+      : bot.state === 'missing' ? '创建小记后会自动加载 NoteDiscovery-markdown，默认订阅 Read 新论文，生成笔记和引用。论文内容将发送给小记使用的模型，可能产生费用。每日总结需单独开启。' : bot.hint
     create.hidden = bot.state !== 'missing' && !bot.pendingDisconnect
     create.textContent = bot.pendingDisconnect ? '处理临时配对' : '创建小记'
     open.hidden = !ready || !!bot.pendingDisconnect

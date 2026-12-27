@@ -99,6 +99,8 @@ test('小记自动补全须显式开启，能从 Read 跳到 Note 创建、配�
   papers = true
   await control.click()
   await dialog.getByText(/可能产生费用/).waitFor()
+  await dialog.getByText(/「论文」和「引用」目录/).waitFor()
+  await dialog.getByText(/已整理的论文不会重复提交/).waitFor()
   await dialog.getByRole('button',{name:'取消'}).click()
   assert.deepEqual(writes, [])
   await control.click()
@@ -555,8 +557,8 @@ test('Read 旧论文自动补全首页，批量操作按勾选派单并同步未
     const { id } = paper
     if (pathname.endsWith('/pdf')) return route.fulfill({body:pdf, contentType:'application/pdf'})
     if (pathname.endsWith('/metadata')) {
-      const {title, author, year, abstract, modified, noteState, noteAbstract} = paper
-      return json({id, title, author, year, abstract, modified, noteState, noteAbstract})
+      const {title, author, year, abstract, modified, noteState, noteAbstract, citationCount} = paper
+      return json({id, title, author, year, abstract, modified, noteState, noteAbstract, citationCount})
     }
     assert.equal(req.method(), 'POST')
     assert.equal(req.headers()['x-yy-action'], '1')
@@ -616,6 +618,9 @@ test('Read 旧论文自动补全首页，批量操作按勾选派单并同步未
   await dialog.getByLabel('archived.pdf').uncheck()
   await dialog.getByLabel('查询 easyScholar 期刊评级').uncheck()
   await dialog.getByText(/可能产生费用/).waitFor()
+  await dialog.getByText(/生成中文摘要、论文笔记和引用/).waitFor()
+  await dialog.getByText(/每篇论文的引用汇总在 Note「引用」下的一份笔记中/).waitFor()
+  assert.equal(await note.isChecked(), false)
   await note.check()
   if (process.env.YY_TEST_SHOTS) await page.screenshot({path:'.cache/paper-batch.png'})
   await button('开始补全',dialog).click()
@@ -627,13 +632,120 @@ test('Read 旧论文自动补全首页，批量操作按勾选派单并同步未
   papers[1].noteState = 'done'
   papers[1].abstract = 'Another original abstract.'
   papers[1].noteAbstract = '小记补全的摘要'
+  papers[1].citationCount = 108
   await pending.getByText('小记分析中').waitFor({state:'hidden'})
+  await pending.getByText('108 条引用', {exact:true}).waitFor()
   await pending.click()
   await page.getByText('小记已整理').waitFor()
+  await page.locator('.rl-details').getByText('108 条引用，可在 Note 的「引用」目录查看。', {exact:true}).waitFor()
   await page.getByText('小记补全的摘要',{exact:true}).waitFor()
   await page.getByText('Another original abstract.',{exact:true}).waitFor()
   assert.deepEqual(scans, ['archived','pending'])
   assert.deepEqual(lookups, ['archived'])
   assert.deepEqual(submissions, ['pending'])
+  assert.deepEqual(errors, [])
+})
+
+test('小记补引用限明确勾选的旧论文，跳过已有引用及途中已完成的任务', { timeout: 45000 }, async t => {
+  const {page, origin} = await libraryPage(t)
+  const pdf = samplePDF('Evidence')
+  const errors = [], submissions = []
+  const papers = ['first','second','third','excluded','ready','race'].map(id => ({
+    id, name:id+'.pdf', kind:'pdf', parentId:null, deleted:false, size:pdf.length, inspected:true,
+    noteState:'done', noteAbstract:'原有中文摘要', abstract:'Original abstract.', modified:'2026-10-05T00:00:00Z',
+    citationCount:id === 'ready' ? 2 : id === 'first' ? undefined : null,
+  }))
+  let probes = 0
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/*', route => {
+    const req = route.request()
+    const {pathname, origin:host} = new URL(req.url())
+    const json = value => route.fulfill({json:value})
+    if (host !== origin) { errors.push('external request'); return route.abort() }
+    if (!pathname.startsWith('/api/')) return route.continue()
+    if (pathname === '/api/read/auto-summary') return json({enabled:true, available:true, changed:false})
+    if (pathname === '/api/read/items') return json(papers)
+    if (pathname === '/api/read/providers' || pathname === '/api/read/settings') return json([])
+    if (pathname === '/api/read/paper-subscription') { probes++; return json({available:true}) }
+    const paper = papers.find(item => item.id === pathname.split('/').at(-2))
+    if (paper && pathname.endsWith('/pdf')) return route.fulfill({body:pdf,contentType:'application/pdf'})
+    if (paper && pathname.endsWith('/metadata')) return json(paper)
+    if (paper && pathname.endsWith('/complete')) {
+      if (paper.id === 'race') paper.citationCount = 1
+      return json(paper)
+    }
+    if (paper && pathname.endsWith('/summarize')) {
+      assert.equal(req.method(), 'POST')
+      assert.equal(req.headers()['x-yy-action'], '1')
+      assert.deepEqual(req.postDataJSON(), {confirm:true, includeCitations:true})
+      submissions.push(paper.id)
+      paper.noteState = 'waiting'
+      return json({noteState:'waiting'})
+    }
+    if (req.method() !== 'GET') { errors.push(pathname); return route.abort() }
+    return json({available:false})
+  })
+  const row = id => page.getByRole('option', {name:id+'.pdf'})
+  const dialog = page.getByRole('dialog', {name:'补全论文信息'})
+  const details = page.locator('.rl-details')
+  const button = name => page.getByRole('button', {name,exact:true})
+  const note = dialog.getByRole('checkbox', {name:'请小记整理论文'})
+  const file = id => dialog.getByRole('checkbox', {name:id+'.pdf',exact:true})
+  const finish = async () => {
+    await button('开始补全').click()
+    await dialog.getByRole('status').filter({hasText:/已检查/}).waitFor()
+    await button('关闭').click()
+  }
+  await page.goto(origin+'/?plugin=read')
+  await row('ready').click()
+  await details.getByText(/2 条引用，可在 Note 的「引用」目录查看/).waitFor()
+  await button('补全论文信息').click()
+  assert.ok(await note.isDisabled())
+  await dialog.getByText(/所选论文已有引用/).waitFor()
+  assert.equal(probes, 0)
+  await finish()
+  await row('first').click()
+  await details.getByText(/勾选小记补充引用/).waitFor()
+  await button('补全论文信息').click()
+  await dialog.getByText(/为 1 篇已整理的论文补充引用/).waitFor()
+  assert.equal(await note.isChecked(), false)
+  await finish()
+  await button('补全论文信息').click()
+  await note.check()
+  await button('取消').click()
+  await button('补全论文信息').click()
+  await dialog.getByText(/论文内容将发送给小记使用的模型，可能产生费用/).waitFor()
+  assert.equal(await note.isChecked(), false)
+  assert.deepEqual(submissions, [])
+  await note.check()
+  await finish()
+  await row('first').getByText('等待小记').waitFor()
+  await details.getByText('原有中文摘要').waitFor()
+  assert.deepEqual(submissions, ['first'])
+  await button('批量补全').click()
+  await file('excluded').uncheck()
+  await file('third').uncheck()
+  await dialog.getByText(/为 2 篇已整理的论文补充引用/).waitFor()
+  await note.check()
+  await file('third').check()
+  assert.equal(await note.isChecked(), false, '增加收费任务应要求重新勾选')
+  await dialog.getByText(/为 3 篇已整理的论文补充引用/).waitFor()
+  await note.check()
+  await finish()
+  assert.deepEqual(submissions, ['first','second','third'])
+  await row('race').getByText('1 条引用').waitFor()
+  // A citation-only result arrives by metadata polling, preserving the old summary.
+  Object.assign(papers[0], {noteState:'done', citationCount:108})
+  await row('first').getByText('108 条引用', {exact:true}).waitFor()
+  await details.getByText('108 条引用，可在 Note 的「引用」目录查看。', {exact:true}).waitFor()
+  await details.getByText('原有中文摘要').waitFor()
+  await button('批量补全').click()
+  assert.equal(await file('first').getAttribute('aria-description'), '108 条引用')
+  await dialog.getByText('108 条引用', {exact:true}).waitFor()
+  await dialog.getByText(/为 1 篇已整理的论文补充引用/).waitFor()
+  await button('取消').click()
+  assert.deepEqual(submissions, ['first','second','third'])
+  await row('excluded').click()
+  await details.getByText(/勾选小记补充引用/).waitFor()
   assert.deepEqual(errors, [])
 })

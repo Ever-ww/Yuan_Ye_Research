@@ -28,6 +28,19 @@ AUTOMATION_GUIDES = {
     "29aafd23fb47cf8d02d63874c7282e8f9f2c068fb5f4b479ac9fcb1040fa4afa",
 }
 READ_SECTION = "## Read 选区个人笔记"
+READ_GUIDES = {
+    "3f904dd4a6840f6e92a9077d0b00a01de652376704ccea32e2d3c32d2445544f",
+    "8aa22844094adf3668a6ad278f30c6f725b29b44809d458ca03d2235c64f4db9",
+}
+CITATION_SECTION = "## 小记的论文引用"
+# Prior stock guides used one file per claim, first capped, then unbounded.
+# Each pair covers the templates with and without the Wiki section.
+PER_CLAIM_GUIDES = {
+    "5d6ecccb0ee9fcffbeded7fd2a5180da408b94b9749d887075f236c1805a37b7",
+    "e5802c66bf67b3738dfa7d293cbe2cb5bfdd4f670069dadde9498ec2dfb08393",
+    "71892ca445dfabb65f13d19d1beed13fe081314839c0a3e9e9526d2e4e3b83c7",
+    "d07afa23d7cd729411dd06c026e3df26814650d5eac3527d65e416f8abe8b557",
+}
 LOG_MARK = "<!-- YY:Note:logs -->"
 TABLE = re.compile(r"<!-- YY:Note:index ([0-9a-f]{64}) -->\r?\n(.*?)\r?\n<!-- /YY:Note:index -->", re.S)
 HEADER = "| 文件路径 | 最后修改时间（本地） | 大小（字节） |\n| --- | --- | ---: |"
@@ -83,17 +96,26 @@ def _write(path, before, content, *, root=None):
 def upgrade_guide(root, template):
     path = root / "AGENTS.md"
     original = _read(path)
-    if not original or READ_SECTION in original:
+    if not original:
         return False
-    normalized = re.sub(r'(?m)^created: "[^"\n]+"$', 'created: "{{created}}"',
+    normalized = re.sub(r'(?m)^created: "\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d"$', 'created: "{{created}}"',
                         original.replace("\r\n", "\n"), count=1)
     digest = _digest(normalized)
-    if digest not in OLD_GUIDES | REGISTER_GUIDES | AUTOMATION_GUIDES:
-        return False
-    heading = SECTION if digest in OLD_GUIDES else AUTOMATION_SECTION if digest in REGISTER_GUIDES else READ_SECTION
-    section = template.read_text(encoding="utf-8").split(heading, 1)[1]
-    _write(path, original, original + "\n" + heading + section)
-    return True
+    if digest in PER_CLAIM_GUIDES:
+        prefix, _, old = original.partition(CITATION_SECTION)
+        section = template.read_text(encoding="utf-8").split(CITATION_SECTION, 1)[1]
+        if old.startswith("\r\n"):
+            section = section.replace("\n", "\r\n")
+        _write(path, original, prefix + CITATION_SECTION + section)
+        return True
+    for guides, heading in ((OLD_GUIDES, SECTION), (REGISTER_GUIDES, AUTOMATION_SECTION),
+                            (AUTOMATION_GUIDES, READ_SECTION), (READ_GUIDES, CITATION_SECTION)):
+        if digest in guides:
+            section = template.read_text(encoding="utf-8").split(heading, 1)[1]
+            gap = "\n" if original.endswith("\n") else "\n\n"
+            _write(path, original, original + gap + heading + section)
+            return True
+    return False
 
 
 def _page(kind, title, now):
@@ -146,7 +168,7 @@ def sync_register(root, now, logger, *, upgraded=False):
     block = f"<!-- YY:Note:index {_digest(table)} -->\n{table}\n<!-- /YY:Note:index -->"
     events = []
     if upgraded:
-        events.append("为 `AGENTS.md` 补充笔记库维护规则和 Read 选区个人笔记说明。")
+        events.append("更新 `AGENTS.md` 中小记的论文引用规则。")
     if old_index is None:
         content = _page("索引", "文件索引", now) + (
             "编写与维护规则见 [[AGENTS|科研笔记编写指南]]，历史变更见 [[logs|更新日志]]。\n\n"

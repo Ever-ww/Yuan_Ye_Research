@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,6 +17,8 @@ async function fixture(t) {
   t.after(() => rm(data, { recursive: true, force: true }))
   await mkdir(join(data, '个人笔记', 'Agent日记'), { recursive: true })
   await mkdir(join(data, '论文'))
+  await mkdir(join(data, '引用'))
+  await writeFile(join(data, 'AGENTS.md'), '# 当日规则\n保留实验编号')
   await diaryIndex(data)
   const state = { state: 'ready', enabled: false, scheduled: false, time: '22:00' }
   const calls = []
@@ -134,6 +136,11 @@ test('日记技能只在已开启且原生计划有效时加载，手动命令�
   assert.match(manual, /^\[YY:NOTE:DIARY:v1\]/)
   assert.match(manual, /SKILL.md/)
   assert.match(manual, /--today/)
+  assert.match(manual, /保留实验编号/)
+  await writeFile(join(data, 'AGENTS.md'), '# 修改后的日记规则')
+  const updated = await prompt('/yy-agent-diary')
+  assert.match(updated, /修改后的日记规则/)
+  assert.doesNotMatch(updated, /保留实验编号/)
   state.enabled = false
   await assert.rejects(prompt('/日记'), /开启每日总结/)
   state.enabled = true

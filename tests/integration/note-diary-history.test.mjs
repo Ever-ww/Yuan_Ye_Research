@@ -106,6 +106,18 @@ test('keeps tool evidence but drops sensitive lines, inputs, raw reads, MCP outp
   assert.equal(result.entries.at(-1).shortened, true)
 })
 
+test('科研日记只记录实际任务，剔除 YY 注入的库根指南和其中的示例', async () => {
+  const guide = '[YY:NOTE:GUIDE] ' + JSON.stringify({ file: 'AGENTS.md', markdown: '示例实验'.repeat(1500) })
+  const result = await readDiaryHistory(fake({
+    'aiVault.listSessions': () => ({ sessions: [session('chat')] }),
+    'agentSession.history': () => page('chat', [
+      message(1, at(1), '写入笔记\n' + guide + '\n用户需求是记录今天的误差分析'),
+    ]),
+  }), date)
+  assert.equal(result.entries[0].text, '写入笔记\n用户需求是记录今天的误差分析')
+  assert.equal(result.entries[0].shortened, undefined)
+})
+
 test('retains standalone dependency errors and dates results by completion across midnight', async () => {
   const failed = (sequence, time, head) => item(sequence, time, {
     kind: 'tool-call', name: 'shell', state: 'failed', durationMs: 2000, exitCode: 1, output: { head },

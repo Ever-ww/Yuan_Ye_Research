@@ -8,10 +8,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+from fastapi import HTTPException
 from pypdf import PdfWriter
 
 BACKEND = Path(__file__).resolve().parents[2] / "backend" / "src"
@@ -132,19 +134,154 @@ class PaperEvents(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events, [uid])
 
     async def test_keep_original_and_note_summary_when_both_exist(self):
-        uid = (await self.upload())["id"]
+        paper = await self.upload()
+        self.assertIsNone(paper["citationCount"])
+        uid = paper["id"]
         with sqlite3.connect(self.root / "library.sqlite3") as db:
             db.execute("UPDATE items SET abstract='Original abstract.' WHERE id=?", (uid,))
         events = (await self.client.get("/_yy/papers", headers=self.auth)).json()
         source = "/_yy/papers/" + events["libraryId"] + "/1"
-        for text in ("小记的中文摘要", "意外重放"):
-            response = await self.client.post(source, headers=self.auth, json={"paperId": uid, "abstract": text})
+        for count in (0, -1, 1.5, "2", True, 2**63, 10**30):
+            response = await self.client.post(source, headers=self.auth,
+                                              json={"paperId": uid, "abstract": "无效", "citationCount": count})
+            self.assertEqual(response.status_code, 422, response.text)
+        for text, count in (("小记的中文摘要", 127), ("意外重放", 1)):
+            response = await self.client.post(source, headers=self.auth,
+                                              json={"paperId": uid, "abstract": text, "citationCount": count})
             self.assertEqual(response.status_code, 200)
-        for item in ((await self.client.get("/api/read/items/" + uid + "/metadata")).json(),
-                     (await self.client.get("/api/read/items")).json()[0]):
+        client = self.start()
+        url = "/api/read/items/" + uid
+        for item in ((await client.get(url + "/metadata")).json(), (await client.get("/api/read/items")).json()[0],
+                     (await client.patch(url, json={"favorite": True})).json(),
+                     (await client.post(url + "/complete", json={})).json()):
             self.assertEqual(item["noteState"], "done")
             self.assertEqual(item["abstract"], "Original abstract.")
             self.assertEqual(item["noteAbstract"], "小记的中文摘要")
+            self.assertEqual(item["citationCount"], 127)
+        request = {"since": None, "botId": "bot", "includeCitations": True}
+        result = await client.post("/_yy/papers/request/" + uid, headers=self.auth, json=request)
+        self.assertEqual(result.json(), {"noteState": "done", "citationCount": 127})
+        self.assertEqual((await client.get("/_yy/papers", headers=self.auth)).json(), events)
+
+    async def test_remove_old_citation_check_atomically_without_replacing_paper_records(self):
+        old = (await self.upload("done.pdf"))["id"]
+        active = (await self.upload("running.pdf"))["id"]
+        database = self.root / "library.sqlite3"
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("ALTER TABLE paper_processing DROP COLUMN citation_count")
+            db.execute("ALTER TABLE paper_processing ADD COLUMN citation_count INTEGER "
+                       "CHECK (citation_count BETWEEN 1 AND 6)")
+            db.execute("""UPDATE paper_processing SET inspected=1, note_state='done',
+                          note_abstract='原有摘要', manual_bot='bot', citation_count=6 WHERE paper_id=?""", (old,))
+            db.execute("UPDATE paper_processing SET note_state='running' WHERE paper_id=?", (active,))
+            before = db.execute("SELECT * FROM paper_processing ORDER BY paper_id").fetchall()
+            outbox = db.execute("SELECT * FROM paper_outbox ORDER BY seq").fetchall()
+            # Interrupt the copy after the schema change. The whole upgrade
+            # must roll back and the next ordinary startup must be able to retry.
+            db.execute("""CREATE TRIGGER interrupt_copy BEFORE UPDATE ON paper_processing
+                          BEGIN SELECT RAISE(ABORT,'simulated interruption'); END""")
+        with self.assertRaises(HTTPException):
+            self.start()
+        with closing(sqlite3.connect(database)) as db, db:
+            self.assertEqual(db.execute("SELECT * FROM paper_processing ORDER BY paper_id").fetchall(), before)
+            self.assertIn("BETWEEN 1 AND 6",
+                          db.execute("SELECT sql FROM sqlite_master WHERE name='paper_processing'").fetchone()[0])
+            db.execute("DROP TRIGGER interrupt_copy")
+
+        client = self.start()
+        with closing(sqlite3.connect(database)) as db, db:
+            self.assertEqual(db.execute("SELECT * FROM paper_processing ORDER BY paper_id").fetchall(), before)
+            self.assertEqual(db.execute("SELECT * FROM paper_outbox ORDER BY seq").fetchall(), outbox)
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            for invalid in (0, -1, 1.5, "not-a-count"):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute("UPDATE paper_processing SET citation_count=? WHERE paper_id=?", (invalid, active))
+            version = db.execute("PRAGMA schema_version").fetchone()
+        journal = (await client.get("/_yy/papers", headers=self.auth)).json()
+        source = "/_yy/papers/" + journal["libraryId"] + "/2"
+        result = await client.post(source, headers=self.auth,
+                                   json={"paperId": active, "abstract": "新摘要", "citationCount": 7})
+        self.assertEqual(result.status_code, 200, result.text)
+        client = self.start()
+        with closing(sqlite3.connect(database)) as db:
+            self.assertEqual(db.execute("PRAGMA schema_version").fetchone(), version)
+        items = {item["id"]: item for item in (await client.get("/api/read/items")).json()}
+        self.assertEqual((items[old]["noteAbstract"], items[old]["citationCount"]), ("原有摘要", 6))
+        self.assertEqual((items[active]["noteState"], items[active]["citationCount"]), ("done", 7))
+
+    async def test_citations_only_after_explicit_request_preserves_summaries_and_retires_old_event(self):
+        uid = (await self.upload())["id"]
+        # Simulate an existing database, including the original import event and
+        # both summaries. Startup must add columns without scheduling paid work.
+        with sqlite3.connect(self.root / "library.sqlite3") as db:
+            db.execute("ALTER TABLE paper_outbox DROP COLUMN citations_only")
+            db.execute("ALTER TABLE paper_processing DROP COLUMN citation_count")
+            db.execute("UPDATE items SET abstract='Original abstract.' WHERE id=?", (uid,))
+            db.execute("""UPDATE paper_processing SET note_state='done', note_abstract='已有中文摘要',
+                          manual_bot='retired-bot' WHERE paper_id=?""", (uid,))
+        db.close()
+        client = self.start()
+        url = "/api/read/items/" + uid + "/metadata"
+        submit = "/_yy/papers/request/" + uid
+        subscriber = {"since": None, "botId": "bot"}
+        explicit = {**subscriber, "includeCitations": True}
+
+        async def post(path, body, status=200):
+            result = await client.post(path, headers=self.auth, json=body)
+            self.assertEqual(result.status_code, status, result.text)
+            return result.json()
+
+        async def journal():
+            return (await client.get("/_yy/papers", headers=self.auth)).json()
+
+        old = await journal()
+        self.assertEqual(old["latest"], 1)
+        original = (await client.get(url)).json()
+        self.assertIsNone(original["citationCount"])
+        self.assertEqual((original["noteState"], original["abstract"], original["noteAbstract"]),
+                         ("done", "Original abstract.", "已有中文摘要"))
+        first = "/_yy/papers/" + old["libraryId"] + "/1"
+        self.assertTrue((await client.get(first, headers=self.auth)).json()["completed"])
+        await post("/_yy/papers/backfill", {"enabled": True, "botId": "bot"})
+        pull = "/_yy/papers/backfill/next"
+        await post(pull, explicit, 422)
+        self.assertEqual(await post(pull, {**subscriber, "since": 2**53 - 1}), {"queued": False})
+        self.assertEqual(await post(submit, subscriber), {"noteState": "done"})
+        self.assertEqual(await post(submit, {**subscriber, "includeCitations": False}), {"noteState": "done"})
+        await post(submit, {**subscriber, "includeCitations": 1}, 422)
+        self.assertEqual(await journal(), old)
+
+        queued = await asyncio.gather(post(submit, explicit), post(submit, explicit))
+        self.assertEqual(queued, [{"noteState": "waiting"}] * 2)
+        current = await journal()
+        event, = current["events"]
+        self.assertEqual((event["seq"], event["paperId"], event["botId"], event["manual"]), (2, uid, "bot", True))
+        await post(submit, {**explicit, "botId": "other"}, 409)
+        self.assertEqual(await post(submit, {**explicit, "since": 2**53 - 1}), {"noteState": "waiting"})
+        self.assertEqual(await journal(), current)
+        client = self.start()
+        source = "/_yy/papers/" + current["libraryId"] + "/2"
+        paper = (await client.get(source, headers=self.auth)).json()
+        self.assertTrue(paper["citationsOnly"])
+        self.assertFalse(paper.get("completed"))
+        self.assertEqual((await client.get(first, headers=self.auth)).status_code, 404)
+        for state in ("running", "blocked"):
+            await post(source + "/progress", {"paperId": uid, "state": state})
+            self.assertEqual(await post(submit, explicit), {"noteState": state})
+            await post(first, {"paperId": uid, "citationCount": 6}, 404)
+            await post(first + "/progress", {"paperId": uid, "state": "done"}, 404)
+            await post(source + "/progress", {"paperId": uid, "state": "done"}, 409)
+            await post(source, {"paperId": uid, "abstract": "无证据"}, 422)
+            self.assertEqual((await client.get(url)).json(), {**original, "noteState": state})
+            self.assertEqual(await journal(), current)
+        result = await post(source, {"paperId": uid, "citationCount": 1,
+                                     "abstract": "不应替换", "author": "不应补写"})
+        self.assertEqual(result, {"paperId": uid, "updated": ["citationCount"]})
+        self.assertEqual((await post(source, {"paperId": uid, "citationCount": 6}))["updated"], [])
+        await post(source + "/progress", {"paperId": uid, "state": "done"})
+        self.assertEqual((await client.get(url)).json(), {**original, "citationCount": 1})
+        self.assertEqual(await post(submit, explicit), {"noteState": "done", "citationCount": 1})
+        self.assertEqual(await journal(), current)
 
     async def test_manual_event_for_pre_subscription_upload_and_terminal_state(self):
         doc = await self.upload()

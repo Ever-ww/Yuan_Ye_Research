@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -11,6 +11,9 @@ import { createNoteAgent } from '../../backend/src/note/agent.mjs'
 import { historyFaults, shortenFirstTool } from './shortened-tool.mjs'
 
 const path = '论文/示例.md'
+const guide = '# 笔记写作指南\n请使用本库专属规则 YY-VAULT-RULE-A17。\n'
+const guideMarker = /YY-VAULT-RULE-A17/
+const privateMarkers = /YY-VAULT-RULE-|YY-NESTED-RULE/
 const agent = 'codex'
 const bot = { id: 'private-bot', name: '小记', hostId: 'local', agent }
 const models = [
@@ -28,6 +31,8 @@ const events = async response => (await response.text()).trim().split('\n').map(
 async function fixture(t, options = {}) {
   const data = await realpath(await mkdtemp(join(tmpdir(), 'yy-note-')))
   await mkdir(join(data, '论文'))
+  await writeFile(join(data, 'AGENTS.md'), guide)
+  await writeFile(join(data, '论文', 'AGENTS.md'), '子目录规则 YY-NESTED-RULE')
   await writeFile(join(data, path), '正文仅供小记自行读取。')
   const launches = [], sends = [], calls = [], answers = [], changes = [], sentWith = []
   let connections = 0, id, rows, receipt, working, waits, current, harness
@@ -156,7 +161,11 @@ async function fixture(t, options = {}) {
     method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-yy-action': '1', ...headers },
     body: JSON.stringify(body),
   })
-  const get = async () => (await fetch(url)).json()
+  const get = async () => {
+    const state = await (await fetch(url)).json()
+    assert.doesNotMatch(JSON.stringify(state), privateMarkers)
+    return state
+  }
   const catalog = async () => (await fetch(url + '/catalog')).json()
   const until = async test => {
     for (let attempt = 0; attempt < 80; attempt++) {
@@ -189,6 +198,58 @@ test('Note does not contact Orca on GET, new, invalid requests or untrusted path
   assert.equal(f.connections(), 0)
 })
 
+test('小记同一支线每轮使用最新的库根写作指南，不向客户端回传指南', async t => {
+  const f = await fixture(t)
+  const run = async instruction => {
+    const result = await events(await f.post('send', { ...chat(instruction), path }))
+    assert.equal(result.at(-1).type, 'done')
+    assert.doesNotMatch(JSON.stringify(result), privateMarkers)
+    const prompt = f.sends.at(-1).text
+    assert.doesNotMatch(prompt, /YY-NESTED-RULE|正文仅供小记/)
+    return prompt
+  }
+  assert.match(await run('整理这篇笔记'), guideMarker)
+  await writeFile(join(f.data, 'AGENTS.md'), guide.replace('A17', 'B28'))
+  const updated = await run('再补充一条证据')
+  assert.match(updated, /YY-VAULT-RULE-B28/)
+  assert.doesNotMatch(updated, guideMarker)
+  assert.equal(f.launches.length, 1)
+  assert.deepEqual((await f.get()).messages.map(row => row.text),
+    ['整理这篇笔记', '已整理 1', '再补充一条证据', '已整理 2'])
+})
+
+test('库根 AGENTS.md 缺失、空白、损坏或为硬链接时禁止派发写入，仍能只读查阅', async t => {
+  const f = await fixture(t)
+  const file = join(f.data, 'AGENTS.md')
+  async function blocked(body) {
+    const response = await f.post('send', body)
+    assert.equal(response.status, 400)
+    const error = await response.json()
+    assert.match(error.detail, /AGENTS\.md/)
+    assert.doesNotMatch(JSON.stringify(error), privateMarkers)
+    assert.ok(!error.detail.includes(basename(f.data)))
+  }
+  await rm(file)
+  await blocked(chat('新建研究笔记'))
+  for (const content of ['', ' \n\t', guide + '\0', Buffer.from([0xc3, 0x28])]) {
+    await writeFile(file, content)
+    await blocked(chat('新建研究笔记'))
+  }
+  await writeFile(file, guide)
+  await link(file, join(f.data, 'alias.md'))
+  await blocked(chat('/NoteDiscovery-markdown 修改笔记'))
+  await blocked({ action: 'wiki', instruction: '' })
+  assert.equal(f.connections(), 0)
+  assert.deepEqual(f.sends, [])
+  assert.deepEqual(await f.get(), { busy: false, messages: [] })
+  for (const body of [chat('/yy-note-read 查找文献'), { action: 'summarize', instruction: '', path }]) {
+    assert.equal((await events(await f.post('send', body))).at(-1).type, 'done')
+    assert.doesNotMatch(f.sends.at(-1).text, privateMarkers)
+  }
+  assert.equal((await events(await f.post('send', chat('/review current')))).at(-1).type, 'done')
+  assert.equal(f.sends.at(-1).text, '/review current')
+})
+
 test('小记仅图消息保留笔记上下文，图片不进状态接口，可在同一会话继续指令', async t => {
   const bytes = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(140000)])
   const uploads = []
@@ -202,6 +263,9 @@ test('小记仅图消息保留笔记上下文，图片不进状态接口，可�
   assert.deepEqual(result.at(-1), { type: 'done', text: '收到图表' })
   assert.equal(uploads.length, 1)
   assert.match(f.sends[0].body.blocks[0].text, /请分析这些图片/)
+  assert.match(f.sends[0].body.blocks[0].text, guideMarker)
+  assert.doesNotMatch(f.sends[0].body.blocks[0].text, /YY-NESTED-RULE/)
+  assert.doesNotMatch(JSON.stringify(result), privateMarkers)
   assert.ok(f.sends[0].body.blocks[0].text.includes(path))
   assert.equal(f.sends[0].body.blocks[1].type, 'image-ref')
   assert.ok(!JSON.stringify(await f.get()).includes(image.data))
@@ -218,6 +282,7 @@ test('小记的命令绑定自己的支线，不接受外部会话标识，日�
   assert.equal((await f.post('send', chat('/yy-agent-diary more'))).status, 400)
   assert.equal((await events(await f.post('send', chat('/NoteDiscovery-markdown 检查格式')))).at(-1).type, 'done')
   assert.match(f.sends[0].text, /本轮使用小记的 NoteDiscovery-markdown/)
+  assert.match(f.sends[0].text, guideMarker)
   const { commands } = await (await f.post('commands', { agent })).json()
   assert.ok(commands.some(row => row.name === 'review'))
   assert.equal((await events(await f.post('send', chat('/review first')))).at(-1).type, 'done')
@@ -237,11 +302,14 @@ test('小记只读查阅使用服务端笔记库和内置技能，不随请求�
     const prompt = f.sends.at(-1).text
     assert.match(prompt, /只查资料，不写入/)
     assert.doesNotMatch(prompt, /正文仅供小记/)
+    if (body.action === 'summarize' || body.instruction === command) assert.doesNotMatch(prompt, privateMarkers)
+    else assert.match(prompt, guideMarker)
     const context = JSON.parse(prompt.trim().split('\n').at(-1))
     assert.deepEqual(context.笔记只读技能, expected)
     if (body.action === 'chat') assert.equal(context.用户需求, body.instruction)
     const visible = JSON.stringify([result, await f.get()])
     assert.ok(!visible.includes(basename(f.data)))
+    assert.doesNotMatch(visible, privateMarkers)
     assert.doesNotMatch(visible, /SKILL\.md|正文仅供小记/)
   }
 })
@@ -267,6 +335,9 @@ test('Note passes only the server vault to verified 小记 side chats and never 
   assert.match(f.sends[2].text, /Wiki\/索引\.md/)
   assert.match(f.sends[2].text, /排除个人笔记、各项目思路/)
   assert.match(f.sends[2].text, /<!-- YY:小记 Wiki -->/)
+  assert.match(f.sends[2].text, guideMarker)
+  assert.doesNotMatch(f.sends[2].text, /YY-NESTED-RULE/)
+  await f.get()
   assert.doesNotMatch(f.sends[2].text, /yy-note-read|笔记只读技能/)
   assert.doesNotMatch(f.sends[2].text, /当前笔记"/)
   assert.equal(f.calls.some(method => /^(repo|worktree)\./.test(method)), false)

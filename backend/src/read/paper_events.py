@@ -23,12 +23,18 @@ class Enrichment(BaseModel):
     title: Text | None = None
     author: Text | None = None
     year: str | None = Field(None, pattern=r"^[0-9]{4}$")
+    # SQLite INTEGER is signed 64-bit. Reject overflow before binding the value.
+    citationCount: int | None = Field(None, ge=1, le=2**63 - 1)
 
 
 class Subscriber(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     since: int | None = Field(ge=0, le=MAX_SEQUENCE)
     botId: str = Field(min_length=1, max_length=256)
+
+
+class SummaryRequest(Subscriber):
+    includeCitations: bool = False
 
 
 class BackfillSetting(BaseModel):
@@ -43,10 +49,11 @@ class Progress(BaseModel):
     state: Literal["waiting", "running", "blocked", "done"]
 
 
-def _progress(db, uid, state):
-    db.execute("""INSERT INTO paper_processing(paper_id, note_state) VALUES (?,?)
-                  ON CONFLICT(paper_id) DO UPDATE SET note_state=excluded.note_state
-                  WHERE paper_processing.note_state IS NOT 'done'""", (uid, state))
+def _progress(db, uid, state, citation_count=None):
+    db.execute("""INSERT INTO paper_processing(paper_id, note_state, citation_count) VALUES (?,?,?)
+                  ON CONFLICT(paper_id) DO UPDATE SET note_state=excluded.note_state,
+                  citation_count=COALESCE(paper_processing.citation_count, excluded.citation_count)
+                  WHERE paper_processing.note_state IS NOT 'done'""", (uid, state, citation_count))
 
 
 def _backfill_bot(db: sqlite3.Connection) -> str | None:
@@ -62,11 +69,12 @@ def _historical(created: str | None, since: int | None) -> bool:
     return round(datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp() * 1000) < since
 
 
-def _submit_historical(db: sqlite3.Connection, uid: str, bot_id: str):
+def _submit_historical(db: sqlite3.Connection, uid: str, bot_id: str, *, citations_only=False):
     # The consumer may already have passed the old event. Issue a fresh sequence
     # and bind it to the selected Bot exactly as for an explicit single-paper request.
     db.execute("DELETE FROM paper_outbox WHERE paper_id=?", (uid,))
-    db.execute("INSERT INTO paper_outbox(paper_id, created) VALUES (?, ?)", (uid, now()))
+    db.execute("INSERT INTO paper_outbox(paper_id, created, citations_only) VALUES (?, ?, ?)",
+               (uid, now(), citations_only))
     db.execute("""INSERT INTO paper_processing(paper_id, manual_bot, note_state) VALUES (?, ?, 'waiting')
                   ON CONFLICT(paper_id) DO UPDATE SET manual_bot=excluded.manual_bot,
                   note_state=excluded.note_state""", (uid, bot_id))
@@ -76,14 +84,16 @@ def _library_id(db: sqlite3.Connection) -> str:
     return db.execute("SELECT library_id FROM library_identity WHERE singleton=1").fetchone()[0]
 
 
-def _paper_id(db: sqlite3.Connection, library_id: str, seq: int) -> str:
+def _event(db: sqlite3.Connection, library_id: str, seq: int) -> sqlite3.Row:
     # A sequence on its own is not an identity after swapping libraries.
     if library_id != _library_id(db):
         raise HTTPException(409, "文献库已切换，请重新获取导入事件。")
-    event = db.execute("SELECT paper_id FROM paper_outbox WHERE seq=?", (seq,)).fetchone()
+    event = db.execute("""SELECT paper_id, citations_only, note_state, citation_count
+                          FROM paper_outbox LEFT JOIN paper_processing USING (paper_id)
+                          WHERE seq=?""", (seq,)).fetchone()
     if not event:
         raise HTTPException(404, "找不到该导入事件。")
-    return event["paper_id"]
+    return event
 
 
 def paper_routes(library: Library) -> APIRouter:
@@ -153,18 +163,31 @@ def paper_routes(library: Library) -> APIRouter:
             return {"queued": False}
 
     @router.post("/_yy/papers/request/{uid}")
-    def enqueue(uid: Id, body: Subscriber):
+    def enqueue(uid: Id, body: SummaryRequest):
         with library.connect(write=True) as db:
             library.paper_source(db, uid)
-            row = db.execute("""SELECT o.created,p.note_state,p.manual_bot FROM items i
+            row = db.execute("""SELECT o.created,p.note_state,p.manual_bot,p.citation_count FROM items i
                                 LEFT JOIN paper_processing p ON p.paper_id=i.id
                                 LEFT JOIN paper_outbox o ON o.paper_id=i.id WHERE i.id=?""", (uid,)).fetchone()
-            if row["note_state"] in ("done", "running", "blocked"):
-                return {"noteState": row["note_state"]}
-            # Only replace an import that predates this subscription. An eligible
-            # import already belongs to the normal queue, including while offline.
+            # A completed summary can only be reopened for an explicit evidence
+            # request. Replace its sequence atomically to retire any late reply.
+            state = row["note_state"]
+            if state == "done":
+                if row["citation_count"] is not None:
+                    return {"noteState": state, "citationCount": row["citation_count"]}
+                if not body.includeCitations:
+                    return {"noteState": state}
+                # The previous Bot's work is complete. This new consent belongs
+                # to the current subscriber, even if the original Bot was removed.
+                _submit_historical(db, uid, body.botId, citations_only=True)
+                return {"noteState": "waiting"}
+            if state in ("running", "blocked"):
+                return {"noteState": state}
             if row["manual_bot"] and row["manual_bot"] != body.botId:
                 raise HTTPException(409, "论文已交给其他小记，请先核对原任务。")
+            if state == "waiting":
+                return {"noteState": state}
+            # An eligible import already belongs to the normal queue, including while offline.
             if _historical(row["created"], body.since):
                 _submit_historical(db, uid, body.botId)
             else:
@@ -174,9 +197,12 @@ def paper_routes(library: Library) -> APIRouter:
     @router.post("/_yy/papers/{library_id}/{seq}/progress")
     def progress(library_id: Id, seq: Sequence, body: Progress):
         with library.connect(write=True) as db:
-            uid = _paper_id(db, library_id, seq)
+            event = _event(db, library_id, seq)
+            uid = event["paper_id"]
             if uid != body.paperId:
                 raise HTTPException(409, "论文与任务不匹配。")
+            if event["citations_only"] and body.state == "done" and event["citation_count"] is None:
+                raise HTTPException(409, "尚未收到经核对的引用。")
             _progress(db, uid, body.state)
             return {"ok": True}
 
@@ -184,22 +210,33 @@ def paper_routes(library: Library) -> APIRouter:
     def source(library_id: Id, seq: Sequence):
         with library.connect() as db:
             db.execute("BEGIN")
-            uid = _paper_id(db, library_id, seq)
+            event = _event(db, library_id, seq)
+            uid = event["paper_id"]
             entry, path = library.paper_source(db, uid)
             return {"paperId": uid, "seq": seq, "path": str(path),
+                    **({"citationsOnly": True} if event["citations_only"] else {}),
+                    **({"completed": True} if event["note_state"] == "done" else {}),
                     **{key: entry[key] for key in ("name", "pages", *FIELDS)}}
 
     @router.post("/_yy/papers/{library_id}/{seq}")
     def enrich(library_id: Id, seq: Sequence, body: Enrichment):
-        if not any(getattr(body, key) for key in FIELDS):
+        if body.citationCount is None and not any(getattr(body, key) for key in FIELDS):
             raise HTTPException(422, "没有可以补充的文献信息。")
         with library.connect(write=True) as db:
-            uid = _paper_id(db, library_id, seq)
+            event = _event(db, library_id, seq)
+            uid = event["paper_id"]
             if body.paperId != uid:
                 raise HTTPException(409, "论文与导入事件不匹配。")
             # Check again under the write lock. A paper may have been edited
             # or trashed during analysis. Replaying a successful update is safe.
             entry, _ = library.paper_source(db, uid)
+            if event["note_state"] == "done":
+                return {"paperId": uid, "updated": []}
+            if event["citations_only"]:
+                if body.citationCount is None:
+                    raise HTTPException(422, "请核对引用数量。")
+                _progress(db, uid, "done", body.citationCount)
+                return {"paperId": uid, "updated": ["citationCount"]}
             changes = {key: getattr(body, key) for key in FIELDS
                        if getattr(body, key) and not (entry[key] or "").strip()}
             if changes:
@@ -211,16 +248,23 @@ def paper_routes(library: Library) -> APIRouter:
                 db.execute("""INSERT INTO paper_processing(paper_id,note_abstract) VALUES(?,?)
                               ON CONFLICT(paper_id) DO UPDATE SET note_abstract=excluded.note_abstract
                               WHERE note_state IS NOT 'done' AND note_abstract IS NULL""", (uid, body.abstract))
-            _progress(db, uid, "done")
-            return {"paperId": uid, "updated": list(changes)}
+            _progress(db, uid, "done", body.citationCount)
+            updated = list(changes)
+            if body.citationCount is not None:
+                updated.append("citationCount")
+            return {"paperId": uid, "updated": updated}
 
     @router.get("/api/read/items/{uid}/metadata")
     def metadata(uid: Id):
         with library.connect() as db:
+            # A poll must not see a pre-commit summary and a post-commit "done".
+            db.execute("BEGIN")
             entry = library.require_pdf(db, uid)
-            status = db.execute("SELECT note_state,note_abstract FROM paper_processing WHERE paper_id=?", (uid,)).fetchone()
+            status = db.execute("SELECT note_state,note_abstract,citation_count FROM paper_processing WHERE paper_id=?",
+                                (uid,)).fetchone()
             return {**{key: entry[key] for key in ("id", "modified", *FIELDS)},
                     "noteState": status["note_state"] if status else None,
-                    "noteAbstract": status["note_abstract"] if status else None}
+                    "noteAbstract": status["note_abstract"] if status else None,
+                    "citationCount": status["citation_count"] if status else None}
 
     return router

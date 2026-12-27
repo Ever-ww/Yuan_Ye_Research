@@ -27,8 +27,9 @@
 
 - **本机解析**　`POST /api/read/items/{id}/complete` 只读本机 PDF，将缺失字段写入 Read。无需 easyScholar 密钥、Orca 或 Note。
 - **查询评级**　勾选框沿用 easyScholar 自动查询偏好。查询时优先使用已保存的发表来源，缺少 DOI 也可以按识别到的会议名查询。未命中时请在详情中核对来源。
-- **请小记整理论文**　默认不勾选。需开启 Note 的「小记自动化 → Read 新论文摘要」，处理时可能产生模型费用。打开弹窗会通过 `GET /api/read/paper-subscription` 检查订阅是否可用。用户确认后，YY 接收 `POST /api/read/items/{id}/summarize` 和 `{"confirm":true}`，由已注册的订阅者处理。小记在 Note 创建笔记，回填仍为空的字段。已有原摘要时，中文摘要单独显示。
-- **任务进度**　`GET /api/read/items/{id}/metadata` 返回文献信息和 `noteState`。等待、分析中、需核对、已完成分别对应 `waiting`、`running`、`blocked`、`done`。需核对时到 Note 查看任务，避免重复提交已派发的请求。
+- **请小记整理论文**　默认不勾选。需开启 Note 的「小记自动化 → Read 新论文摘要」，处理时可能产生模型费用。打开弹窗时会检查订阅状态。每篇新论文生成一份摘要和一份[引用汇总](../note/README.md#论文与可引用证据)，直接保存为 `论文/<论文名> · <Read ID 前12位>.md` 和 `引用/<同名>.md`。优先使用 Read 题名，缺失时使用去掉扩展名的 PDF 文件名。在摘要中点击「查看全部引用」即可查看所有论点和出处。Read 只补全空缺信息，已有原摘要时单独显示小记的中文摘要。
+- **为已整理的论文补充引用**　升级和开启自动补全都不会重新分析已整理的论文。若此前仅生成了摘要，在「补全论文信息」中勾选「请小记整理论文」并确认即可单独提取引用。小记沿用原笔记文件名，在「引用」目录新建一份汇总。通过原笔记的反向链接查看，原文摘要、小记摘要和原有书目信息均保留。
+- **任务进度**　`noteState` 的 `waiting`、`running`、`blocked`、`done` 分别表示等待、分析中、需核对、已完成。重复提交不会新建相同任务。若未找到可靠证据或缺少原笔记，请到 Note 的「小记自动化」核对任务。
 
 ## 期刊评级
 
@@ -108,7 +109,10 @@ Windows 默认数据目录为 `%LOCALAPPDATA%\YY-Research\Read`。关闭 YY 后�
 
 | 路由 | 用途 |
 | --- | --- |
-| `GET /api/read/items` | 取得当前索引，包括稳定 ID、目录关系、收藏、回收状态、最近阅读和书签。未删除的 PDF 可附带 `rating` 本地信息，读取索引不触发外部查询 |
+| `GET /api/read/items` | 取得当前索引，包括稳定 ID、目录关系、收藏、回收状态、最近阅读和书签。未删除的 PDF 包含 `noteState`、`citationCount`，可附带 `rating` 本地信息。读取索引不触发外部查询 |
+| `GET /api/read/paper-subscription` | 检查是否已有可用的小记订阅者 |
+| `POST /api/read/items/{id}/summarize` | 传 `{"confirm":true}` 提交论文整理任务。已完成但缺少引用的论文仅在明确传入 `{"confirm":true,"includeCitations":true}` 时重新排队补充引用。任务绑定当前小记，原任务序号失效 |
+| `GET /api/read/items/{id}/metadata` | 返回书目信息、`abstract`、`noteAbstract`、`noteState` 和 `citationCount`。引用数按汇总文件内通过格式检查的独立论点计数，不设条数上限。`null` 表示尚无已核对结果 |
 | `GET /api/read/easyscholar/settings` | 返回 `revision`、`configured`、`automatic`、`cacheCount`、`selectedMetrics`、`metricOptions`（内置及已选扩展项的键名、显示名、分类和可选别名）及可选的 `ratingPreview`。以下评级 POST 均需带当前 `revision`，版本过期时返回 409 |
 | `POST /api/read/easyscholar/sync` | 只接收 `revision`，用已保存的密钥查询 Nature，合并目录后返回包含所有已识别扩展项的设置。切换账号时丢弃旧请求结果 |
 | `POST /api/read/easyscholar/test` | 用可选的 `key` 或已保存密钥查询 Nature，不写入配置和缓存 |

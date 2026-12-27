@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -16,7 +17,7 @@ from fastapi import FastAPI
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend/src/note"))
 from backend import note_index
 from backend.read_notes import END, FOLDER, START
-from backend.vault_register import READ_SECTION, _write
+from backend.vault_register import CITATION_SECTION, READ_SECTION, _write
 from plugins.research_notes import Plugin, GUIDE
 
 PAPER = "a" * 32
@@ -261,10 +262,82 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.folder.is_dir())
         self.assertTrue(self.read(guide).startswith(previous))
         self.assertEqual(self.read(guide).count(READ_SECTION), 1)
+        self.assertEqual(self.read(guide).count(CITATION_SECTION), 1)
         manual = previous + "\n自定义指南\n"
         guide.write_text(manual, encoding="utf-8")
         self.plugin.on_app_startup()
         self.assertEqual(self.read(guide), manual)
+
+    async def test_append_citation_rules_once_to_stock_guide_only(self):
+        template = GUIDE.read_text(encoding="utf-8").replace("{{created}}", "2026-12-19T09:00:00+08:00")
+        previous = template.split("\n" + CITATION_SECTION)[0]
+        guide = self.root / "AGENTS.md"
+        for before in (previous, previous.rstrip("\n")):
+            guide.write_text(before, encoding="utf-8")
+            self.plugin.on_app_startup()
+            self.plugin.on_app_startup()
+            self.assertEqual(self.read(guide), template)
+            self.assertIn("小记的论文引用规则", self.read("logs.md"))
+        custom = previous + "\n自定义整理规则\n"
+        guide.write_text(custom, encoding="utf-8")
+        self.plugin.on_app_startup()
+        self.assertEqual(self.read(guide), custom)
+
+    async def test_read_guide_and_skill_describe_one_summary_and_one_citation_file(self):
+        guide = self.read("AGENTS.md").split(CITATION_SECTION, 1)[1]
+        skill = GUIDE.parents[1] / "skills" / "notediscovery-markdown" / "SKILL.md"
+        # Avoid creating phantom backlinks to the placeholder in the live guide.
+        self.assertNotIn("[[", guide)
+        for text in (unescape(guide), skill.read_text(encoding="utf-8")):
+            for part in ("不设目标条数或上限", "只建一份汇总引用文件", "不按论点拆文件",
+                         "## 01 · 论点短标题", "定位：PDF 第 1 页，表 2", "### 可引用表述",
+                         "### 原文依据", "### 适用范围", "转引待核", "## 可引用证据"):
+                self.assertIn(part, text)
+            self.assertRegex(text, "99(?:、| 后接 )100")
+            for part in ("<!-- YY:Read引用 -->", "[[论文/同名|返回论文摘要]]", "[[引用/同名|查看全部引用]]"):
+                self.assertEqual(text.count(part), 1)
+
+    async def test_upgrade_both_per_claim_guide_versions_only_if_unedited(self):
+        created = "2026-12-19T09:00:00+08:00"
+        template = GUIDE.read_text(encoding="utf-8").replace("{{created}}", created)
+        previous = template[:template.index("- 从研究动机")] + (
+            "- 从研究动机、方法、实验结果、对照和局限中完整提炼有原文依据的独立论点，不设目标条数或上限。"
+            "合并同一论点的多处依据，不重复、不凑数，不照抄参考文献列表。没有可靠证据时停止并报告，留待核对。"
+            "在 `引用/` 下每条写一个文件，使用指定的文件名前缀，从 01 连续编号，按 09、10 和 99、100 的顺序自然扩展。\n"
+            "- 引用与论文使用同一字符串 `read_id`。引用的 `title` 为论点短标题，`source` 为原论文题名，`status` 为“待核实”。"
+            "`locator` 以“PDF 第 N 页”开头，用实际 PDF 页序，再补章节、图表或印刷页码。在“可引用表述”转述论点，"
+            "在“原文依据”给出简短引文或明确标注的图表转述，在“适用范围”写清实验条件和局限。"
+            "二手结论标“转引待核”，定稿前查证原始出处。\n"
+            "- 每条引用都链接到指定的论文笔记。新建论文笔记时，在“可引用证据”逐条链接实际生成的引用。"
+            "YY 核对后向 Read 回填引用条数，保留原文摘要。\n"
+        ) + template[template.index("- 已整理的旧论文"):]
+        capped = previous[:previous.index("- 从研究动机")] + (
+            "- 先从研究动机、方法、实验结果、对照和局限中提炼 3–6 条独立论点，在 `引用/` 下按指定编号从 01 连续写入，"
+            "每条一个文件。证据不足可少于 3 条。没有可靠证据时停止并报告，留待核对，不凑数或照抄参考文献列表。\n"
+        ) + previous[previous.index("- 引用与论文使用"):]
+        guide = self.root / "AGENTS.md"
+        wiki = template[template.index("## 小记整理的 Wiki"):template.index("## 每篇 Markdown")]
+        existing = self.root / "引用" / "旧笔记 · 引用01.md"
+        existing.write_bytes("人工核对过的原文".encode())
+        for stock in (capped, previous):
+            for remove, newline in (("", "\n"), (wiki, "\r\n")):
+                before = stock.replace(remove, "").replace("\n", newline).encode()
+                expected = template.replace(remove, "").replace("\n", newline).encode()
+                guide.write_bytes(before)
+                self.plugin.on_app_startup()
+                self.assertEqual(guide.read_bytes(), expected)
+                logs = self.read("logs.md")
+                self.plugin.on_app_startup()
+                self.assertEqual(guide.read_bytes(), expected)
+                self.assertEqual(self.read("logs.md"), logs)
+        for custom in (previous + "\n手写备注\n", capped.replace("3–6", "3–9"),
+                       previous.replace("每条写一个文件", "按我的习惯分组"),
+                       previous.replace("机器学习", "我的领域"), previous.replace(created, "手写时间")):
+            guide.write_bytes(custom.encode())
+            self.plugin.on_app_startup()
+            self.assertEqual(guide.read_bytes(), custom.encode())
+        self.assertEqual(list(existing.parent.iterdir()), [existing])
+        self.assertEqual(self.read(existing), "人工核对过的原文")
 
 
 if __name__ == "__main__":

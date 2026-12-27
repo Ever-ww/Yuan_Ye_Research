@@ -110,8 +110,8 @@ export function chatAutomation(signal: AbortSignal, refresh: () => void) {
     update(data.paper)
     welcome.hidden = dismissed || data.bot !== 'ready' || data.diary.state !== 'ready' ||
       data.initialized || data.diary.enabled
-    welcome.querySelector('p')!.textContent = (data.papers ? '小记已订阅 Read 新论文。' : '') +
-      '开启每日总结后，小记会加载日记技能。自动化任务会将内容发给模型，可能计费。'
+    welcome.querySelector('p')!.textContent = (data.papers ? '小记已订阅 Read 新论文，将生成论文笔记和引用。' : '') +
+      '开启每日总结后，小记会加载日记技能。自动化任务会将内容发送给小记使用的模型，可能产生费用。'
     clearTimeout(timer)
     timer = window.setTimeout(poll, 15000, ++generation)
   }
@@ -159,7 +159,7 @@ export function automationView(dialog: HTMLElement) {
     '<p data-bot aria-live="polite"></p>' +
     '<section hidden><div class="yn-setting"><h3>Read 新论文摘要</h3>' +
       '<button type="button" role="switch" aria-label="Read 新论文摘要" class="plugin-toggle"><span class="switch-thumb"></span></button></div>' +
-      '<p>小记会阅读新导入的 PDF，在「论文」中生成笔记，并补全 Read 中缺失的摘要和文献信息。</p>' +
+      '<p>小记会阅读新导入的 PDF，补全 Read 文献信息，在「论文」中生成摘要，在「引用」中保存可引用的证据。每篇论文的引用汇总在一份同名笔记里，可点击链接返回摘要。</p>' +
       '<p data-activity></p><button type="button" data-retry hidden>核对并重试</button></section>' +
     '<section hidden><div class="yn-setting"><h3>Orca 每日总结</h3>' +
       '<button type="button" role="switch" aria-label="Orca 每日总结" class="plugin-toggle"><span class="switch-thumb"></span></button></div>' +
@@ -167,7 +167,7 @@ export function automationView(dialog: HTMLElement) {
       '<p data-skill></p>' +
       '<div class="yn-setting"><label>每天 <input type="time" aria-label="每日总结时间" required> 本地时间</label>' +
       '<button type="button" data-run hidden>立即补记</button></div><p data-diary></p></section>' +
-    '<p data-privacy hidden>启用后，论文或聊天内容会发送给小记使用的模型，可能产生费用。首次执行可能需要在 Orca 批准文件或命令访问。</p>' +
+    '<p data-privacy hidden>启用后，论文或聊天内容将发送给小记使用的模型，可能产生费用。首次执行可能需要在 Orca 批准文件或命令访问。</p>' +
     '<p aria-live="polite" data-message></p><footer><button type="button" data-reload>重新检测</button>' +
     '<button type="button" data-cancel>取消</button><button type="button" data-save>保存</button></footer>'
 }

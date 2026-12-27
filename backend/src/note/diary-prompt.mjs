@@ -6,7 +6,8 @@ const skill = join(import.meta.dirname, 'skills', 'yy-agent-diary')
 export function diaryPrompt(data, manual = false) {
   return [
     '[YY:NOTE:DIARY:v1] 执行 YY 小记的科研日记任务。汇总每个目标日期内全部可访问的本机 Orca 聊天，包含跨项目、各 Bot 的主聊天和支线，核对工具执行结果。',
-    '先用原生文件工具读取以下内置技能和笔记库根 AGENTS.md，按技能执行 plan、逐日 day（取完每一页）、finish。各路径是 JSON 字符串，解析后作为独立参数使用。',
+    manual ? '使用本轮附带的库根 AGENTS.md，先用原生文件工具读取以下内置技能，按技能执行 plan、day（取完每一页）、finish。各路径是 JSON 字符串，解析后作为独立参数使用。'
+      : '先用原生文件工具读取以下内置技能和笔记库根 AGENTS.md，按技能执行 plan、逐日 day（取完每一页）、finish。各路径是 JSON 字符串，解析后作为独立参数使用。',
     '笔记库根 ' + JSON.stringify(data),
     '技能 ' + JSON.stringify(join(skill, 'SKILL.md')),
     'Node ' + JSON.stringify(process.execPath),

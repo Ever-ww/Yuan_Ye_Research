@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { readdir, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { journal, localDate, nextDate, regularText, replaceGenerated, validDate, vaultFolder } from '../../../automation-files.mjs'
+import { guideError, journal, loadNoteGuide, localDate, nextDate, regularText, replaceGenerated,
+  validDate, vaultFolder } from '../../../automation-files.mjs'
 import { readDiaryHistory } from '../../../diary-history.mjs'
 import { localNoteBot, localOrca } from '../../../agent-orca.mjs'
 import { createDiaryCron } from '../../../diary-cron.mjs'
@@ -103,13 +104,21 @@ export async function evidence(transport, date, offset = 0) {
 
 async function main(args) {
   const manual = args[0] === '--today'
-  const [action, vault, date, offset] = args.slice(manual ? 1 : 0)
+  const [action, vault, ...params] = args.slice(manual ? 1 : 0)
   const data = await realpath(vault)
   const config = await journal(data, 'automations', {}).read()
   const today = localDate()
   if (config.enabled !== true || !validDate(config.start) || config.start > today) throw Error('disabled')
   const start = manual ? today : config.start
-  if (action === 'plan') return diaryPlan(data, start, today)
+  if (action === 'plan') {
+    if (params.length && (params.length !== 1 || params[0] !== '--recheck')) throw Error('unsupported')
+    // The cron prompt is part of Orca's task identity. Supply current rules
+    // only in the first scheduled tool result, never in scheduler state.
+    const guide = await loadNoteGuide(data)
+    const plan = await diaryPlan(data, start, today)
+    return manual || params[0] === '--recheck' ? plan : { guide, ...plan }
+  }
+  const [date, offset] = params
   if (action === 'day' && validDate(date) && date >= start && date <= today) {
     const transport = await localOrca()
     const bot = await localNoteBot(transport)
@@ -137,8 +146,9 @@ async function main(args) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv.slice(2)).then(output => console.log(JSON.stringify(output))).catch(() => {
-    console.error('无法完整核对本机 Orca 历史或日记目录。请保留现有内容并稍后补记。')
+  main(process.argv.slice(2)).then(output => process.stdout.write(JSON.stringify(output) + '\n')).catch(error => {
+    console.error(error?.code === 'NOTE_GUIDE_UNAVAILABLE' ? guideError
+      : '无法完整核对本机 Orca 历史或日记目录。请保留现有内容并稍后补记。')
     process.exitCode = 1
   })
 }

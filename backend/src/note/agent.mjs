@@ -1,4 +1,5 @@
-import { notePrompt } from './agent-prompt.mjs'
+import { nativeNoteCommand, notePrompt } from './agent-prompt.mjs'
+import { guideError } from './automation-files.mjs'
 import { diagnose } from '../yy/diagnostics.mjs'
 import { localOrca, noteCatalog, noteCommands, noteTurn } from './agent-orca.mjs'
 import { validateImages } from '../orca/orca-images.cjs'
@@ -225,13 +226,13 @@ export function createNoteAgent({ data, getTransport = localOrca, python, getPor
       const skills = /^\s*\//.test(body.instruction) ? {} : await enabledSkills(library)
       prompt = await notePrompt({ ...body, data, skills, checkDiary: getAutomation?.()?.diaryActive })
     } catch (error) {
+      if (error.code === 'NOTE_GUIDE_UNAVAILABLE') return fail(400, guideError)
       return fail(400, error.code ? '请检查当前笔记路径。' : error.message)
     }
     if (active || configuring || closing || current !== conversation) return busy()
     if (res.destroyed) return
     const typed = body.instruction.trim()
-    const slash = body.action === 'chat' && /^\/([\p{L}\p{N}_.:-]+)(?:\s|$)/u.exec(typed)
-    const commandText = slash && !/^(notediscovery-markdown|日记|yy-agent-diary|yy-note-read)$/i.test(slash[1]) ? typed : undefined
+    const commandText = nativeNoteCommand(body.action, typed)
     remember('user', body.action === 'chat' ? typed + (images.length ? '\n[图片 × ' + images.length + ']' : '')
       : body.action === 'wiki' ? '整理 Wiki' : '总结当前笔记')
     res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8',

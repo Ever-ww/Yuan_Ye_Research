@@ -1,10 +1,10 @@
 import { api, type Item } from './api'
-import { enrichmentDialog } from './enrichment-dialog'
+import { enrichmentDialog, noteTask } from './enrichment-dialog'
 import type { createRatingPanel } from './rating-panel'
 
 const noteStatus = {
-  waiting: '小记等待处理',
-  running: '小记正在分析',
+  waiting: '等待小记整理论文和引用',
+  running: '小记正在分析论文、提取引用',
   blocked: '小记需要协助，请到 Note → 小记自动化核对任务',
   done: '小记已整理',
 }
@@ -35,6 +35,7 @@ export function paperCompletion(root: HTMLElement, signal: AbortSignal,
         item.rating = result.rating
       item.inspected = true
       if (result.noteState) item.noteState = result.noteState
+      if (result.citationCount != null) item.citationCount = result.citationCount
       return item
     }).catch(error => {
       failures.set(id, (error as Error).message)
@@ -67,24 +68,29 @@ export function paperCompletion(root: HTMLElement, signal: AbortSignal,
           if (problem) issues.push(name + ' · ' + problem)
         }
         if (stopped()) break
-        if (options.note && item.noteState !== 'done') {
-          step('正在提交给小记')
-          const task = await api.summarize(id, signal)
+        const approved = options.tasks.get(id)
+        const latest = get(id)
+        // An automatic subscription can finish while the PDF or rating is
+        // being read. Never turn a summary request into a paid second pass.
+        if (approved && latest && noteTask(latest) === approved) {
+          step(approved === 'citations' ? '正在请小记补充引用' : '正在请小记整理论文和引用')
+          const task = await api.summarize(id, signal, approved === 'citations')
           const current = get(id)
           if (current && !signal.aborted) {
             current.noteState = task.noteState
+            if (task.citationCount != null) current.citationCount = task.citationCount
             publish(current)
           }
           if (task.noteState === 'waiting' || task.noteState === 'running') submitted++
           else if (task.noteState === 'blocked') issues.push(name + ' · ' + noteStatus.blocked)
-        } else if (!item.abstract) missing++
+        } else if (!item.abstract && !item.noteAbstract) missing++
       } catch (error) {
         issues.push(name + ' · ' + (error as Error).message)
       }
       processed++
     }
     const summary = [stopped() ? '已停止后续任务' : '本地处理结束', '已检查 ' + processed + ' / ' + papers.length + ' 篇']
-    if (submitted) summary.push('小记处理中或等待处理 ' + submitted + ' 篇')
+    if (submitted) summary.push('已交给小记 ' + submitted + ' 篇，完成后可在 Note 的「引用」目录查看引用')
     if (missing) summary.push(missing + ' 篇未识别到摘要')
     if (issues.length) summary.push(issues.length + ' 项需核对。' + issues.slice(0, 2).join('；'))
     return summary.join('，')

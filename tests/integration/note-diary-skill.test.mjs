@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { localDate } from '../../backend/src/note/automation-files.mjs'
+import { diaryPrompt } from '../../backend/src/note/diary-prompt.mjs'
 import { diaryIndex, diaryPlan } from '../../backend/src/note/skills/yy-agent-diary/scripts/diary.mjs'
 
 const skill = new URL('../../backend/src/note/skills/yy-agent-diary/', import.meta.url)
@@ -38,6 +39,18 @@ function diary(date, status, title = '实验记录') {
     'status: "' + status + '"', 'source: "Orca"', '---', '',
     open, '# ' + date + ' · ' + title, '', title + '。', close, '',
   ].join('\n')
+}
+
+function runPlan(data, { manual = false, recheck = false } = {}) {
+  const script = fileURLToPath(new URL('scripts/diary.mjs', skill))
+  const result = spawnSync(process.execPath, [
+    script, ...(manual ? ['--today'] : []), 'plan', data, ...(recheck ? ['--recheck'] : []),
+  ], {
+    cwd: join(data, '个人笔记'), encoding: 'utf8', windowsHide: true, timeout: 10000,
+    env: { ...process.env, YY_NOTE_DATA: data, YY_NOTE_ORCA_DISABLED: '1', YY_LOG_DIR: join(data, 'logs') },
+  })
+  assert.ifError(result.error)
+  return result
 }
 
 test('日记从授权日逐日补缺，收尾和资料缺失的日期继续排队，已完成的日期保留人工补充', async t => {
@@ -108,42 +121,85 @@ test('同日多个事件文件或旧版日期文件与人工副本冲突时，�
 
 test('命令行未启用日记时拒绝定时和手动执行，已启用时 --today 只计划本地当天', async t => {
   const v = await vault(t)
-  const script = fileURLToPath(new URL('scripts/diary.mjs', skill))
   const config = join(v.data, '.yy-automations.json')
-  function run(...options) {
-    const result = spawnSync(process.execPath, [script, ...options, 'plan', v.data], {
-      cwd: v.data, encoding: 'utf8', windowsHide: true, timeout: 10000,
-    })
-    assert.ifError(result.error)
-    return result
-  }
-  function plan(...options) {
-    const result = run(...options)
+  await writeFile(join(v.data, 'AGENTS.md'), '# 本库指南')
+  function plan(options) {
+    const result = runPlan(v.data, options)
     assert.equal(result.status, 0, result.stderr)
     return JSON.parse(result.stdout)
   }
-  function manualDay() {
-    const manual = plan('--today')
-    assert.deepEqual(manual, { root: v.root, today: manual.today, pending: [manual.today], protectedDates: [] })
-    return manual.today
-  }
-  assert.equal(run().status, 1)
-  assert.equal(run('--today').status, 1)
+  assert.equal(runPlan(v.data).status, 1)
+  assert.equal(runPlan(v.data, { manual: true }).status, 1)
   const day = localDate()
   const previous = new Date(day + 'T12:00:00Z')
   previous.setUTCDate(previous.getUTCDate() - 1)
   const start = previous.toISOString().slice(0, 10)
   const configure = (enabled, start) => writeFile(config, JSON.stringify({ schema: 'automations/1', enabled, start }))
   await configure(false, start)
-  assert.equal(run().status, 1)
-  assert.equal(run('--today').status, 1)
+  assert.equal(runPlan(v.data).status, 1)
+  assert.equal(runPlan(v.data, { manual: true }).status, 1)
   await configure(true, '2026-02-29')
-  assert.equal(run().status, 1)
+  assert.equal(runPlan(v.data).status, 1)
   await configure(true, start)
   // A run spanning midnight may include another day at the end.
   const scheduled = plan()
   assert.deepEqual(scheduled.pending, scheduled.today === day ? [start, day] : [start, day, scheduled.today])
-  manualDay()
+  const manual = plan({ manual: true })
+  assert.deepEqual(manual, { root: v.root, today: manual.today, pending: [manual.today], protectedDates: [] })
+})
+
+test('定时日记每轮从库根取最新指南，只在首次 plan 返回，复查与手动任务不重复传递', async t => {
+  const v = await vault(t)
+  const file = join(v.data, 'AGENTS.md')
+  const config = join(v.data, '.yy-automations.json')
+  const start = localDate()
+  const state = JSON.stringify({ schema: 'automations/1', enabled: true, start })
+  await writeFile(config, state)
+  const prompt = diaryPrompt(v.data)
+  for (const markdown of ['# 初始指南\n只记录完成的实验。', '# 新版规则\n补充“证据”与限制。']) {
+    await writeFile(file, markdown)
+    const result = runPlan(v.data)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stderr, '')
+    const { guide, ...plan } = JSON.parse(result.stdout)
+    assert.ok(guide.includes(JSON.stringify({ file, markdown })))
+    assert.deepEqual(plan, await v.plan(start, plan.today))
+    assert.equal(diaryPrompt(v.data), prompt)
+  }
+  for (const mode of [{ recheck: true }, { manual: true }, { manual: true, recheck: true }]) {
+    const result = runPlan(v.data, mode)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stderr, '')
+    assert.ok(!Object.hasOwn(JSON.parse(result.stdout), 'guide'))
+    assert.doesNotMatch(result.stdout, /新版规则|AGENTS\.md/)
+  }
+  assert.equal(await readFile(config, 'utf8'), state)
+  assert.deepEqual((await readdir(v.data)).sort(), ['.yy-automations.json', 'AGENTS.md', '个人笔记'])
+})
+
+test('日记停用时不读取指南，启用后缺失、空白或链接指南时明确报错且不泄露正文和路径', async t => {
+  const v = await vault(t)
+  const file = join(v.data, 'AGENTS.md')
+  const disabled = runPlan(v.data)
+  assert.equal(disabled.status, 1)
+  assert.doesNotMatch(disabled.stderr, /AGENTS\.md/)
+  await writeFile(join(v.data, '.yy-automations.json'),
+    JSON.stringify({ schema: 'automations/1', enabled: true, start: localDate() }))
+  function unavailable(options) {
+    const result = runPlan(v.data, options)
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /无法读取.*AGENTS\.md/)
+    assert.doesNotMatch(result.stderr, /私有内容|yy-diary-test-|diary\.mjs/)
+  }
+  unavailable()
+  await writeFile(file, '  \n')
+  unavailable({ recheck: true })
+  await writeFile(file, '私有内容')
+  await link(file, join(v.data, 'alias.md'))
+  unavailable()
+  unavailable({ manual: true })
+  assert.deepEqual(await readdir(v.root), [])
 })
 
 test('同名手写笔记、非独立标记和损坏的自动区块均受保护且不进入日记索引', async t => {

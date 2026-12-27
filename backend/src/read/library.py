@@ -19,7 +19,11 @@ from yy.diagnostics import log_event, span
 
 MAX_PDF = 100 * 1024 * 1024
 
-SCHEMA = """
+CITATION_COLUMN = """citation_count INTEGER CHECK (
+    citation_count IS NULL OR (typeof(citation_count)='integer' AND citation_count > 0)
+)"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
     parentId TEXT REFERENCES items(id),
@@ -49,7 +53,8 @@ INSERT OR IGNORE INTO library_identity VALUES (1, lower(hex(randomblob(16))));
 CREATE TABLE IF NOT EXISTS paper_outbox (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     paper_id TEXT NOT NULL UNIQUE REFERENCES items(id) ON DELETE CASCADE,
-    created TEXT NOT NULL
+    created TEXT NOT NULL,
+    citations_only INTEGER NOT NULL DEFAULT 0 CHECK (citations_only IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS paper_backfill (
     singleton INTEGER PRIMARY KEY CHECK (singleton=1),
@@ -60,7 +65,8 @@ CREATE TABLE IF NOT EXISTS paper_processing (
     inspected INTEGER NOT NULL DEFAULT 0,
     note_state TEXT CHECK (note_state IN ('waiting','running','blocked','done')),
     note_abstract TEXT,
-    manual_bot TEXT
+    manual_bot TEXT,
+    {CITATION_COLUMN}
 );
 CREATE TABLE IF NOT EXISTS paper_chats (
     paper_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -116,6 +122,20 @@ WITH RECURSIVE tree(id) AS (
     SELECT items.id FROM items JOIN tree ON items.parentId=tree.id
 )
 """
+
+
+def _migrate_citation_count(db: sqlite3.Connection):
+    if not any(row["name"] == "citation_count" for row in db.execute("PRAGMA table_info(paper_processing)")):
+        db.execute(f"ALTER TABLE paper_processing ADD COLUMN {CITATION_COLUMN}")
+        return
+    schema = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='paper_processing'").fetchone()[0]
+    if re.search(r"\bcitation_count\s+BETWEEN\s+1\s+AND\s+6\b", schema, re.I):
+        # SQLite can't alter a CHECK in place. Replace just this column inside
+        # the startup transaction, preserving the old count and all other fields.
+        db.execute("ALTER TABLE paper_processing RENAME COLUMN citation_count TO previous_count")
+        db.execute(f"ALTER TABLE paper_processing ADD COLUMN {CITATION_COLUMN}")
+        db.execute("UPDATE paper_processing SET citation_count=previous_count WHERE previous_count IS NOT NULL")
+        db.execute("ALTER TABLE paper_processing DROP COLUMN previous_count")
 
 
 def now() -> str:
@@ -206,6 +226,10 @@ class Library:
                 db.execute("ALTER TABLE paper_annotations ADD COLUMN color TEXT NOT NULL DEFAULT 'yellow'")
             if not any(row["name"] == "chat_session_id" for row in db.execute("PRAGMA table_info(paper_chats)")):
                 db.execute("ALTER TABLE paper_chats ADD COLUMN chat_session_id TEXT")
+            _migrate_citation_count(db)
+            if not any(row["name"] == "citations_only" for row in db.execute("PRAGMA table_info(paper_outbox)")):
+                db.execute("ALTER TABLE paper_outbox ADD COLUMN citations_only INTEGER NOT NULL DEFAULT 0 "
+                           "CHECK (citations_only IN (0, 1))")
 
     @contextmanager
     def connect(self, write=False):

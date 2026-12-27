@@ -230,7 +230,8 @@ class Ratings:
         # One join for the library, no outbound requests, including on startup.
         with self.lock, self.library.connect() as db:
             rows = {r["id"]: r for r in db.execute("""
-                SELECT i.id, s.inspected, s.note_state, s.note_abstract, p.*, r.checked, r.metrics FROM items i
+                SELECT i.id, s.inspected, s.note_state, s.note_abstract, s.citation_count,
+                       p.*, r.checked, r.metrics FROM items i
                 LEFT JOIN paper_processing s ON i.id=s.paper_id
                 LEFT JOIN paper_publications p ON i.id=p.paper_id
                 LEFT JOIN publication_ratings r ON r.venue_key=p.venue_key
@@ -246,6 +247,7 @@ class Ratings:
                 item["inspected"] = bool(row["inspected"])
                 item["noteState"] = row["note_state"]
                 item["noteAbstract"] = row["note_abstract"]
+                item["citationCount"] = row["citation_count"]
                 if not row["publication"] and not self.secret:
                     continue
                 info = self.state()

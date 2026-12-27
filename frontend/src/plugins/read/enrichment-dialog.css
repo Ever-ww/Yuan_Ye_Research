@@ -51,7 +51,8 @@
   border-bottom: 1px solid var(--line);
 }
 .rl-enrichment .rl-enrichment-list { max-height: min(175px, 28dvh); overflow: auto; scrollbar-width: thin; }
-.rl-enrichment .rl-enrichment-list label { padding: 7px 12px; }
+.rl-enrichment .rl-enrichment-list label { padding: 7px 12px; overflow-wrap: anywhere; }
+.rl-enrichment-list label > span { flex: none; margin-left: auto; font-size: 12px; color: var(--secondary); }
 .rl-enrichment .rl-enrichment-list label:hover { background: var(--hover); }
 .rl-enrichment [role="status"] { overflow: auto; white-space: pre-wrap; }
 .rl-enrichment [role="status"]:empty { display: none; }

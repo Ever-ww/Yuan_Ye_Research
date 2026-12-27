@@ -106,7 +106,7 @@ export const readGuide = {
         {id:'notes', title:'回看本篇笔记', target:['read-notes-tab','read-index'], alternate: openPaper,
           body:'从「目录 → 笔记」点一条记录即可定位原文。点击垃圾桶并确认后，真实论文的笔记和摘录会从 Note 的「个人笔记 / Read个人笔记」同步移除。'},
         {id:'subscribe', title:'让小记整理新论文', target:'shell-settings',
-          body:'打开「设置 → Note」，创建小记并按需开启 Read 订阅。新导入的论文会交给小记生成摘要，归档到笔记库并更新文献详情。此功能可能调用模型并计费。'},
+          body:'在「设置 → Note」创建小记并按需订阅 Read。小记会补全新论文摘要，在 Note 中保存论文笔记和引用。论文内容将发送给小记使用的模型，可能产生费用。'},
       ],
     },
   ],

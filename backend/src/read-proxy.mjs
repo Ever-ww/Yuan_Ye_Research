@@ -17,7 +17,8 @@ function paperProvider(worker) {
     get: (id, seq) => request(eventPath(id, seq)),
     update: (id, seq, metadata) => request(eventPath(id, seq), metadata),
     progress: (id, seq, body) => request(eventPath(id, seq) + '/progress', body),
-    enqueue: (uid, { since, botId }) => request('/request/' + uid, { since: since ?? null, botId }),
+    enqueue: (uid, { since, botId }, includeCitations = false) =>
+      request('/request/' + uid, { since: since ?? null, botId, includeCitations }),
     backfill: settings => request('/backfill', settings),
     nextHistorical: ({ since, botId }) => request('/backfill/next', { since: since ?? null, botId }),
   }
@@ -71,12 +72,13 @@ export function createReadService(events) {
           return send(200, { enabled: saved.enabled })
         } catch { return send(503, {detail:'未能确认自动补全设置，请重新检查。'}) }
       }
-      if (body?.confirm !== true || Object.keys(body).length !== 1)
+      if (body?.confirm !== true || Object.keys(body).some(key => key !== 'confirm' && key !== 'includeCitations') ||
+          (Object.hasOwn(body, 'includeCitations') && typeof body.includeCitations !== 'boolean'))
         return send(422, {detail:'请确认将论文交给小记。'})
       if (!target || !provider)
         return send(409, {detail:'请启动 Note，并在「小记自动化」中确认已开启 Read 新论文摘要。'})
       try {
-        const result = await provider.enqueue(summary.exec(path)[1], target)
+        const result = await provider.enqueue(summary.exec(path)[1], target, body.includeCitations === true)
         if (result.noteState === 'waiting') events.publish('read.paper.created')
         send(200, result)
       } catch (error) {

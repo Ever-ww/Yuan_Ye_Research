@@ -69,6 +69,8 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     'backend/src/yy/skills/yy-note-read/SKILL.md', 'backend/src/yy/diagnostics.mjs',
     'runtime/yy-note/yy-note.exe', 'backend/src/note/service.mjs',
     'backend/src/note/agent.mjs', 'backend/src/note/automations.mjs',
+    'backend/src/note/paper-subscription.mjs', 'backend/src/note/paper-evidence.mjs',
+    'backend/src/note/skills/notediscovery-markdown/SKILL.md',
     'backend/src/note/skills/yy-agent-diary/SKILL.md',
     'backend/src/orca/bot.cjs', 'backend/src/orca/orca-live.cjs', 'backend/src/orca/orca-live-text.cjs',
     'backend/src/orca/orca-bot-options.cjs',

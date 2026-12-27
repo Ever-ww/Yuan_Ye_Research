@@ -288,6 +288,10 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
         item.noteState === 'running' ? '小记分析中' : '小记待核对')
       status.title = completion.status(item)
       line.append(status)
+    } else if (!item.deleted && item.noteState === 'done' && item.citationCount) {
+      const status = element('span', 'rl-note-state', item.citationCount + ' 条引用')
+      status.title = '在 Note 的「引用」目录查看'
+      line.append(status)
     }
     if (line.childElementCount) caption.append(line)
     const summary = item.noteAbstract || item.abstract
@@ -467,7 +471,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
         try {
           const next = await api.metadata(id, signal)
           if (signal.aborted || get(id) !== item || next.id !== id) return
-          if (next.noteState && next.noteState !== item.noteState) {
+          if (next.noteState && (next.noteState !== item.noteState || next.citationCount !== item.citationCount)) {
             Object.assign(item, next)
             publishMetadata(item)
           } else trackTask(item)
@@ -500,7 +504,8 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
         const next = await api.metadata(item.id, controller.signal)
         if (controller.signal.aborted || next.id !== item.id || item !== get(selection)) return
         if (next.abstract !== item.abstract || next.title !== item.title || next.author !== item.author ||
-            next.year !== item.year || next.noteState !== item.noteState || next.noteAbstract !== item.noteAbstract) {
+            next.year !== item.year || next.noteState !== item.noteState || next.noteAbstract !== item.noteAbstract ||
+            next.citationCount !== item.citationCount) {
           Object.assign(item, next)
           publishMetadata(item)
           return
@@ -585,6 +590,11 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
         actions.append(button('补全论文信息', FileSearch, () => completion.open([item], true)))
         const status = completion.status(item)
         if (status) actions.append(element('span', '', status))
+        if (item.noteState === 'done') {
+          const citations = item.citationCount == null ? '可在「补全论文信息」中勾选小记补充引用。' :
+            item.citationCount + ' 条引用，可在 Note 的「引用」目录查看。'
+          actions.append(element('span', '', citations))
+        }
         body.append(actions, ratings.section)
       }
       if (item.noteAbstract) body.append(element('h3', '', '小记摘要'), element('p', 'rl-abstract', item.noteAbstract))

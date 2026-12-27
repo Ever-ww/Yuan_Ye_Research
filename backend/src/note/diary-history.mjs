@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { guidePrefix } from './automation-files.mjs'
 
 // All dates are local calendar dates. On DST transitions the next midnight
 // can be 23 or 25 hours away, so do not derive it with a fixed millisecond offset.
@@ -88,6 +89,7 @@ function project(body) {
     if (!Array.isArray(body.blocks)) throw Error('message')
     if (body.command?.idle) return
     const text = body.blocks.filter(b => b.type === 'text').map(b => b.text).join('\n')
+      .split('\n').filter(line => !line.startsWith(guidePrefix)).join('\n')
     return { role: body.role, text: text || '（非文本消息）' }
   }
   if (body.kind === 'status' && body.failure) return { role: 'error', text: body.text || '执行失败' }
