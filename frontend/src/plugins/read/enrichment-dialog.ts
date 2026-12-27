@@ -1,8 +1,8 @@
-import { api, type Item } from './api'
+import { api, type Item, type NoteTask } from './api'
 import { isPluginEnabled } from '../contract'
 import './enrichment-dialog.css'
 
-type NoteTask = 'summary' | 'citations'
+export const noteParts = { summary: '摘要', citations: '引用', both: '摘要和引用' }
 
 export function needsCompletion(item: Item) {
   return item.kind === 'pdf' && !item.deleted && !(item.noteState === 'done' && item.citationCount != null)
@@ -10,8 +10,8 @@ export function needsCompletion(item: Item) {
 
 export function noteTask(item: Item): NoteTask | undefined {
   if (!needsCompletion(item)) return
-  if (item.noteState === 'done') return 'citations'
-  if (!item.noteState) return 'summary'
+  if (item.noteState && item.noteState !== 'done') return
+  return item.noteMissing ?? (item.noteState === 'done' ? 'citations' : 'both')
 }
 
 export function enrichmentDialog(
@@ -82,12 +82,13 @@ export function enrichmentDialog(
       all.checked = total === papers.length
       all.indeterminate = total > 0 && !all.checked
       const complete = selected.filter(item => !needsCompletion(item)).length
-      let citations = 0
+      let citations = 0, summaries = 0
       const next = new Map<string, NoteTask>()
       for (const paper of selected) {
         const task = noteTask(paper)
         if (!task) continue
         if (task === 'citations') citations++
+        if (task === 'summary') summaries++
         next.set(paper.id, task)
       }
       tasks = next
@@ -104,12 +105,14 @@ export function enrichmentDialog(
         ? '有任务需要核对，请在 Note 的「小记自动化」中查看。' : '小记已收到这些论文，无需重复提交。'
       else if (!note.checked && !single) noteHelp.textContent = '本次不提交给小记，不生成中文摘要和引用。'
       else if (ready) {
-        const summary = tasks.size - citations
+        const both = tasks.size - citations - summaries
         const actions = [
-          summary ? '为 ' + summary + ' 篇论文生成中文摘要、论文笔记和引用' : '',
+          both ? '为 ' + both + ' 篇论文生成中文摘要、论文笔记和引用' : '',
+          summaries ? '为 ' + summaries + ' 篇论文只补摘要，保留已有引用' : '',
           citations ? '为 ' + citations + ' 篇已整理的论文补充引用' : '',
         ].filter(Boolean)
-        noteHelp.textContent = (note.checked ? '小记将' : '勾选后，小记将') + actions.join('，') + '。每篇论文的引用汇总在 Note「引用」下的一份笔记中，可点回论文摘要。' +
+        noteHelp.textContent = (note.checked ? '小记将' : '勾选后，小记将') + actions.join('，') + '。' +
+          (both || citations ? '每篇论文的引用汇总在 Note「引用」下的一份笔记中，可点回论文摘要。' : '') +
           (tasks.size < selected.length ? '其余论文不会重复提交。' : '') +
           '论文内容将发送给小记使用的模型，可能产生费用。'
       } else noteHelp.textContent = unavailable
@@ -125,6 +128,7 @@ export function enrichmentDialog(
       const check = checks.get(paper.id)!
       const badge = check.nextElementSibling!
       const text = !needsCompletion(paper) ? '已齐全 · ' + paper.citationCount + ' 条引用' :
+        paper.noteMissing && noteTask(paper) ? '待补' + noteParts[paper.noteMissing] :
         paper.noteState === 'done' ? '可补引用' : paper.noteState === 'blocked' ? '待核对' :
         paper.noteState === 'waiting' ? '已排队' : paper.noteState === 'running' ? '整理中' : ''
       badge.textContent = text

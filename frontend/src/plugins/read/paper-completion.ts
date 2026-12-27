@@ -1,10 +1,10 @@
-import { api, type Item } from './api'
-import { enrichmentDialog, needsCompletion, noteTask } from './enrichment-dialog'
+import { api, sameNote, type Item } from './api'
+import { enrichmentDialog, needsCompletion, noteParts, noteTask } from './enrichment-dialog'
 import type { createRatingPanel } from './rating-panel'
 
 const noteStatus = {
-  waiting: '等待小记整理论文和引用',
-  running: '小记正在分析论文、提取引用',
+  waiting: '等待小记整理',
+  running: '小记正在整理论文',
   blocked: '小记需要协助，请到 Note → 小记自动化核对任务',
   done: '小记已整理',
 }
@@ -24,18 +24,26 @@ export function paperCompletion(root: HTMLElement, signal: AbortSignal,
     if (active) return active
     tried.add(id)
     failures.delete(id)
+    const prior = { ...get(id) }
     const work = api.complete(id, signal).then(result => {
       const item = get(id)
       if (!item || item.deleted || result.id !== id) throw new Error('文献已移除或 Read 服务尚未更新。')
       // A rename or a settings change may have completed while parsing the PDF.
-      for (const key of ['abstract','title','year','author','noteAbstract'] as const) {
+      for (const key of ['title','year','author'] as const) {
         if (!item[key]) item[key] = result[key] ?? null
       }
       if (item.rating?.revision === result.rating?.revision || !item.rating && !result.rating?.configured)
         item.rating = result.rating
       item.inspected = true
-      if (result.noteState) item.noteState = result.noteState
-      if (result.citationCount != null) item.citationCount = result.citationCount
+      // A deletion can clear either field. Do not undo a newer refresh or
+      // change the approved task while a first-page scan is in flight.
+      if (sameNote(prior, item)) {
+        if (prior.abstract === item.abstract) item.abstract = result.abstract
+        item.noteState = result.noteState
+        item.noteMissing = result.noteMissing
+        item.noteAbstract = result.noteAbstract
+        item.citationCount = result.citationCount
+      }
       return item
     }).catch(error => {
       failures.set(id, (error as Error).message)
@@ -52,7 +60,7 @@ export function paperCompletion(root: HTMLElement, signal: AbortSignal,
   const dialog = enrichmentDialog(root, signal, get, async (papers, options, stop, progress) => {
     const issues: string[] = []
     let processed = 0, missing = 0, submitted = 0
-    let complete = 0, active = 0, pending = 0, citations = 0
+    let complete = 0, active = 0, pending = 0, citations = 0, summaries = 0
     ratings.reserve(papers.filter(needsCompletion).map(p => p.id))
     const stopped = () => stop.aborted || signal.aborted
     for (const paper of papers) {
@@ -82,11 +90,13 @@ export function paperCompletion(root: HTMLElement, signal: AbortSignal,
         // A subscription can finish during the scan. Never turn a summary
         // request into a second paid pass.
         if (approved && latest && noteTask(latest) === approved) {
-          step(approved === 'citations' ? '正在请小记补充引用' : '正在请小记整理论文和引用')
-          const task = await api.summarize(id, signal, approved === 'citations')
+          step('正在请小记补全' + noteParts[approved])
+          const prior = { ...latest }
+          const task = await api.summarize(id, signal, approved)
           const current = get(id)
-          if (current && !signal.aborted) {
+          if (current && !signal.aborted && sameNote(prior, current)) {
             current.noteState = task.noteState
+            current.noteMissing = undefined
             if (task.citationCount != null) current.citationCount = task.citationCount
             publish(current)
           }
@@ -99,6 +109,7 @@ export function paperCompletion(root: HTMLElement, signal: AbortSignal,
         else if (latest.noteState === 'waiting' || latest.noteState === 'running') active++
         else if (!needsCompletion(latest)) complete++
         else if (noteTask(latest) === 'citations') citations++
+        else if (noteTask(latest) === 'summary') summaries++
         else {
           pending++
           if (!latest.abstract && !latest.noteAbstract) missing++
@@ -115,12 +126,12 @@ export function paperCompletion(root: HTMLElement, signal: AbortSignal,
       processed++
     }
     const summary = [(stopped() ? '已停止后续任务，' : '') + '已检查 ' + processed + ' / ' + papers.length + ' 篇']
-    if (submitted) summary.push('已交给小记 ' + submitted + ' 篇，完成后可在 Note 的「引用」目录查看引用')
+    if (submitted) summary.push('已交给小记 ' + submitted + ' 篇，完成后可在 Note 查看。')
     if (active) summary.push(active + ' 篇已排队或正在整理，未重复提交。')
     if (complete) summary.push(complete + ' 篇摘要和引用已齐全，已跳过。')
-    if (pending || citations) {
-      const tasks = [pending && pending + ' 篇待整理', citations && citations + ' 篇只缺引用'].filter(Boolean)
-      summary.push(tasks.join('，') + '。本次未提交给小记，可勾选「请小记整理论文」或开启「小记自动补全」。')
+    if (pending || citations || summaries) {
+      const tasks = [pending && pending + ' 篇待整理', summaries && summaries + ' 篇只缺摘要', citations && citations + ' 篇只缺引用'].filter(Boolean)
+      summary.push(tasks.join('，') + '。本次未提交给小记，可勾选「请小记整理论文」后确认补全。')
     }
     if (missing) summary.push(missing + ' 篇未识别到摘要')
     if (issues.length) summary.push(issues.length + ' 项需核对。' + issues.slice(0, 2).join('；'))

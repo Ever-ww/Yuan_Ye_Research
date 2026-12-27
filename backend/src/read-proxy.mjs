@@ -1,11 +1,13 @@
 import { createPythonService, workerJSON } from './python-proxy.mjs'
 import { diagnose } from './yy/diagnostics.mjs'
 
-function paperProvider(worker) {
-  async function request(path, body) {
+function paperProvider(worker, events) {
+  let noteRevision = 0
+  const flush = () => events.provider('note.paper.presence')?.()
+  async function request(path, body, timeout) {
     const { port, token } = await worker.ready
     return workerJSON(port, '/_yy/papers' + path, {
-      headers: { 'x-yy-read-token': token, 'x-yy-control': '1' }, body,
+      headers: { 'x-yy-read-token': token, 'x-yy-control': '1' }, body, timeout,
     })
   }
   function eventPath(id, seq) {
@@ -13,14 +15,26 @@ function paperProvider(worker) {
     return '/' + id + '/' + seq
   }
   return {
+    get noteRevision() { return noteRevision },
+    listLinks: after => request('/links' + (after ? '?after=' + encodeURIComponent(after) : '')),
+    async syncLinks(libraryId, changes) {
+      const result = await request('/links', { libraryId, changes })
+      if (result.changed) noteRevision++
+    },
     list: after => request('?after=' + (Number.isSafeInteger(after) ? after : 0) + '&limit=20'),
     get: (id, seq) => request(eventPath(id, seq)),
+    verifyQuotes: (id, seq, body) => request(eventPath(id, seq) + '/verify-quotes', body, 120000),
     update: (id, seq, metadata) => request(eventPath(id, seq), metadata),
     progress: (id, seq, body) => request(eventPath(id, seq) + '/progress', body),
-    enqueue: (uid, { since, botId }, includeCitations = false) =>
-      request('/request/' + uid, { since: since ?? null, botId, includeCitations }),
+    async enqueue(uid, { since, botId }, includeCitations = false, summaryOnly = false) {
+      await flush()
+      return request('/request/' + uid, { since: since ?? null, botId, includeCitations, summaryOnly })
+    },
     backfill: settings => request('/backfill', settings),
-    nextHistorical: ({ since, botId }) => request('/backfill/next', { since: since ?? null, botId }),
+    async nextHistorical({ since, botId }) {
+      await flush()
+      return request('/backfill/next', { since: since ?? null, botId })
+    },
   }
 }
 
@@ -50,6 +64,7 @@ export function createReadService(events) {
             enabled: saved.enabled, available: !!target,
             changed: !!target && saved.enabled && saved.botId !== target.botId,
             needsCitationConsent: !!saved.needsCitationConsent,
+            noteRevision: provider.noteRevision,
             ...events.provider('read.paper.activity')?.(),
           })
         } catch { return send(503, {detail:'暂时无法读取小记自动补全设置。'}) }
@@ -74,13 +89,14 @@ export function createReadService(events) {
           return send(200, { enabled: saved.enabled })
         } catch { return send(503, {detail:'未能确认自动补全设置，请重新检查。'}) }
       }
-      if (body?.confirm !== true || Object.keys(body).some(key => key !== 'confirm' && key !== 'includeCitations') ||
+      if (body?.confirm !== true || Object.keys(body).some(key => !['confirm','includeCitations','summaryOnly'].includes(key)) ||
+          (Object.hasOwn(body, 'summaryOnly') && (body.summaryOnly !== true || body.includeCitations === true)) ||
           (Object.hasOwn(body, 'includeCitations') && typeof body.includeCitations !== 'boolean'))
         return send(422, {detail:'请确认将论文交给小记。'})
       if (!target || !provider)
         return send(409, {detail:'请启动 Note，并在「小记自动化」中确认已开启 Read 新论文摘要。'})
       try {
-        const result = await provider.enqueue(summary.exec(path)[1], target, body.includeCitations === true)
+        const result = await provider.enqueue(summary.exec(path)[1], target, body.includeCitations === true, body.summaryOnly === true)
         if (result.noteState === 'waiting') events.publish('read.paper.created')
         send(200, result)
       } catch (error) {
@@ -94,7 +110,7 @@ export function createReadService(events) {
         else if (line !== '{"event":"read.paper.restored"}') return
         events.publish('read.paper.created')
       })
-      return events.provide('read.paper.created', paperProvider(worker))
+      return events.provide('read.paper.created', paperProvider(worker, events))
     },
   })
 }

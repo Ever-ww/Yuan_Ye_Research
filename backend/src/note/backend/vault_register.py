@@ -51,6 +51,11 @@ CITATION_GUIDES = {
     "ecfe6f635253567e5cbc13a2d32ee25dc7ac71ac3e99232b80c3486dec15c675",
     "6ea07d57020253cb5b3c8270a882d53e891e7e16a9363d6b64a912f9edbe5d4b",
     "9e32b6b7e14d12e6725ce00cac844a3bad1b6a42f3605ea43e6d820c64da7bf8",
+    # v0.1.14 allowed paraphrased evidence. Only replace unedited templates.
+    "8fdbddf41820486708a7bdea5ed1c930f4c6d57d38a7b89b15cfddc7b60e3f4e",
+    "b78ed25ed53d0244a28af3704f918d949a4f3fd866df5e5fcb7b556a883f7fa2",
+    "38f60a32464764d49f3a9eeec2ba55cdd8767017f3b927587d6020af8301ab41",
+    "2cb7ee5cd72cf4e54dc2f62da38a5830c54f416d146b2ccd412931e545223156",
 }
 LOG_MARK = "<!-- YY:Note:logs -->"
 TABLE = re.compile(r"<!-- YY:Note:index ([0-9a-f]{64}) -->\r?\n(.*?)\r?\n<!-- /YY:Note:index -->", re.S)

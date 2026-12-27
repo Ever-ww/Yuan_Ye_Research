@@ -161,7 +161,11 @@ def create_app(root: Path, token: str, *, paper_created: Callable[[], None] | No
 
     @app.post("/api/read/files", status_code=201)
     def new_file(file: UploadFile, parentId: str | None = None):
-        paper = library.create(file.filename or "", parentId, file)
+        paper, restored = library.create_with_status(file.filename or "", parentId, file)
+        if restored:
+            if paper_restored:
+                paper_restored()
+            return ratings.describe(paper)
         try:
             paper = ratings.complete(paper["id"])
         except Exception as exc:

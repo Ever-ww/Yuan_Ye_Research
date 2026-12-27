@@ -93,7 +93,7 @@ try {
     ['read', ['orca-bot.cjs']],
     ['write', ['orca-recovery.cjs', 'orca-tools.cjs', 'orca-writer.cjs']],
     ['note', ['agent-creation.mjs', 'agent-mcp.mjs', 'agent-orca.mjs', 'agent-prompt.mjs', 'agent.mjs',
-      'automation-files.mjs', 'automations.mjs', 'diary-binding.mjs', 'diary-cron.mjs', 'diary-history.mjs',
+      'automation-files.mjs', 'automations.mjs', 'paper-presence.mjs', 'diary-binding.mjs', 'diary-cron.mjs', 'diary-history.mjs',
       'diary-prompt.mjs', 'markdown-binding.mjs', 'paper-subscription.mjs', 'paper-evidence.mjs', 'service.mjs',
       'skill-binding.mjs']],
   ]) for (const file of files) include(join('backend/src', dir, file))

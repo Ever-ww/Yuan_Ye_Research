@@ -2,6 +2,8 @@ import type { ProviderSummary } from '../../shared/translation'
 import type { Rating } from './ratings'
 import { ProviderCatalog } from './provider-catalog'
 
+export type NoteTask = 'summary' | 'citations' | 'both'
+
 export interface Item {
   id: string
   kind: 'folder' | 'pdf'
@@ -21,12 +23,21 @@ export interface Item {
   rating?: Rating
   inspected?: boolean
   noteState?: 'waiting' | 'running' | 'blocked' | 'done' | null
+  noteMissing?: NoteTask | null
   noteAbstract?: string | null
   citationCount?: number | null
 }
 
+export type NoteMetadata = Pick<Item, 'noteState' | 'noteMissing' | 'noteAbstract' | 'citationCount'>
+
+export function sameNote(a: NoteMetadata, b: NoteMetadata) {
+  return a.noteState === b.noteState && a.noteMissing === b.noteMissing &&
+    a.noteAbstract === b.noteAbstract && a.citationCount === b.citationCount
+}
+
 export type AutoSummary = {
   enabled: boolean; available: boolean; changed: boolean
+  noteRevision?: number
   needsCitationConsent?: boolean
   activePaper?: string; revision?: number; state?: 'idle' | 'waiting' | 'running' | 'blocked'
 }
@@ -197,11 +208,12 @@ export const api = {
   },
   complete: (id: string, signal: AbortSignal) =>
     request<Item>('/items/' + encodeURIComponent(id) + '/complete', signal, {}),
-  summarize: (id: string, signal: AbortSignal, includeCitations = false) =>
+  summarize: (id: string, signal: AbortSignal, task: NoteTask) =>
     request<Pick<Item, 'noteState' | 'citationCount'>>('/items/' + encodeURIComponent(id) + '/summarize', signal,
-      includeCitations ? { confirm: true, includeCitations: true } : { confirm: true }),
+      task === 'citations' ? { confirm: true, includeCitations: true } :
+        task === 'summary' ? { confirm: true, summaryOnly: true } : { confirm: true }),
   metadata: (id: string, signal: AbortSignal) =>
-    request<Pick<Item, 'id' | 'modified' | 'abstract' | 'title' | 'author' | 'year' | 'noteState' | 'noteAbstract' | 'citationCount'>>(
+    request<NoteMetadata & Pick<Item, 'id' | 'modified' | 'abstract' | 'title' | 'author' | 'year'>>(
       '/items/' + encodeURIComponent(id) + '/metadata', signal),
   folder: (name: string, parentId: string | null, signal?: AbortSignal) =>
     request<Item>('/folders', signal, { name, parentId }),

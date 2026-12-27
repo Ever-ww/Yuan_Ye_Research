@@ -64,6 +64,65 @@ class PaperEvents(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, status, result.text)
         return result.json()
 
+    async def test_deleted_files_require_matching_consent_and_retire_stale_results(self):
+        uid = (await self.upload())["id"]
+        name = "Paper · " + uid[:12] + ".md"
+        root = "/_yy/papers"
+        url = "/api/read/items/" + uid + "/metadata"
+        submit = root + "/request/" + uid
+        book = (await self.client.get(root, headers=self.auth)).json()["libraryId"]
+        bot = {"since": None, "botId": "bot"}
+
+        async def post(path, body, status=200):
+            r = await self.client.post(path, headers=self.auth, json=body)
+            self.assertEqual(r.status_code, status, r.text)
+            return r.json()
+
+        async def presence(seq, summary, citation, **extra):
+            change = dict(paperId=uid, seq=seq, noteName=name, summary=summary, citation=citation)
+            return await post(root + "/links", {"libraryId": book, "changes": [change], **extra})
+
+        def task(seq):
+            return f"{root}/{book}/{seq}"
+
+        with sqlite3.connect(self.root / "library.sqlite3") as db:
+            db.execute("UPDATE items SET abstract='Original abstract.' WHERE id=?", (uid,))
+        self.assertEqual((await self.client.get(root + "/links")).status_code, 403)
+        await post(submit, {**bot, "includeCitations": True}, 409)
+        await post(submit, {**bot, "summaryOnly": True}, 409)
+        data = {"paperId": uid, "noteName": name, "abstract": "原小记摘要", "citationCount": 9}
+        await post(task(1), {**data, "noteName": "../" + name}, 422)
+        await post(task(1), data)
+        await post(root + "/backfill", {"enabled": True, "botId": "bot"})
+        await presence(1, False, True)
+        meta = (await self.client.get(url)).json()
+        self.assertEqual((meta["noteMissing"], meta["citationCount"], meta["noteAbstract"]), ("summary", 9, None))
+        self.assertEqual(meta["abstract"], "Original abstract.")
+        self.assertFalse((await post(root + "/backfill/next", bot))["queued"])
+        await post(submit, bot, 409)
+        await post(submit, {**bot, "summaryOnly": True})
+        self.assertEqual((await presence(1, False, False))["changed"], 0)
+        await post(task(2), {**data, "citationCount": 2}, 409)
+        await post(task(2), {**data, "abstract": "新小记摘要"})
+        self.assertEqual((await presence(1, False, False))["changed"], 0)
+        await presence(2, True, False)
+        self.assertFalse((await post(root + "/backfill/next", bot))["queued"])
+        await post(submit, {**bot, "summaryOnly": True}, 409)
+        await post(submit, {**bot, "includeCitations": True})
+        await post(task(3), {**data, "citationCount": 2})
+        meta = (await self.client.get(url)).json()
+        self.assertNotIn("noteMissing", meta)
+        self.assertEqual((meta["abstract"], meta["noteAbstract"], meta["citationCount"]),
+                         ("Original abstract.", "新小记摘要", 2))
+        await presence(3, False, False)
+        await post(submit, {**bot, "includeCitations": True}, 409)
+        self.assertFalse((await post(root + "/backfill/next", bot))["queued"])
+        await post(submit, bot)
+        await post(task(4), {**data, "abstract": "再次补全", "citationCount": 27})
+        meta = (await self.client.get(url)).json()
+        self.assertEqual((meta["abstract"], meta["noteAbstract"], meta["citationCount"]),
+                         ("Original abstract.", "再次补全", 27))
+
     async def test_private_committed_events_restart_and_pagination(self):
         client = self.client
         self.assertEqual((await client.get("/_yy/papers")).status_code, 403)
@@ -95,6 +154,27 @@ class PaperEvents(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(private["path"], str(self.root.resolve() / "files" / (one["id"] + ".pdf")))
         self.assertIsNone(private["abstract"])
         self.assertNotIn("path", one)
+
+    async def test_verify_quotes_is_bound_to_the_private_event_and_does_not_write(self):
+        uid = (await self.upload())["id"]
+        client = self.client
+        outbox = (await client.get("/_yy/papers", headers=self.auth)).json()
+        path = "/_yy/papers/" + outbox["libraryId"] + "/1/verify-quotes"
+        payload = {"paperId": uid, "quotes": [{"page": 1, "text": "The result increased."}]}
+        meta = "/api/read/items/" + uid + "/metadata"
+        before = (await client.get(meta)).json()
+        self.assertEqual((await client.post(path, json=payload)).status_code, 403)
+        for fields, status in [
+            ({"paperId": "f" * 32}, 409), ({"path": "other.pdf"}, 422), ({"quotes": []}, 422),
+            ({"quotes": [{"page": 2, "text": "Another line."}]}, 422),
+        ]:
+            response = await client.post(path, headers=self.auth, json={**payload, **fields})
+            self.assertEqual(response.status_code, status)
+        result = await client.post(path, headers=self.auth, json=payload)
+        self.assertEqual(result.json(), {"verified": False, "page": 1, "reason": "unreadable"})
+        self.assertEqual((await client.get(meta)).json(), before)
+        await client.patch("/api/read/items/" + uid, json={"deleted": True})
+        self.assertEqual((await client.post(path, headers=self.auth, json=payload)).status_code, 404)
 
     async def test_backfill_guard_content_replay_and_trash(self):
         paper = await self.upload()

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -300,9 +301,13 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("[[", guide)
         for text in (unescape(guide), skill.read_text(encoding="utf-8")):
             for part in ("不设目标条数或上限", "只建一份汇总引用文件", "不按论点拆文件",
-                         "## 01 · 论点短标题", "定位：PDF 第 1 页，表 2", "### 可引用表述",
-                         "### 原文依据", "### 适用范围", "转引待核", "## 可引用证据"):
+                         "## 01 · 论点短标题", "定位：PDF 第 1 页，表 2", "转引待核", "## 可引用证据",
+                         "每行以 `> ` 开头", "该页逐字摘录连续的英文原句或原文短句",
+                         "保留拼写、大小写、标点、数值、单位和符号", "严禁改写、翻译、回译、拼接或编造",
+                         "不得用图表转述代替原文", "解读不得混入英文引文块",
+                         "找不到可核对的英文原文时跳过该条", "整篇均无可用英文原文时停止并报告原因"):
                 self.assertIn(part, text)
+            self.assertEqual(re.findall(r"`### ([^`]+)`", text), ["英文原文", "中文解读", "适用范围"])
             self.assertRegex(text, "99(?:、| 后接 )100")
             for part in ("<!-- YY:Read引用 -->", "[[论文/同名|返回论文摘要]]", "[[引用/同名|查看全部引用]]"):
                 self.assertEqual(text.count(part), 1)
@@ -310,7 +315,19 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
     async def test_upgrade_stock_citation_rules_only_if_unedited(self):
         created = "2026-12-19T09:00:00+08:00"
         template = GUIDE.read_text(encoding="utf-8").replace("{{created}}", created)
-        base = template[:template.index("- 用户在 Read 确认开启")]
+        # Stock guides before file synchronization did not include the
+        # instruction about retaining the other file during a repair.
+        prefix = re.sub(r"(?m)^- Read 论文移入回收站时.*\n", "", template[:template.index("- 从研究动机")])
+        self.assertIn("只有明确确认补全才补缺失部分", template)
+        v014 = prefix + (
+            "- 从研究动机、方法、实验结果、对照和局限中完整提炼有原文依据的独立论点，不设目标条数或上限。"
+            "合并同一论点的多处依据，不重复、不凑数，不照抄参考文献列表。没有可靠证据时停止并报告，留待核对。\n"
+        ) + template[template.index("- 每篇 Read 论文"):template.index("- 每条依次写")] + (
+            "- 每条依次写三个三级标题，在标题下另起一行写正文。`### 可引用表述` 用中文转述具体论点。"
+            "`### 原文依据` 给出简短原文或标明转述的图表证据，注明实验条件、指标、单位和比较对象。"
+            "二手结论标“转引待核”，定稿前查证原始出处。`### 适用范围` 说明证据支持的判断和局限。\n"
+        ) + template[template.index("- 新建论文笔记时"):]
+        base = v014[:v014.index("- 用户在 Read 确认开启")]
         automatic = base + (
             "- 用户在 Read 确认开启「小记自动补全」或手动勾选「请小记整理论文」后，已有摘要但缺少引用的论文只补引用。"
             "小记仅把原论文笔记作为链接目标，不读取或改写该笔记。Note 自动建立反向链接，Read 只更新引用条数和任务状态。"
@@ -320,7 +337,7 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
             "- 已整理的旧论文由用户在 Read 手动补引用。小记仅把原论文笔记作为链接目标，不读取或改写该笔记。"
             "Note 自动建立反向链接，Read 只更新引用条数和任务状态。\n"
         )
-        previous = template[:template.index("- 从研究动机")] + (
+        previous = prefix + (
             "- 从研究动机、方法、实验结果、对照和局限中完整提炼有原文依据的独立论点，不设目标条数或上限。"
             "合并同一论点的多处依据，不重复、不凑数，不照抄参考文献列表。没有可靠证据时停止并报告，留待核对。"
             "在 `引用/` 下每条写一个文件，使用指定的文件名前缀，从 01 连续编号，按 09、10 和 99、100 的顺序自然扩展。\n"
@@ -340,7 +357,8 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
         existing = self.root / "引用" / "旧笔记 · 引用01.md"
         existing.write_bytes("人工核对过的原文".encode())
         deletion = template[template.index("- 需要删除选段时"):template.index("\n" + CITATION_SECTION)]
-        for stock, omit in ((capped, ""), (previous, ""), (manual, ""), (automatic, ""), (automatic, deletion)):
+        for stock, omit in ((capped, ""), (previous, ""), (manual, ""), (automatic, ""), (automatic, deletion),
+                            (v014, ""), (v014, deletion)):
             for remove, newline in (("", "\n"), (wiki, "\r\n")):
                 before = stock.replace(omit, "").replace(remove, "").replace("\n", newline).encode()
                 expected = template.replace(omit, "").replace(remove, "").replace("\n", newline).encode()
@@ -351,7 +369,8 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
                 self.plugin.on_app_startup()
                 self.assertEqual(guide.read_bytes(), expected)
                 self.assertEqual(self.read("logs.md"), logs)
-        for custom in (automatic + "\n手写备注\n", manual.replace("手动补引用", "手动核实后补引用"),
+        for custom in (v014.replace("简短原文", "作者原话"), v014.replace(wiki, "") + "\n手写备注\n",
+                       automatic + "\n手写备注\n", manual.replace("手动补引用", "手动核实后补引用"),
                        previous + "\n手写备注\n", capped.replace("3–6", "3–9"),
                        previous.replace("每条写一个文件", "按我的习惯分组"),
                        previous.replace("机器学习", "我的领域"), previous.replace(created, "手写时间")):

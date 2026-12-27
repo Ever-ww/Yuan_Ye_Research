@@ -76,6 +76,8 @@ test('小记初始化时独立安装 Markdown 技能，未创建或重名时不�
   assert.ok(markdown.includes(JSON.stringify(data)))
   for (const term of ['AGENTS.md', '## 摘要', 'read_id', 'YY:小记 Wiki', '[[论文/', 'tags:', '反链'])
     assert.ok(markdown.includes(term))
+  assert.match(markdown, /### 英文原文.*每行以 `> ` 开头.*逐字摘录[^\n]*\n +- `### 中文解读[^\n]*\n +- `### 适用范围/)
+  assert.match(markdown, /## 摘要`（中文）/)
   assert.doesNotMatch(markdown, /diary\.mjs/)
   own.skills.push({ name: 'NoteDiscovery-markdown', folder: dirname(file) })
   assert.equal((await diaryBinding(session, 'install')).state, 'connected')

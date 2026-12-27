@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import easyscholar, publication, paper_extract
 from .library import Library, now
+from .paper_links import apply_notes
 from .provider_config import read_settings, write_settings
 
 
@@ -231,8 +232,10 @@ class Ratings:
         with self.lock, self.library.connect() as db:
             rows = {r["id"]: r for r in db.execute("""
                 SELECT i.id, s.inspected, s.note_state, s.note_abstract, s.citation_count,
+                       l.has_summary, l.has_citation, l.generated_abstract,
                        p.*, r.checked, r.metrics FROM items i
                 LEFT JOIN paper_processing s ON i.id=s.paper_id
+                LEFT JOIN paper_note_links l ON i.id=l.paper_id
                 LEFT JOIN paper_publications p ON i.id=p.paper_id
                 LEFT JOIN publication_ratings r ON r.venue_key=p.venue_key
                 WHERE i.kind='pdf' AND i.trashId IS NULL
@@ -245,9 +248,7 @@ class Ratings:
                 if not row:
                     continue
                 item["inspected"] = bool(row["inspected"])
-                item["noteState"] = row["note_state"]
-                item["noteAbstract"] = row["note_abstract"]
-                item["citationCount"] = row["citation_count"]
+                apply_notes(item, row)
                 if not row["publication"] and not self.secret:
                     continue
                 info = self.state()

@@ -3,11 +3,12 @@ import { api, type AutoSummary, type Item } from './api'
 import { noteTask } from './enrichment-dialog'
 
 function pendingSummary(items: Item[]) {
-  let summaries = 0, citations = 0, active = 0, blocked = 0, complete = 0
+  let summaries = 0, citations = 0, active = 0, blocked = 0, complete = 0, manual = 0
   for (const item of items) {
     if (item.deleted || item.kind !== 'pdf') continue
     const task = noteTask(item)
-    if (task === 'summary') summaries++
+    if (task && item.noteMissing) manual++
+    else if (task === 'both') summaries++
     else if (task === 'citations') citations++
     else if (item.noteState === 'waiting' || item.noteState === 'running') active++
     else if (item.noteState === 'blocked') blocked++
@@ -19,13 +20,14 @@ function pendingSummary(items: Item[]) {
     active && active + ' 篇正在处理或排队',
     blocked && blocked + ' 篇需在 Note 的「小记自动化」中核对',
     complete && complete + ' 篇摘要和引用已齐全，自动跳过',
+    manual && manual + ' 篇在 Note 中删除过摘要或引用，需手动确认补全',
   ].filter(Boolean).join('，') || '当前没有待补全的论文'
 }
 
 const scope = '小记将逐篇整理文献库，在 Note 的「论文」和「引用」目录保存笔记。已有摘要的论文只补引用，保留原笔记。摘要和引用齐全的论文不会重复提交。'
 const cost = '小记会将论文内容发送给模型，可能产生费用。'
 
-export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () => Item[], refresh: () => void) {
+export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () => Item[], refresh: () => Promise<boolean>) {
   const control = document.createElement('button')
   control.className = 'rl-auto-summary'
   control.type = 'button'
@@ -37,6 +39,7 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
     '<span class="plugin-toggle" aria-hidden="true"><span class="switch-thumb"></span></span>'
   const message = control.querySelector('small')!
   let current: AutoSummary | undefined
+  let noteRevision = 0
   let visible = false, ready = false, saving = false, timer = 0, generation = 0
   let dialog: HTMLDialogElement | undefined
 
@@ -48,31 +51,47 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
       : state.activePaper ? '正在整理' : state.state === 'blocked' ? '待核对' : state.needsCitationConsent ? '仅摘要' : ''
   }
 
-  // Read and Note do the work even when this panel is hidden. Only refresh
-  // the list when the active paper or completion counter actually changes.
+  function syncCounts() {
+    const counts = dialog?.querySelector('.rl-auto-counts')
+    if (counts) counts.textContent = pendingSummary(items())
+  }
+
+  // Deletions in Note can happen without a subscription. Watch the lightweight
+  // revision while visible and acknowledge it only after the list has loaded.
+  async function update(state: AutoSummary) {
+    const attempt = generation
+    const changed = state.enabled && (state.activePaper !== current?.activePaper ||
+      state.revision !== current?.revision || state.state !== current?.state)
+    paint(state)
+    const revision = state.noteRevision ?? 0
+    if (changed || revision !== noteRevision) {
+      if (await refresh() && attempt === generation) {
+        noteRevision = revision
+        syncCounts()
+      }
+    }
+  }
+
   async function monitor(visit = false) {
     window.clearTimeout(timer)
     if (!ready || !visible || saving || signal.aborted) return
     const attempt = ++generation
     try {
-      let state = await api.autoSummary(signal)
+      const state = await api.autoSummary(signal)
       if (attempt !== generation || signal.aborted) return
-      if (visit && state.enabled && !state.available && isPluginEnabled('note')) {
-        paint(state)
+      await update(state)
+      if (attempt === generation && visit && state.enabled && !state.available && isPluginEnabled('note')) {
         await api.checkNote(signal).catch(() => {})
-        state = await api.autoSummary(signal)
         if (attempt !== generation || signal.aborted) return
+        const latest = await api.autoSummary(signal)
+        if (attempt === generation && !signal.aborted) await update(latest)
       }
-      const changed = state.enabled && (state.activePaper !== current?.activePaper ||
-        state.revision !== current?.revision || state.state !== current?.state)
-      paint(state)
-      if (changed) refresh()
     } catch {
       if (attempt === generation && !signal.aborted) message.textContent = '检测失败'
     } finally {
       if (attempt === generation && !signal.aborted) {
         control.disabled = false
-        if (visible && current?.enabled) timer = window.setTimeout(monitor, 4000)
+        if (visible) timer = window.setTimeout(monitor, 4000)
       }
     }
   }
@@ -99,6 +118,12 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
     root.append(layer)
     layer.showModal()
 
+    function describe(scope: string) {
+      const counts = document.createElement('span')
+      counts.className = 'rl-auto-counts'
+      description.replaceChildren(counts, '。\n' + scope)
+      syncCounts()
+    }
     function action(label: string, handler: () => void, primary = true) {
       const button = document.createElement('button')
       button.type = 'button'
@@ -122,7 +147,7 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
         if (signal.aborted) return
         paint({ enabled: result.enabled, available: true, changed: false })
         layer.close()
-        refresh()
+        void refresh()
       } catch (error) {
         if (!signal.aborted) {
           description.textContent = (error as Error).message
@@ -140,14 +165,14 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
       try {
         const state = await api.autoSummary(lifetime)
         if (lifetime.aborted) return
-        paint(state)
+        await update(state)
+        if (lifetime.aborted) return
         if (state.enabled) {
           const extend = state.needsCitationConsent && !state.changed && state.available
-          description.textContent = pendingSummary(items()) + '。\n' +
-            (state.changed ? '小记已更换，请关闭后重新开启以确认使用新的小记。' :
+          describe((state.changed ? '小记已更换，请关闭后重新开启以确认使用新的小记。' :
               !state.available ? '小记暂未连接，可在 Note 中检查小记和新论文订阅。' :
               extend ? '当前只自动整理未处理的论文。确认后，小记也会为已有摘要的论文补充引用，保留原笔记。' + cost : '') +
-            '关闭后停止提交后续历史论文，已提交的任务和新论文订阅不受影响。'
+            '关闭后停止提交后续历史论文，已提交的任务和新论文订阅不受影响。')
           if (!state.available) action('查看 Note 设置', () => noteSettings('create-xiaoji'), false)
           action('关闭自动补全', () => save(false), !extend)
           if (extend) action('同时补充引用', () => save(true))
@@ -171,7 +196,7 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
           description.textContent = '请先在 Note 的「小记自动化」中开启「Read 新论文摘要」，再回来开启历史论文补全。'
           action('去 Note 开启订阅', () => noteSettings('xiaoji-automation'))
         } else {
-          description.textContent = pendingSummary(items()) + '。\n' + scope + '\n' + cost
+          describe(scope + '\n' + cost)
           action('开启自动补全', () => save(true))
         }
       } catch (error) {

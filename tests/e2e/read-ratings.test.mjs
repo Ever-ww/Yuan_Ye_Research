@@ -126,6 +126,139 @@ test('小记自动补全须显式开启，能从 Read 跳到 Note 创建、配�
   assert.deepEqual(errors, [])
 })
 
+test('Note 删除后即使关闭自动补全也同步到 Read，保留编辑与选择，仅提交已确认的缺失部分', { timeout: 45000 }, async t => {
+  const { page, origin } = await libraryPage(t)
+  const pdf = samplePDF('Note sync')
+  const errors = [], submissions = []
+  const papers = ['summary', 'citations', 'both', 'ready', 'race'].map(id => ({
+    id, name:id+'.pdf', kind:'pdf', parentId:null, deleted:false, size:pdf.length, inspected:true,
+    noteState:'done', noteAbstract:'小记摘要 ' + id, abstract:'Original abstract.', citationCount:12,
+    modified:'2026-10-05T00:00:00Z', rating:{configured:true,revision:'1',automatic:false,publication:'ICLR'},
+  }))
+  const [summary, citations, both, , race] = papers
+  const missingSummary = {noteState:null, noteAbstract:null, noteMissing:'summary'}
+  const missingCitations = {citationCount:null, noteMissing:'citations'}
+  const missingBoth = {...missingSummary, citationCount:null, noteMissing:'both'}
+  // Read stores a generated summary in the main field when the PDF has none.
+  Object.assign(summary, {noteAbstract:null,abstract:'小记曾填入的摘要'})
+  Object.assign(citations, missingCitations)
+  let noteRevision = 0, lists = 0, probes = 0
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/*', route => {
+    const req = route.request()
+    const { pathname, origin:host } = new URL(req.url())
+    if (host !== origin) return route.abort()
+    if (!pathname.startsWith('/api/')) return route.continue()
+    const json = value => route.fulfill({json:value})
+    if (pathname === '/api/read/auto-summary' && req.method() === 'GET') {
+      return json({enabled:false,available:false,changed:false,revision:7,noteRevision})
+    }
+    if (pathname === '/api/read/items') { lists++; return json(papers) }
+    if (pathname === '/api/read/paper-subscription') return json({available:true})
+    if (pathname === '/api/note/agent/paper-status') { probes++; return json({bot:'ready',papers:true}) }
+    if (['/api/read/providers','/api/read/settings','/api/write/projects'].includes(pathname)) return json([])
+    const paper = papers.find(item => item.id === pathname.split('/').at(-2))
+    if (paper && pathname.endsWith('/pdf')) return route.fulfill({body:pdf,contentType:'application/pdf'})
+    if (paper && pathname.endsWith('/metadata')) return json(paper)
+    if (paper && pathname.endsWith('/complete')) {
+      if (paper === race) Object.assign(paper, missingBoth)
+      return json(paper)
+    }
+    if (paper && pathname.endsWith('/summarize')) {
+      submissions.push([paper.id,req.postDataJSON()])
+      paper.noteState = 'waiting'
+      return json({noteState:'waiting'})
+    }
+    if (req.method() !== 'GET') errors.push(pathname)
+    return json({available:false})
+  })
+  const button = (name, scope = page) => scope.getByRole('button',{name,exact:true})
+  const row = id => page.getByRole('option',{name:id+'.pdf'})
+  const details = page.locator('.rl-details')
+  const dialog = page.getByRole('dialog',{name:'补全论文信息'})
+  const note = dialog.getByRole('checkbox',{name:'请小记整理论文'})
+  const file = id => dialog.getByRole('checkbox',{name:id+'.pdf',exact:true})
+  await page.clock.install()
+  await page.goto(origin+'/?plugin=read')
+  await page.locator('.rl-auto-summary:enabled').waitFor()
+  await row('citations').getByText('待补引用').waitFor()
+  await row('citations').click()
+  await details.getByText('小记摘要 citations').waitFor()
+  await details.getByText(/已在 Note 删除引用/).waitFor()
+  await row('summary').click()
+  await details.getByText('小记曾填入的摘要').waitFor()
+  await button('更正发表来源').click()
+  const editor = details.getByRole('textbox',{name:'期刊、会议名称或 DOI'})
+  await editor.fill('尚未保存的刊名')
+  const unchanged = page.waitForResponse('**/api/read/auto-summary')
+  await page.clock.fastForward(4100)
+  await unchanged
+  assert.equal(lists, 1, '版本未变化时不重复加载文献库')
+  Object.assign(summary, missingSummary, {abstract:null})
+  noteRevision++
+  await page.clock.fastForward(4100)
+  await row('summary').getByText('待补摘要').waitFor()
+  await row('summary').getByText('12 条引用').waitFor()
+  await details.getByText(/已在 Note 删除摘要/).waitFor()
+  assert.equal(await page.getByText(/小记曾填入的摘要/).count(), 0)
+  assert.equal(await editor.inputValue(), '尚未保存的刊名')
+  assert.ok(await editor.evaluate(el => el === document.activeElement))
+  assert.equal(probes, 0)
+  await button('取消',details).click()
+  await button('补全论文信息').click()
+  await dialog.getByText(/只补摘要，保留已有引用/).waitFor()
+  assert.equal(await note.isChecked(), false)
+  await button('开始补全',dialog).click()
+  await dialog.getByText(/1 篇只缺摘要。.*未提交给小记/).waitFor()
+  await button('关闭',dialog).click()
+  await button('批量补全').click()
+  await dialog.getByText('交给小记 2 篇，可能产生费用').waitFor()
+  await file('ready').uncheck()
+  await note.uncheck()
+  Object.assign(both, missingBoth)
+  Object.assign(race, missingCitations)
+  noteRevision++
+  await page.clock.fastForward(4100)
+  await dialog.getByText('待补摘要和引用').waitFor()
+  assert.equal(await file('ready').isChecked(), false)
+  assert.equal(await note.isChecked(), false)
+  await note.check()
+  await dialog.getByText('交给小记 4 篇，可能产生费用').waitFor()
+  await dialog.getByText(/为 1 篇论文生成中文摘要.*只补摘要.*为 2 篇已整理的论文补充引用/).waitFor()
+  assert.deepEqual(submissions, [])
+  await button('开始补全',dialog).click()
+  await dialog.getByText(/已交给小记 3 篇/).waitFor()
+  await button('关闭',dialog).click()
+  await row('both').getByText('摘要 · Original abstract.').waitFor()
+  assert.equal(await row('both').getByText(/小记摘要 both/).count(), 0)
+  assert.deepEqual(submissions, [
+    ['both',{confirm:true}], ['citations',{confirm:true,includeCitations:true}], ['summary',{confirm:true,summaryOnly:true}],
+  ], '首页解析中缺失范围变化的论文不得扩大授权')
+  await row('summary').getByText('等待小记').waitFor()
+  Object.assign(summary, {noteState:'done',noteAbstract:'恢复的中文摘要'})
+  delete summary.noteMissing
+  await page.clock.fastForward(3100)
+  await details.getByText('恢复的中文摘要').waitFor()
+  assert.equal(await row('summary').getByText('待补摘要').count(), 0)
+  await button('Write').click()
+  await page.locator('.rl-library').waitFor({state:'hidden'})
+  Object.assign(summary, missingBoth)
+  await button('Read').click()
+  await row('summary').getByText('待补摘要和引用').waitFor()
+  assert.equal(await row('summary').getByText('12 条引用').count(), 0)
+  await page.getByRole('switch',{name:'小记自动补全'}).click()
+  await page.getByText(/2 篇在 Note 中删除过摘要或引用，需手动确认补全/).waitFor()
+  Object.assign(summary, {noteState:'done',noteAbstract:'手动恢复摘要',citationCount:12})
+  delete summary.noteMissing
+  noteRevision++
+  await page.clock.fastForward(4100)
+  await page.getByText(/1 篇在 Note 中删除过摘要或引用，需手动确认补全/).waitFor()
+  await page.keyboard.press('Escape')
+  await details.getByText('手动恢复摘要').waitFor()
+  assert.equal(submissions.length, 3)
+  assert.deepEqual(errors, [])
+})
+
 test('Read 期刊评级从配置到查询、纠正、筛选、自动导入和清除', { timeout: 80000 }, async t => {
   const { page, origin } = await libraryPage(t)
   const errors = [], calls = []

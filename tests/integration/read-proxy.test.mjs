@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { channel } from 'node:diagnostics_channel'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createReadService } from '../../backend/src/read-proxy.mjs'
+import { watchPaperNotes } from '../../backend/src/note/paper-presence.mjs'
 import { createWorkspaceMiddleware, workspaceEvents } from '../../backend/src/workspace.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -208,4 +209,86 @@ test('Read 仅在明确确认后为已整理的论文派发一次补充引用任
   assert.equal(state.abstract, '已有摘要')
   assert.equal(state.noteState, 'done')
   assert.equal('botId' in state, false)
+})
+
+test('删除与恢复独立于小记订阅，同名重导入复用原笔记和缺项', {
+  skip: !existsSync(python) && '请先运行 npm run setup:read', timeout: 75000,
+}, async t => {
+  const data = await mkdtemp(join(tmpdir(), 'yy-read-presence-'))
+  const env = { YY_READ_DATA: join(data, 'Read'), YY_READ_PORT: '0', YY_READ_ORCA_DISABLED: '1' }
+  const previous = new Map(Object.keys(env).map(key => [key, process.env[key]]))
+  const events = workspaceEvents()
+  Object.assign(process.env, env)
+  const host = await listen(events)
+  let close
+  t.after(async () => {
+    close?.()
+    try { await host.close() } finally {
+      for (const [k, v] of previous) if (v === undefined) delete process.env[k]; else process.env[k] = v
+      await rm(data, { recursive: true, maxRetries: 3 })
+    }
+  })
+  const pdf = blankPdf()
+  async function upload() {
+    const form = new FormData()
+    form.set('file', new Blob([pdf], { type: 'application/pdf' }), 'Example.pdf')
+    const response = await host.read('files', { method: 'POST', headers: host.headers, body: form })
+    assert.equal(response.status, 201)
+    return response.json()
+  }
+  const { id } = await upload()
+  const provider = events.provider('read.paper.created')
+  const { libraryId, latest } = await provider.list(0)
+  const name = 'Test · ' + id.slice(0, 12) + '.md'
+  const vault = join(data, 'Note')
+  for (const dir of ['论文', '引用']) await mkdir(join(vault, dir), { recursive: true })
+  const a = join(vault, '论文', name), b = join(vault, '引用', name)
+  const note = '---\nread_id: "' + id + '"\n---\n'
+  await writeFile(a, note)
+  await writeFile(b, note)
+  await provider.update(libraryId, latest, { paperId: id, noteName: name, abstract: '小记中文摘要', citationCount: 9 })
+  close = watchPaperNotes(events, vault)
+  await events.provider('note.paper.presence')()
+  const meta = async () => (await host.read('items/' + id + '/metadata')).json()
+  async function check(expected) {
+    const until = Date.now() + 6000
+    let current
+    do {
+      current = await meta()
+      if (current.noteMissing === expected) break
+      await new Promise(resolve => setTimeout(resolve, 100))
+    } while (Date.now() < until)
+    assert.equal(current.noteMissing, expected)
+    const [listed] = await (await host.read('items')).json()
+    for (const key of ['noteState', 'noteMissing', 'noteAbstract', 'citationCount', 'abstract'])
+      assert.equal(current[key], listed[key])
+    return current
+  }
+  await rename(b, b + '.bak')
+  assert.equal((await check('citations')).citationCount, null)
+  await rename(a, a + '.bak')
+  assert.equal((await check('both')).abstract, null)
+  await rename(b + '.bak', b)
+  assert.equal((await check('summary')).citationCount, 9)
+  assert.ok((await (await host.read('auto-summary')).json()).noteRevision >= 3)
+  assert.equal(events.provider('read.paper.subscriber'), undefined)
+  const response = await host.read('items/' + id, {
+    method: 'PATCH', headers: { ...host.headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ deleted: true }),
+  })
+  assert.equal(response.status, 200)
+  const restored = await upload()
+  assert.equal(restored.id, id)
+  assert.equal(restored.noteMissing, 'summary')
+  assert.equal(restored.citationCount, 9)
+  close()
+  await writeFile(a, note.replace(id, 'f'.repeat(32)))
+  close = watchPaperNotes(events, vault)
+  await events.provider('note.paper.presence')()
+  assert.equal((await meta()).noteMissing, 'summary')
+  await writeFile(a, note)
+  const complete = await check(undefined)
+  assert.equal(complete.abstract, '小记中文摘要')
+  assert.equal(complete.citationCount, 9)
+  assert.equal((await provider.list(0)).latest, latest)
 })

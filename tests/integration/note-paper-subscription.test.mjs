@@ -21,35 +21,46 @@ const body = '<!-- YY:Read论文 -->\n\n## 摘要\n\n' + summary + '\n\n## 研�
 const topic = 'read.paper.created'
 const epoch = Date.UTC(2026, 11, 20)
 
+const sourceLine = number => 'The model improved accuracy in experiment ' + number + '.'
+
 function entry(number) {
   return '## ' + String(number).padStart(2, '0') + ' · 论点 ' + number +
     '\n\n定位：PDF 第 1 页，表 ' + number +
-    '\n\n### 可引用表述\n独立主张 ' + number +
-    '\n\n### 原文依据\n表格证据 ' + number + '\n\n### 适用范围\n仅限所测数据集。'
+    '\n\n### 英文原文\n> ' + sourceLine(number) +
+    '\n\n### 中文解读\n独立主张 ' + number + '\n\n### 适用范围\n仅限所测数据集。'
 }
 
 // Fake the native Agent's file writes, using only the paths and identity it
 // actually receives. The integration test below uses Note's real YAML parser.
 function outputFor(prompt, count = 3) {
   const target = JSON.parse(prompt.match(/^论文笔记：(.+)$/m)[1])
+  const id = prompt.match(/read_id: "([a-f0-9]{32})"/)[1]
+  const stem = basename(target, '.md')
+  const supplement = prompt.includes('只补充引用。')
+  const citationLink = '[[引用/' + stem + '|查看全部引用]]'
+  if (!supplement) assert.ok(prompt.includes(citationLink), '论文笔记应使用带目录的引用链接')
+  const main = { file: target, frontmatter: { type: '论文', read_id: id, title: '小记建议的标题', author: '作者甲', year: 2026 },
+    content: body + '\n\n## 可引用证据\n' + citationLink }
+  if (prompt.includes('只补充摘要。')) {
+    assert.equal(supplement, false)
+    assert.match(prompt, /已有引用笔记只作为链接目标，不读取、不修改、不重建/)
+    assert.doesNotMatch(prompt, /^引用笔记：|先写引用笔记|^### 英文原文/m)
+    return { id, main, supplement }
+  }
   const file = JSON.parse(prompt.match(/^引用笔记：(.+)$/m)[1])
   assert.equal(basename(file), basename(target))
   assert.equal(dirname(file), join(dirname(dirname(target)), '引用'))
   assert.doesNotMatch(prompt, /^首条引用路径：/m)
   assert.match(prompt, /不设数量上限/)
-  const id = prompt.match(/read_id: "([a-f0-9]{32})"/)[1]
-  const stem = basename(target, '.md')
-  const supplement = prompt.includes('只补充引用。')
+  assert.match(prompt, /^### 英文原文\n> 逐字摘录/m)
+  assert.match(prompt, /^### 中文解读/m)
+  assert.match(prompt, /禁止改写、翻译、回译/)
   const returnLink = '[[论文/' + stem + '|返回论文摘要]]'
-  const citationLink = '[[引用/' + stem + '|查看全部引用]]'
   assert.ok(prompt.includes(returnLink), '引用笔记应使用带目录的摘要链接')
-  if (!supplement) assert.ok(prompt.includes(citationLink), '论文笔记应使用带目录的引用链接')
   const citation = {
     file, frontmatter: { type: '引用', read_id: id, title: '原论文引用', source: '原论文', status: '待核实' },
     content: ['<!-- YY:Read引用 -->', returnLink, ...Array.from({ length: count }, (_, i) => entry(i + 1))].join('\n\n'),
   }
-  const main = { file: target, frontmatter: { type: '论文', read_id: id, title: '小记建议的标题', author: '作者甲', year: 2026 },
-    content: body + '\n\n## 可引用证据\n' + citationLink }
   return { id, main, citation, supplement }
 }
 
@@ -87,7 +98,16 @@ async function inboxFixture(t) {
   }
   events.provide(topic, {
     list: async after => ({ libraryId, latest: papers.length, events: papers.slice(after) }),
-    get: async (_, seq) => ({ ...papers[seq - 1], name: seq + '.pdf', pages: 1, path: join(data, seq + '.pdf') }),
+    get: async (_, seq) => {
+      if (state.trashed) throw Object.assign(Error('missing-paper'), { status: 404 })
+      return { ...papers[seq - 1], name: seq + '.pdf', pages: 1, path: join(data, seq + '.pdf') }
+    },
+    verifyQuotes: async (book, seq, { paperId, quotes }) => {
+      assert.equal(book, libraryId)
+      assert.equal(paperId, papers[seq - 1].paperId)
+      assert.ok(quotes.length)
+      return state.match ?? { verified: true }
+    },
     update: async (_, seq, result) => { state.updated.push(seq); state.results.push(result); return result },
     progress: async (book, seq, status) => {
       state.progress.push({ book, seq, ...status })
@@ -106,7 +126,7 @@ async function inboxFixture(t) {
     async turn(_, __, thread, prompt, job) {
       state.onTurn?.(prompt)
       thread.botId = state.botId
-      state.before?.()
+      await state.before?.()
       await job.beforeSubmit()
       const output = outputFor(prompt, state.count)
       state.outputs.push(output)
@@ -128,6 +148,19 @@ async function inboxFixture(t) {
   }
   return Object.assign(state, { subscription, settle, enable })
 }
+
+test('小记准备会话期间论文移入回收站则停发，恢复后可确认重试', async t => {
+  const f = await inboxFixture(t)
+  f.before = () => { f.trashed = true }
+  await f.enable()
+  f.upload(1)
+  await f.settle()
+  assert.deepEqual(f.sent, [])
+  f.trashed = false
+  f.before = undefined
+  await f.subscription.retry()
+  assert.equal(f.sent.length, 1)
+})
 
 test('小记派发前加载当前库的完整指南，缺失时不发送，修复后按新内容重试', async t => {
   const f = await inboxFixture(t)
@@ -320,6 +353,7 @@ test('同名论文优先用 Read 题名和各自的 ID，缺少题名时用 PDF 
   for (const [index, { main, citation }] of f.outputs.entries()) {
     assert.equal(basename(main.file), names[index])
     assert.equal(basename(citation.file), names[index])
+    assert.equal(f.results[index].noteName, names[index])
     assert.equal(citation.frontmatter.read_id, main.frontmatter.read_id)
   }
 })
@@ -336,11 +370,108 @@ test('手动补引用按 Read ID 匹配旧笔记，不覆盖已改写的内容�
   assert.equal(f.outputs[0].main.file, old)
   assert.equal(await readFile(old, 'utf8'), saved)
   assert.deepEqual(await readdir(join(f.data, '引用')), [basename(old)])
-  assert.deepEqual(f.results, [{ paperId, citationCount: 3 }])
+  assert.deepEqual(f.results, [{ paperId, citationCount: 3, noteName: basename(old) }])
   f.upload(2, { completed: true })
   await f.settle()
   assert.deepEqual(f.sent, [[1, 'bot-A']])
   assert.deepEqual(f.updated, [1])
+})
+
+async function summaryRepair(f, fields = {}) {
+  const paperId = '1'.repeat(32)
+  const name = '原题名 · ' + paperId.slice(0, 12) + '.md'
+  f.upload(1, { manual: true, botId: f.botId, paperId, summaryOnly: true, title: '新题名',
+    citationCount: 17, noteName: name, ...fields })
+  const file = join(f.data, '引用', name)
+  const evidence = { frontmatter: { type: '引用', read_id: paperId, title: '原题名 · 证据', source: '原题名', status: '已核实' },
+    content: '<!-- YY:Read引用 -->\n[[论文/' + basename(name, '.md') + ']]\n## 01 · 论点\n### 可引用表述\n手工核实的资料。' }
+  const original = JSON.stringify(evidence)
+  await writeFile(file, original, { flag: 'wx' })
+  // A summary repair must not impose today's quote format on old notes.
+  f.match = { verified: false, reason: 'mismatch' }
+  return { paperId, name, file, original, evidence, target: join(f.data, '论文', name) }
+}
+
+test('仅补摘要沿用原名和核对数量，保留旧格式引用及人工校订，丢失回执后只核对文件', async t => {
+  const f = await inboxFixture(t)
+  const { file, original, name, target, paperId } = await summaryRepair(f)
+  f.lostAck = true
+  await f.enable()
+  assert.equal(f.outputs[0].main.file, target)
+  assert.equal(f.outputs[0].citation, undefined)
+  await f.subscription.retry()
+  assert.deepEqual(f.updated, [])
+  const { main } = f.outputs[0]
+  await writeFile(target, JSON.stringify({ ...main, content: body }), { flag: 'wx' })
+  await f.subscription.retry()
+  assert.deepEqual(f.updated, [])
+  await writeFile(target, JSON.stringify(main))
+  await f.subscription.retry()
+  assert.equal(f.sent.length, 1)
+  assert.deepEqual(f.results, [{ paperId, noteName: name, citationCount: 17, abstract: summary,
+    title: '小记建议的标题', author: '作者甲', year: '2026' }])
+  assert.equal(await readFile(file, 'utf8'), original)
+})
+
+test('未指定原名时按 Read ID 找到唯一引用，摘要和引用均缺失时按原名重建两份', async t => {
+  const f = await inboxFixture(t)
+  const { name, file, original } = await summaryRepair(f, { noteName: undefined })
+  await f.enable()
+  assert.equal(await readFile(file, 'utf8'), original)
+  assert.deepEqual(await readdir(join(f.data, '论文')), [name])
+  assert.equal(f.results[0].noteName, name)
+  assert.equal(f.results[0].citationCount, 17)
+  f.match = undefined
+  const paperId = '2'.repeat(32)
+  const noteName = '旧题名 · ' + paperId.slice(0, 12) + '.md'
+  f.upload(2, { manual: true, botId: f.botId, paperId, title: '新题名', noteName })
+  await f.settle()
+  assert.deepEqual(f.updated, [1, 2])
+  assert.equal(f.results[1].noteName, noteName)
+  assert.equal(f.results[1].citationCount, 3)
+  for (const folder of ['论文', '引用']) assert.deepEqual((await readdir(join(f.data, folder))).sort(), [name, noteName].sort())
+})
+
+test('只补摘要前核对引用归属、标记、书目信息和原名，无法唯一确定时拒绝派单', async t => {
+  const f = await inboxFixture(t)
+  const { file, original, name } = await summaryRepair(f)
+  const duplicate = join(f.data, '引用', '另一份' + name)
+  await writeFile(duplicate, original, { flag: 'wx' })
+  await f.enable()
+  assert.equal(f.sent.length, 0)
+  await rm(duplicate)
+  for (const invalid of [
+    original.replace('1'.repeat(32), 'a'.repeat(32)),
+    original.replace('YY:Read引用', '其他'),
+    original.replace('"source":"原题名"', '"source":""'),
+  ]) {
+    await writeFile(file, invalid)
+    await f.subscription.retry()
+    assert.deepEqual(f.updated, [])
+    assert.equal(f.sent.length, 0)
+    assert.equal(await readFile(file, 'utf8'), invalid)
+  }
+  await writeFile(file, original)
+  await f.subscription.retry()
+  assert.deepEqual(f.updated, [1])
+})
+
+test('派单前摘要已恢复或原引用已删除时停止，不覆盖用户文件、不扩大补写范围', async t => {
+  const f = await inboxFixture(t)
+  const { file, target, original } = await summaryRepair(f)
+  f.before = () => writeFile(target, '手写资料', { flag: 'wx' })
+  await f.enable()
+  assert.equal(await readFile(target, 'utf8'), '手写资料')
+  assert.equal(await readFile(file, 'utf8'), original)
+  assert.equal(f.sent.length, 0)
+  await rm(target)
+  f.before = () => rm(file)
+  await f.subscription.retry()
+  await f.subscription.retry()
+  assert.deepEqual(await readdir(join(f.data, '论文')), [])
+  assert.deepEqual(await readdir(join(f.data, '引用')), [])
+  assert.deepEqual(f.updated, [])
+  assert.equal(f.sent.length, 0)
 })
 
 test('按实际证据数量跨越两位编号，保留无关文件，发现大编号断档时不重复派发', async t => {
@@ -407,6 +538,11 @@ test('不接受缺页、错配、重复、空小节或断链的引用，修复�
     ({ citation }) => { citation.content = citation.content.replace('PDF 第 1 页，表 2', 'PDF 第 2 页，表 2') },
     ({ citation }) => { citation.frontmatter.read_id = 'a'.repeat(32) },
     ({ citation }) => { citation.content = citation.content.replace('独立主张 2', '独立主张 1') },
+    ({ citation }) => { citation.content = citation.content.replace(sourceLine(2), sourceLine(1)) },
+    ({ citation }) => { citation.content = citation.content.replace(sourceLine(1), '根据表格转述了实验结果。') },
+    ({ citation }) => { citation.content = citation.content.replace(sourceLine(1), 'The model 提高准确率。') },
+    ({ citation }) => { citation.content = citation.content.replace('> The model', 'The model') },
+    ({ citation }) => { citation.content = citation.content.replace('### 英文原文', '### 可引用表述') },
     ({ citation }) => { citation.content = citation.content.replace('仅限所测数据集。', '') },
     ({ citation }) => { citation.content = citation.content.replace('[[论文/', '[[其他/') },
     ({ citation }) => { citation.content = citation.content.replace(entry(2), '') },
@@ -439,6 +575,25 @@ test('不接受缺页、错配、重复、空小节或断链的引用，修复�
   assert.deepEqual(f.updated, corrupt.map((_, i) => i + 1))
 })
 
+test('英文引文与 PDF 不符或文字层不可读时不回填，重新核对文件不重复调用模型', async t => {
+  const f = await inboxFixture(t)
+  f.match = { verified:false, page:1, reason:'mismatch' }
+  f.upload(1)
+  await f.enable()
+  assert.equal(f.subscription.current().state, 'blocked')
+  assert.match(f.subscription.current().hint, /PDF 第 1 页.*未匹配到连续的英文原文/)
+  assert.doesNotMatch(JSON.stringify(await f.store.read()), /improved accuracy|独立主张/)
+  f.match = { verified:false, page:1, reason:'unreadable' }
+  await f.subscription.retry()
+  assert.match(f.subscription.current().hint, /无法提取标注页的文字/)
+  assert.deepEqual(f.updated, [])
+  f.match = { verified:true }
+  await f.subscription.retry()
+  assert.deepEqual(f.updated, [1])
+  assert.equal(f.results[0].citationCount, 3)
+  assert.deepEqual(f.sent, [[1,'bot-A']])
+})
+
 test('只提炼出一条可靠证据也可完成。遇到无关的同名笔记停止且不调用模型', async t => {
   const f = await inboxFixture(t)
   f.count = 1
@@ -465,9 +620,24 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
     : (!existsSync(join(root, '.venv-note', executable)) ||
       !existsSync(join(root, 'backend/src/note/frontend/vendor/MANIFEST.json'))) && '请先运行 npm run setup:note',
 }, async t => {
-  const pdf = execFileSync(python, ['-E', '-s', '-B', '-c',
-    'import sys; from pypdf import PdfWriter; w=PdfWriter(); w.add_blank_page(612,792); ' +
-    'w.add_metadata({"/Title":"Original PDF title"}); w.write(sys.stdout.buffer)'])
+  const pdf = execFileSync(python, ['-E', '-s', '-B', '-c', `
+import sys, json, io
+from pypdf import PdfWriter
+from pypdf.generic import NameObject, DictionaryObject, DecodedStreamObject
+w = PdfWriter()
+page = w.add_blank_page(612, 792)
+font = DictionaryObject({NameObject('/Type'):NameObject('/Font'), NameObject('/Subtype'):NameObject('/Type1'),
+                         NameObject('/BaseFont'):NameObject('/Helvetica')})
+page['/Resources'][NameObject('/Font')] = DictionaryObject({NameObject('/F1'):font})
+stream = DecodedStreamObject()
+stream.set_data(b'\\n'.join(f'BT /F1 6 Tf 30 {775 - 7*i} Td ({line}) Tj ET'.encode()
+                            for i, line in enumerate(json.load(sys.stdin))))
+page[NameObject('/Contents')] = stream
+w.add_metadata({'/Title':'Original PDF title'})
+buffer = io.BytesIO()
+w.write(buffer)
+sys.stdout.buffer.write(buffer.getvalue())
+`], {input:JSON.stringify(Array.from({length:108}, (_, i) => sourceLine(i + 1)))})
   const temp = await mkdtemp(join(tmpdir(), 'yy-paper-subscription-'))
   const data = join(temp, 'Note')
   const env = { YY_NOTE_DATA: data, YY_NOTE_PORT: '0', YY_READ_DATA: join(temp, 'Read'), YY_READ_PORT: '0' }
@@ -546,6 +716,9 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
       const output = outputFor(prompt, prompt.includes('只补充引用。') ? 15 : seen.length ? 3 : 108)
       const { id, main: { file: target }, citation } = output
       const input = JSON.parse(prompt.match(/^输入：(.+)$/m)[1])
+      if (input.name === 'altered.pdf') {
+        citation.content = citation.content.replace(sourceLine(2), sourceLine(999))
+      }
       seen.push({ id, target, input, citation })
       await pause?.promise
       assert.equal(vault, data)
@@ -554,7 +727,7 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
       assert.equal(input.pages, 1)
       assert.deepEqual(await readFile(input.path), pdf)
       assert.deepEqual(thread, {})
-      assert.equal(dirname(citation.file), join(await realpath(data), '引用'))
+      if (citation) assert.equal(dirname(citation.file), join(await realpath(data), '引用'))
       await writeOutput(output, ({ frontmatter, content }) => '---\n' +
         Object.entries(frontmatter).map(([k, v]) => k + ': ' + JSON.stringify(v)).join('\n') + '\n---\n\n' + content)
       return '这段回复不能作为摘要。'
@@ -588,6 +761,7 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   const contents = await readFile(join(data, citationPath), 'utf8')
   assert.equal(contents.match(/^type: "引用"$/gm).length, 1)
   assert.equal(contents.match(/^## \d+ · /gm).length, 108)
+  assert.equal(contents.match(/^### 英文原文\n> The model improved accuracy in experiment \d+\.$/gm).length, 108)
   assert.equal(contents.match(/^定位：PDF 第 1 页，表 \d+$/gm).length, 108)
   assert.equal(contents.match(/\[\[论文\//g).length, 1)
   assert.equal((await readFile(join(data, path), 'utf8')).match(/\[\[引用\//g).length, 1)
@@ -773,4 +947,56 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   await auto(true)
   await settled()
   assert.equal(seen.length, calls + 1)
+
+  const altered = await upload('altered.pdf')
+  await t.waitFor(() => assert.equal(seen.at(-1).id, altered.id), { timeout:15000 })
+  await settled()
+  assert.equal(subscription.current().state, 'blocked')
+  assert.match(subscription.current().hint, /PDF 第 1 页.*未匹配到连续的英文原文/)
+  assert.equal((await metadata(altered.id)).citationCount, null)
+  const edited = seen.at(-1).citation.file
+  const invalid = await readFile(edited, 'utf8')
+  assert.ok(invalid.includes(sourceLine(999)))
+  await writeFile(edited, invalid.replace(sourceLine(999), sourceLine(2)))
+  await subscription.retry()
+  assert.equal(subscription.current().state, 'idle', subscription.current().hint)
+  assert.equal((await metadata(altered.id)).citationCount, 3)
+  assert.equal(seen.filter(({id}) => id === altered.id).length, 1)
+
+  // Mirror the presence scanner for the isolated workers. Even with automatic
+  // backfill enabled, deletion alone never consents to another paid turn.
+  const removeNotes = async (missing, expectedCalls) => {
+    const row = (await provider.listLinks()).papers.find(item => item.paperId === first.id)
+    assert.equal(row.noteName, name)
+    const summary = missing === 'citations', citation = missing === 'summary'
+    if (!summary) await rm(join(data, path))
+    if (!citation) await rm(join(data, citationPath))
+    await provider.syncLinks(libraryId, [{ ...row, summary, citation }])
+    await auto(true)
+    await settled()
+    assert.equal((await metadata(first.id)).noteMissing, missing)
+    assert.equal(seen.filter(({ id }) => id === first.id).length, expectedCalls)
+  }
+  const repair = async (payload, count, calls) => {
+    assert.equal((await summarize(first.id, 200, { confirm: true, ...payload })).noteState, 'waiting')
+    await settled()
+    assert.equal(subscription.current().state, 'idle', subscription.current().hint)
+    const result = await metadata(first.id)
+    assert.equal(result.noteMissing, undefined)
+    assert.equal(result.abstract, summary)
+    assert.equal(result.citationCount, count)
+    assert.equal(seen.filter(({ id }) => id === first.id).length, calls)
+    assert.deepEqual(await backlinks(path), [citationPath])
+    assert.deepEqual(await backlinks(citationPath), [path])
+  }
+  await removeNotes('summary', 1)
+  await summarize(first.id, 409)
+  await repair({ summaryOnly: true }, 108, 2)
+  assert.equal(await readFile(join(data, citationPath), 'utf8'), contents)
+  const repaired = await readFile(join(data, path), 'utf8')
+  await removeNotes('citations', 2)
+  await repair({ includeCitations: true }, 15, 3)
+  assert.equal(await readFile(join(data, path), 'utf8'), repaired)
+  await removeNotes('both', 3)
+  await repair({}, 3, 4)
 })

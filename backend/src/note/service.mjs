@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { createPythonService, launchPythonWorker } from '../python-proxy.mjs'
 import { notePath, skillPaths } from '../skill-paths.mjs'
 import { diagnose, traceHeaders } from '../yy/diagnostics.mjs'
+import { watchPaperNotes } from './paper-presence.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const portable = join(root, 'runtime', 'yy-note')
@@ -79,6 +80,7 @@ export function createNoteService(events) {
     busy: () => !!(agent?.busy() || automation?.busy()),
     async started(current) {
       const getPort = async () => (await current.ready).port
+      const stopWatching = watchPaperNotes(events, data)
       let session
       try {
         const { createNoteAutomations } = await import('./automations.mjs')
@@ -88,10 +90,11 @@ export function createNoteService(events) {
       } catch (error) {
         diagnose('note', 'automation.start.error', { error }, 'error')
         // A damaged automation journal must not make the editor unavailable.
-        return
+        return stopWatching
       }
       automation = session
       return () => {
+        stopWatching()
         if (automation === session) automation = undefined
         void session.close()
       }

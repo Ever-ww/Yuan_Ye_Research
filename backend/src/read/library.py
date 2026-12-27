@@ -1,9 +1,11 @@
 """SQLite stores logical paths. Only generated IDs are used for files on disk."""
 
 import json
+import os
 import re
 import shutil
 import sqlite3
+import stat
 import unicodedata
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
@@ -69,6 +71,14 @@ CREATE TABLE IF NOT EXISTS paper_processing (
     manual_bot TEXT,
     {CITATION_COLUMN}
 );
+CREATE TABLE IF NOT EXISTS paper_note_links (
+    paper_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    name TEXT,
+    has_summary INTEGER NOT NULL DEFAULT 1 CHECK (has_summary IN (0,1)),
+    has_citation INTEGER NOT NULL DEFAULT 1 CHECK (has_citation IN (0,1)),
+    generated_abstract INTEGER NOT NULL DEFAULT 0 CHECK (generated_abstract IN (0,1)),
+    summary_only INTEGER NOT NULL DEFAULT 0 CHECK (summary_only IN (0,1))
+);
 CREATE TABLE IF NOT EXISTS paper_chats (
     paper_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     destination TEXT NOT NULL,
@@ -123,6 +133,37 @@ WITH RECURSIVE tree(id) AS (
     SELECT items.id FROM items JOIN tree ON items.parentId=tree.id
 )
 """
+
+# A deleted Note file still has a link row. Reimport must respect that choice.
+RESTORABLE_PAPERS = """
+SELECT i.id FROM items i
+WHERE i.kind='pdf' AND i.trashId IS NOT NULL AND i.nameKey=?
+  AND (EXISTS (SELECT 1 FROM paper_processing WHERE paper_id=i.id AND note_state='done')
+       OR EXISTS (SELECT 1 FROM paper_note_links WHERE paper_id=i.id))
+"""
+
+
+def _file_identity(info: os.stat_result) -> tuple[int, ...] | None:
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _stored_identity(path: Path) -> tuple[int, ...] | None:
+    try:
+        if path.resolve(strict=True) == path:
+            return _file_identity(path.lstat())
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
+def _same_content(stored: BinaryIO, incoming: BinaryIO) -> bool:
+    incoming.seek(0)
+    while block := stored.read(256 * 1024):
+        if block != incoming.read(len(block)):
+            return False
+    return not incoming.read(1)
 
 
 def _migrate_citation_count(db: sqlite3.Connection):
@@ -285,12 +326,54 @@ class Library:
             if result.rowcount != 1:
                 raise HTTPException(409, "论文已关联其他聊天，请检查 Orca 中的对应会话。")
 
+    def _restore_import(self, root: Path, name: str, parent_id: str | None, upload: UploadFile) -> dict | None:
+        key = name.casefold()
+        with self.connect() as db:
+            candidates = db.execute(
+                RESTORABLE_PAPERS + " ORDER BY i.parentId IS ? DESC, i.modified DESC, i.rowid DESC",
+                (key, parent_id),
+            ).fetchall()
+
+        # Compare complete files without holding a SQLite lock. The filename,
+        # size and first-page metadata are insufficient to identify a revision.
+        for (uid,) in candidates:
+            if not re.fullmatch(r"[a-f0-9]{32}", uid):
+                continue
+            path = root / f"{uid}.pdf"
+            identity = _stored_identity(path)
+            if identity is None:
+                continue
+            with path.open("rb") as stored:
+                info = os.fstat(stored.fileno())
+                if _file_identity(info) != identity or (upload.size is not None and info.st_size != upload.size):
+                    continue
+                if not _same_content(stored, upload.file):
+                    continue
+            with self.connect(write=True) as db:
+                check_parent(db, parent_id)
+                # A parent folder may still be in the trash. Only move this PDF,
+                # retaining its ID, annotations, processing state and event history.
+                if _stored_identity(path) != identity or not db.execute(
+                    f"""UPDATE items SET parentId=?, name=?, trashId=NULL
+                        WHERE id=? AND id IN ({RESTORABLE_PAPERS})""",
+                    (parent_id, name, uid, key),
+                ).rowcount:
+                    raise HTTPException(409, "回收站中的文献已变化，请重新导入。")
+                return get(db, uid)
+        return None
+
     def create(self, name: str, parent_id: str | None, upload: UploadFile | None = None) -> dict:
+        return self.create_with_status(name, parent_id, upload)[0]
+
+    def create_with_status(self, name: str, parent_id: str | None,
+                           upload: UploadFile | None = None) -> tuple[dict, bool]:
+        """Return the item and whether it was restored instead of newly created."""
         uid = uuid4().hex
         kind = "pdf" if upload else "folder"
         name = clean_name(name)
         fields = {}
         size = 0
+        root = self.files
         if upload:
             if not name.lower().endswith(".pdf"):
                 raise HTTPException(422, "目前只支持上传 .pdf 文件。")
@@ -300,8 +383,14 @@ class Library:
             with span("read", "paper.parse", sizeBytes=size) as metrics:
                 fields = metadata(upload.file)
                 metrics["pages"] = fields["pages"]
+            root = self.files.parent.resolve(strict=True) / self.files.name
+            if root.resolve(strict=True) != root:
+                raise HTTPException(409, "文献文件路径已变化，请检查文献库目录。")
+            restored = self._restore_import(root, name, parent_id, upload)
+            if restored:
+                return restored, True
 
-        target = self.files / f"{uid}.pdf"
+        target = root / f"{uid}.pdf"
         created = False
         try:
             with span("read", "library.create", hasPdf=bool(upload)), self.connect(write=True) as db:
@@ -323,7 +412,7 @@ class Library:
                     # Only a new upload emits an import event. Older papers may
                     # be submitted separately by manual request or opt-in backfill.
                     db.execute("INSERT INTO paper_outbox(paper_id, created) VALUES (?, ?)", (uid, timestamp))
-                return get(db, uid)
+                return get(db, uid), False
         except Exception:
             if created:
                 target.unlink(missing_ok=True)
