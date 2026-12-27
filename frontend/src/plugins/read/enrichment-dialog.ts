@@ -1,29 +1,36 @@
 import { api, type Item } from './api'
+import { isPluginEnabled } from '../contract'
 import './enrichment-dialog.css'
 
 type NoteTask = 'summary' | 'citations'
 
+export function needsCompletion(item: Item) {
+  return item.kind === 'pdf' && !item.deleted && !(item.noteState === 'done' && item.citationCount != null)
+}
+
 export function noteTask(item: Item): NoteTask | undefined {
-  if (item.deleted || item.kind !== 'pdf' || item.citationCount != null) return
+  if (!needsCompletion(item)) return
   if (item.noteState === 'done') return 'citations'
   if (!item.noteState) return 'summary'
 }
 
 export function enrichmentDialog(
-  root: HTMLElement, signal: AbortSignal,
+  root: HTMLElement, signal: AbortSignal, get: (id: string) => Item | undefined,
   run: (items: Item[], options: { ratings: boolean; tasks: ReadonlyMap<string, NoteTask> }, stop: AbortSignal,
     progress: (text: string) => void) => Promise<string>,
 ) {
-  return (candidates: Item[], single = false) => {
+  let sync: (() => void) | undefined
+  function open(candidates: Item[], single = false) {
     if (signal.aborted || root.querySelector('.rl-enrichment[open]')) return
-    const papers = single ? candidates.slice(0, 1) : candidates
+    let papers = single ? candidates.slice(0, 1) : candidates
+    if (!papers.length) return
     const dialog = document.createElement('dialog')
     dialog.className = 'rl-dialog rl-enrichment'
     dialog.setAttribute('aria-label', '补全论文信息')
     dialog.innerHTML = `
       <h2>补全论文信息</h2>
       <section>
-        <p>Read 在本机解析 PDF，补全摘要、年份和发表来源，保留已有信息。</p>
+        <p>Read 在本机解析 PDF，保留已有信息。摘要和引用齐全的论文会自动跳过。</p>
         <div class="rl-enrichment-files">
           <header><label><input type="checkbox" name="all">全选</label><span aria-live="polite"></span></header>
           <div class="rl-enrichment-list"></div>
@@ -35,11 +42,12 @@ export function enrichmentDialog(
         <div>
           <label><input type="checkbox" name="note" disabled aria-describedby="rl-enrichment-note">请小记整理论文</label>
           <p id="rl-enrichment-note" aria-live="polite">正在检查小记订阅…</p>
+          <button type="button" class="rl-recheck" hidden>重新检测小记</button>
         </div>
       </section>
       <p role="status"></p>
       <footer>
-        <small hidden>停止后续不会撤销已提交的任务。</small>
+        <small aria-live="polite" hidden></small>
         <button type="button">取消</button>
         <button type="button" class="rl-primary">开始补全</button>
       </footer>`
@@ -50,7 +58,8 @@ export function enrichmentDialog(
     const [all, ratings, note] = choices.querySelectorAll('input')
     const status = dialog.querySelector<HTMLElement>('[role="status"]')!
     const hint = dialog.querySelector('small')!
-    const [cancel, start] = dialog.querySelectorAll('button')
+    const [cancel, start] = dialog.querySelectorAll<HTMLButtonElement>('footer button')
+    const retry = choices.querySelector<HTMLButtonElement>('.rl-recheck')!
     const rating = papers[0]?.rating
     ratings.disabled = !rating?.configured
     ratings.checked = !!rating?.configured && rating.automatic
@@ -58,13 +67,21 @@ export function enrichmentDialog(
 
     const stop = new AbortController()
     const noteHelp = choices.querySelector('#rl-enrichment-note')!
-    const checks: HTMLInputElement[] = []
-    const selectedPapers = () => single ? papers : papers.filter((_, i) => checks[i].checked)
-    let ready = false
-    let unavailable = '正在检查小记订阅…'
+    const checks = new Map<string, HTMLInputElement>()
+    const selectedPapers = () => single ? papers : papers.filter(paper => checks.get(paper.id)?.checked)
+    // The final click confirms the displayed batch. Selection changes never
+    // override an explicit opt-out, even across deselect-all and status polls.
+    let useNote = !single
+    let ready = false, checking = false, unavailable = ''
     let tasks = new Map<string, NoteTask>()
-    function updateNote() {
+    function updateCount() {
+      if (choices.hidden) return
       const selected = selectedPapers()
+      const total = selected.length
+      count.textContent = `已选 ${total} / ${papers.length} 篇`
+      all.checked = total === papers.length
+      all.indeterminate = total > 0 && !all.checked
+      const complete = selected.filter(item => !needsCompletion(item)).length
       let citations = 0
       const next = new Map<string, NoteTask>()
       for (const paper of selected) {
@@ -72,31 +89,49 @@ export function enrichmentDialog(
         if (!task) continue
         if (task === 'citations') citations++
         next.set(paper.id, task)
-        // Adding a billable task requires a fresh opt-in. Narrowing the list does not.
-        if (tasks.get(paper.id) !== task) note.checked = false
       }
       tasks = next
-      note.disabled = !ready || !tasks.size
-      if (note.disabled) note.checked = false
+      note.disabled = !total || (single && tasks.size > 0 && !ready)
+      note.checked = useNote
+      ratings.disabled = !rating?.configured || complete === total
+      retry.hidden = !tasks.size || !unavailable || checking
+      start.disabled = !total || (tasks.size > 0 && note.checked && !ready)
+      hint.hidden = !tasks.size || !note.checked || !ready
+      hint.textContent = '交给小记 ' + tasks.size + ' 篇，可能产生费用'
       if (!selected.length) noteHelp.textContent = '请先选择论文。'
-      else if (!tasks.size) noteHelp.textContent = selected.every(item => item.citationCount)
-        ? '所选论文已有引用，可在 Note 的「引用」目录查看，无需重复提交。'
-        : '小记已收到这些论文，无需重复提交。'
+      else if (complete === total) noteHelp.textContent = '摘要和引用已齐全，本次将跳过全部所选论文。'
+      else if (!tasks.size) noteHelp.textContent = selected.some(item => item.noteState === 'blocked')
+        ? '有任务需要核对，请在 Note 的「小记自动化」中查看。' : '小记已收到这些论文，无需重复提交。'
+      else if (!note.checked && !single) noteHelp.textContent = '本次不提交给小记，不生成中文摘要和引用。'
       else if (ready) {
         const summary = tasks.size - citations
         const actions = [
           summary ? '为 ' + summary + ' 篇论文生成中文摘要、论文笔记和引用' : '',
           citations ? '为 ' + citations + ' 篇已整理的论文补充引用' : '',
         ].filter(Boolean)
-        noteHelp.textContent = '小记将' + actions.join('，') + '。每篇论文的引用汇总在 Note「引用」下的一份笔记中，可点回论文摘要。' +
+        noteHelp.textContent = (note.checked ? '小记将' : '勾选后，小记将') + actions.join('，') + '。每篇论文的引用汇总在 Note「引用」下的一份笔记中，可点回论文摘要。' +
           (tasks.size < selected.length ? '其余论文不会重复提交。' : '') +
           '论文内容将发送给小记使用的模型，可能产生费用。'
       } else noteHelp.textContent = unavailable
+        ? unavailable + (note.checked ? ' 取消勾选可仅处理文献信息。' : '')
+        : '正在检查小记订阅…'
     }
-    if (single || !papers.length) {
-      files.textContent = papers[0]?.name ?? '没有可补全的 PDF。'
-      start.disabled = !papers.length
-      updateNote()
+    note.onchange = () => {
+      useNote = note.checked
+      updateCount()
+      if (useNote && !ready && !unavailable) void detect(true)
+    }
+    function showState(paper: Item) {
+      const check = checks.get(paper.id)!
+      const badge = check.nextElementSibling!
+      const text = !needsCompletion(paper) ? '已齐全 · ' + paper.citationCount + ' 条引用' :
+        paper.noteState === 'done' ? '可补引用' : paper.noteState === 'blocked' ? '待核对' :
+        paper.noteState === 'waiting' ? '已排队' : paper.noteState === 'running' ? '整理中' : ''
+      badge.textContent = text
+      check.setAttribute('aria-description', text)
+    }
+    if (single) {
+      files.textContent = papers[0].name
     } else {
       for (const paper of papers) {
         const row = document.createElement('label')
@@ -105,51 +140,81 @@ export function enrichmentDialog(
         check.name = 'paper'
         check.value = paper.id
         check.checked = true
-        row.append(check, paper.name)
-        if (paper.noteState === 'done') {
-          const state = document.createElement('span')
-          state.textContent = paper.citationCount == null ? '可补引用' : paper.citationCount + ' 条引用'
-          state.setAttribute('aria-hidden', 'true')
-          check.setAttribute('aria-description', state.textContent)
-          row.append(state)
-        }
+        const state = document.createElement('span')
+        state.setAttribute('aria-hidden', 'true')
+        row.append(check, paper.name, state)
         list.append(row)
-        checks.push(check)
-      }
-      function updateCount() {
-        const total = checks.filter(check => check.checked).length
-        count.textContent = `已选 ${total} / ${papers.length} 篇`
-        all.checked = total === papers.length
-        all.indeterminate = total > 0 && !all.checked
-        start.disabled = !total
-        updateNote()
+        checks.set(paper.id, check)
+        showState(paper)
       }
       all.onchange = () => {
-        for (const check of checks) check.checked = all.checked
+        for (const check of checks.values()) check.checked = all.checked
         updateCount()
       }
       list.onchange = updateCount
+    }
+    updateCount()
+    // Keep completed rows and selections stable as the automatic queue runs.
+    sync = () => {
+      if (choices.hidden) return
+      const remaining: Item[] = []
+      for (const {id} of papers) {
+        const item = get(id)
+        if (item && item.kind === 'pdf' && !item.deleted) {
+          remaining.push(item)
+          if (!single) showState(item)
+        } else {
+          checks.get(id)?.parentElement?.remove()
+          checks.delete(id)
+        }
+      }
+      papers = remaining
       updateCount()
+      if (tasks.size && !ready && !checking && !unavailable) void detect()
+      if (!papers.length) {
+        choices.hidden = start.hidden = true
+        status.textContent = '当前没有待补全的论文。'
+        cancel.textContent = '关闭'
+      }
     }
 
-    if (tasks.size) {
-      void api.paperSubscription(stop.signal).then(({available}) => {
-        if (stop.signal.aborted) return
+    async function detect(activate = !single) {
+      if (checking || !tasks.size) return
+      checking = true
+      unavailable = ''
+      updateCount()
+      try {
+        if (!isPluginEnabled('note')) throw Error('请先在插件管理中启用 Note。')
+        const probe = AbortSignal.any([stop.signal, AbortSignal.timeout(30000)])
+        let { available } = await api.paperSubscription(probe)
+        // The subscription registry can be empty until Note starts. Ask it
+        // to check the existing bot; never enable a disabled subscription here.
+        if (!available && activate && (single || useNote) && tasks.size && !choices.hidden) {
+          const status = await api.checkNote(probe)
+          if (status.bot === 'missing') throw Error('请先在 Note 设置中创建小记。')
+          if (status.bot === 'conflict') throw Error('请在 Orca 中核对同名的小记。')
+          if (status.bot !== 'ready') throw Error('请在 Agent 启动 Orca 后台，确认小记可用，再重新检测。')
+          if (!status.papers) throw Error('请在「小记自动化」中开启「Read 新论文摘要」。')
+          available = (await api.paperSubscription(probe)).available
+        }
         ready = available
-        unavailable = '请启动 Note，确认小记可用，并在「小记自动化」中开启「Read 新论文摘要」。'
-        updateNote()
-      }).catch(error => {
-        if (stop.signal.aborted) return
-        unavailable = (error as Error).message
-        updateNote()
-      })
+        if (!ready) unavailable = '请启动 Note，确认小记可用，并在「小记自动化」中开启「Read 新论文摘要」。'
+      } catch (error) {
+        unavailable = (error as Error).name === 'TimeoutError' ? '检测小记超时，请重新检测。' : (error as Error).message
+      } finally {
+        checking = false
+        if (!stop.signal.aborted) updateCount()
+      }
     }
+    retry.onclick = () => void detect(true)
+    void detect()
     function abort() {
       stop.abort()
       dialog.close()
     }
     signal.addEventListener('abort', abort, { once: true })
     dialog.onclose = () => {
+      sync = undefined
       stop.abort()
       dialog.remove()
       signal.removeEventListener('abort', abort)
@@ -159,6 +224,7 @@ export function enrichmentDialog(
       const selected = selectedPapers()
       if (!selected.length || start.disabled) return
       start.disabled = start.hidden = choices.hidden = true
+      hint.textContent = '停止后续不会撤销已提交的任务。'
       hint.hidden = false
       status.textContent = `正在补全 ${selected.length} 篇论文…`
       dialog.oncancel = event => event.preventDefault()
@@ -191,4 +257,5 @@ export function enrichmentDialog(
     root.append(dialog)
     dialog.showModal()
   }
+  return { open, sync: () => sync?.() }
 }

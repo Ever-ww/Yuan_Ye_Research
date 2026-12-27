@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS paper_outbox (
 );
 CREATE TABLE IF NOT EXISTS paper_backfill (
     singleton INTEGER PRIMARY KEY CHECK (singleton=1),
-    bot_id TEXT NOT NULL
+    bot_id TEXT NOT NULL,
+    include_citations INTEGER NOT NULL DEFAULT 0 CHECK (include_citations IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS paper_processing (
     paper_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
@@ -227,6 +228,11 @@ class Library:
             if not any(row["name"] == "chat_session_id" for row in db.execute("PRAGMA table_info(paper_chats)")):
                 db.execute("ALTER TABLE paper_chats ADD COLUMN chat_session_id TEXT")
             _migrate_citation_count(db)
+            # Existing opt-ins covered unprocessed PDFs only. Keep that scope
+            # until the user confirms another model pass for missing citations.
+            if not any(row["name"] == "include_citations" for row in db.execute("PRAGMA table_info(paper_backfill)")):
+                db.execute("ALTER TABLE paper_backfill ADD COLUMN include_citations INTEGER NOT NULL DEFAULT 0 "
+                           "CHECK (include_citations IN (0, 1))")
             if not any(row["name"] == "citations_only" for row in db.execute("PRAGMA table_info(paper_outbox)")):
                 db.execute("ALTER TABLE paper_outbox ADD COLUMN citations_only INTEGER NOT NULL DEFAULT 0 "
                            "CHECK (citations_only IN (0, 1))")

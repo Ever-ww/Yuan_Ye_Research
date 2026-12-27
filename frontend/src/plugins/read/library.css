@@ -170,7 +170,7 @@
 .rl-auto-summary[aria-checked=true] .plugin-toggle::before { background: var(--switch-on); }
 .rl-auto-summary[aria-checked=true] .switch-thumb { transform: translateX(14px); }
 .rl-auto-prompt[open] { display: grid; gap: 12px; width: min(420px, 92vw); }
-.rl-auto-prompt p { color: var(--secondary); }
+.rl-auto-prompt p { color: var(--secondary); white-space: pre-line; }
 .rl-auto-prompt footer { display: flex; justify-content: end; gap: 8px; flex-wrap: wrap; }
 .rl-auto-prompt footer button { padding-inline: 12px; }
 .rl-empty { display: flex; flex: 1; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: var(--secondary); text-align: center; padding: 10px; overflow: auto; }

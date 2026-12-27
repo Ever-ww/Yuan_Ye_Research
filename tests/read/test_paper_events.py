@@ -242,7 +242,6 @@ class PaperEvents(unittest.IsolatedAsyncioTestCase):
                          ("done", "Original abstract.", "已有中文摘要"))
         first = "/_yy/papers/" + old["libraryId"] + "/1"
         self.assertTrue((await client.get(first, headers=self.auth)).json()["completed"])
-        await post("/_yy/papers/backfill", {"enabled": True, "botId": "bot"})
         pull = "/_yy/papers/backfill/next"
         await post(pull, explicit, 422)
         self.assertEqual(await post(pull, {**subscriber, "since": 2**53 - 1}), {"queued": False})
@@ -282,6 +281,54 @@ class PaperEvents(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.get(url)).json(), {**original, "citationCount": 1})
         self.assertEqual(await post(submit, explicit), {"noteState": "done", "citationCount": 1})
         self.assertEqual(await journal(), current)
+
+    async def test_auto_citations_requires_consent_handles_manual_summary_and_deduplicates(self):
+        uid = (await self.upload())["id"]
+        with closing(sqlite3.connect(self.root / "library.sqlite3")) as db, db:
+            db.execute("ALTER TABLE paper_backfill DROP COLUMN include_citations")
+            db.execute("INSERT INTO paper_backfill(singleton, bot_id) VALUES(1, 'bot')")
+            db.execute("UPDATE items SET abstract='Original abstract.' WHERE id=?", (uid,))
+            db.execute("""UPDATE paper_processing SET note_state='done', note_abstract='已有中文摘要',
+                          manual_bot='previous' WHERE paper_id=?""", (uid,))
+        client = self.start()
+        url = "/_yy/papers/backfill"
+        subscriber = {"botId": "bot", "since": None}
+        on = {"enabled": True, "botId": "bot"}
+
+        async def post(path, body):
+            response = await client.post(path, headers=self.auth, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        async def pull(**changes):
+            return (await post(url + "/next", {**subscriber, **changes}))["queued"]
+
+        async def metadata():
+            return (await client.get("/api/read/items/" + uid + "/metadata")).json()
+
+        before = await metadata()
+        self.assertEqual((await client.get(url, headers=self.auth)).json(), {**on, "needsCitationConsent": True})
+        self.assertFalse(await pull())
+        await post(url, on)
+        client = self.start()
+        self.assertEqual((await client.get(url, headers=self.auth)).json(), on)
+        self.assertFalse(await pull(botId="other"))
+        self.assertEqual(sorted(await asyncio.gather(pull(), pull())), [False, True])
+        self.assertEqual(await metadata(), {**before, "noteState": "waiting"})
+        manual = "/_yy/papers/request/" + uid
+        self.assertEqual(await post(manual, {**subscriber, "includeCitations": True}), {"noteState": "waiting"})
+        page = (await client.get("/_yy/papers", headers=self.auth)).json()
+        event, = page["events"]
+        self.assertEqual((event["seq"], event["botId"], event["paperId"]), (2, "bot", uid))
+        source = "/_yy/papers/" + page["libraryId"] + "/2"
+        self.assertTrue((await client.get(source, headers=self.auth)).json()["citationsOnly"])
+        for state in ("running", "blocked"):
+            await post(source + "/progress", {"paperId": uid, "state": state})
+            self.assertFalse(await pull())
+        await post(source, {"paperId": uid, "citationCount": 8, "abstract": "不能覆盖原摘要"})
+        self.assertEqual(await metadata(), {**before, "citationCount": 8})
+        self.assertFalse(await pull())
+        self.assertEqual((await client.get("/_yy/papers", headers=self.auth)).json(), page)
 
     async def test_manual_event_for_pre_subscription_upload_and_terminal_state(self):
         doc = await self.upload()
@@ -369,6 +416,7 @@ class PaperEvents(unittest.IsolatedAsyncioTestCase):
             db.execute("UPDATE paper_processing SET manual_bot='prior' WHERE paper_id=?", (ids["manual"],))
             for state in ("waiting", "running", "blocked", "done"):
                 db.execute("UPDATE paper_processing SET note_state=? WHERE paper_id=?", (state, ids[state]))
+            db.execute("UPDATE paper_processing SET citation_count=8 WHERE paper_id=?", (ids["done"],))
         db.close()
         url = "/_yy/papers/backfill"
         await client.post(url, headers=self.auth, json={"enabled": True, "botId": "my-bot"})

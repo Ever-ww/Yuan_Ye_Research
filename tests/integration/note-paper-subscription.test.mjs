@@ -686,7 +686,7 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   const auto = (enabled, expected = 200, extra = {}) =>
     api(origin + '/api/read/auto-summary', enabled === undefined ? undefined : {
       method: 'POST', headers: { ...headers, 'content-type':'application/json' },
-      body: JSON.stringify({enabled, confirm:true, ...extra}),
+      body: JSON.stringify({enabled, confirm:true, ...(enabled && {includeCitations:true}), ...extra}),
     }, expected)
   assert.equal((await auto()).enabled, false)
   await auto(true, 409)
@@ -697,6 +697,8 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   await settled()
   await auto(true, 422, {confirm:false})
   await auto(true, 422, {botId:'other'})
+  await auto(true, 422, {includeCitations:undefined})
+  await auto(true, 422, {includeCitations:false})
   assert.equal(seen.length, 4)
   pause = Promise.withResolvers()
   try {
@@ -746,8 +748,16 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   subscription.enable(true, undefined, 'test')
   await settled()
   assert.equal(seen.length, calls)
-  assert.equal((await summarize(prior.id, 200, { confirm: true, includeCitations: true })).noteState, 'waiting')
-  await t.waitFor(() => assert.equal(seen.length, calls + 1), { timeout: 15000 })
+  // An enabled subscription has already consumed this import. Enabling
+  // backfill alone must find it, with no second turn on a concurrent manual click.
+  pause = Promise.withResolvers()
+  try {
+    await auto(true)
+    await t.waitFor(() => assert.equal(seen.length, calls + 1), { timeout: 15000 })
+    assert.equal((await auto()).activePaper, prior.id)
+    assert.equal((await summarize(prior.id, 200, { confirm: true, includeCitations: true })).noteState, 'running')
+    await auto(true)
+  } finally { pause.resolve() }
   await settled()
   assert.equal(subscription.current().state, 'idle', subscription.current().hint)
   assert.equal(await readFile(join(data, priorPath), 'utf8'), previousNote)
@@ -759,6 +769,8 @@ test('Read 的提交事件唤醒小记，真实 Note 索引和 Read 元数据同
   const filenames = seen.map(call => basename(call.target)).sort()
   for (const folder of ['论文', '引用']) assert.deepEqual((await readdir(join(data, folder))).sort(), filenames)
   assert.equal((await summarize(prior.id, 200, { confirm: true, includeCitations: true })).citationCount, 15)
+  await auto(false)
+  await auto(true)
   await settled()
   assert.equal(seen.length, calls + 1)
 })

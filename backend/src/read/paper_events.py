@@ -56,9 +56,8 @@ def _progress(db, uid, state, citation_count=None):
                   WHERE paper_processing.note_state IS NOT 'done'""", (uid, state, citation_count))
 
 
-def _backfill_bot(db: sqlite3.Connection) -> str | None:
-    row = db.execute("SELECT bot_id FROM paper_backfill WHERE singleton=1").fetchone()
-    return row["bot_id"] if row else None
+def _backfill_setting(db: sqlite3.Connection) -> sqlite3.Row | None:
+    return db.execute("SELECT bot_id, include_citations FROM paper_backfill WHERE singleton=1").fetchone()
 
 
 def _historical(created: str | None, since: int | None) -> bool:
@@ -121,8 +120,9 @@ def paper_routes(library: Library) -> APIRouter:
     @router.get("/_yy/papers/backfill")
     def backfill_status():
         with library.connect() as db:
-            bot = _backfill_bot(db)
-            return {"enabled": bot is not None, "botId": bot}
+            setting = _backfill_setting(db)
+            return {"enabled": setting is not None, "botId": setting["bot_id"] if setting else None,
+                    **({"needsCitationConsent": True} if setting and not setting["include_citations"] else {})}
 
     @router.post("/_yy/papers/backfill")
     def set_backfill(body: BackfillSetting):
@@ -130,8 +130,9 @@ def paper_routes(library: Library) -> APIRouter:
             if body.enabled:
                 if not body.botId:
                     raise HTTPException(422, "请先创建并连接小记。")
-                db.execute("""INSERT INTO paper_backfill(singleton, bot_id) VALUES (1, ?)
-                              ON CONFLICT(singleton) DO UPDATE SET bot_id=excluded.bot_id""", (body.botId,))
+                db.execute("""INSERT INTO paper_backfill(singleton, bot_id, include_citations) VALUES (1, ?, 1)
+                              ON CONFLICT(singleton) DO UPDATE SET bot_id=excluded.bot_id, include_citations=1""",
+                           (body.botId,))
             else:
                 db.execute("DELETE FROM paper_backfill WHERE singleton=1")
             return {"enabled": body.enabled, "botId": body.botId if body.enabled else None}
@@ -141,24 +142,29 @@ def paper_routes(library: Library) -> APIRouter:
         # Check consent under the same lock as selection and dispatch. Turning
         # off this setting stops subsequent submissions without cancelling work.
         with library.connect(write=True) as db:
-            if _backfill_bot(db) != body.botId:
+            setting = _backfill_setting(db)
+            if not setting or setting["bot_id"] != body.botId:
                 return {"queued": False}
             candidates = db.execute("""
-                SELECT i.id, o.created FROM items i
+                SELECT i.id, o.created, p.note_state FROM items i
                 LEFT JOIN paper_processing p ON p.paper_id=i.id
                 LEFT JOIN paper_outbox o ON o.paper_id=i.id
-                WHERE i.kind='pdf' AND i.trashId IS NULL
-                  AND p.note_state IS NULL AND p.manual_bot IS NULL
-                ORDER BY i.rowid""")
+                WHERE i.kind='pdf' AND i.trashId IS NULL AND p.citation_count IS NULL
+                  AND ((p.note_state IS NULL AND p.manual_bot IS NULL)
+                       OR (? AND p.note_state='done'))
+                ORDER BY i.rowid""", (setting["include_citations"],))
             for row in candidates:
-                if not _historical(row["created"], body.since):
+                # A completed task no longer belongs to the live import queue,
+                # even if it was submitted manually or after the subscription began.
+                citations_only = row["note_state"] == "done"
+                if not citations_only and not _historical(row["created"], body.since):
                     continue
                 try:
                     library.paper_source(db, row["id"])
                 except (HTTPException, OSError, RuntimeError):
                     # A missing or replaced file must not starve valid papers.
                     continue
-                _submit_historical(db, row["id"], body.botId)
+                _submit_historical(db, row["id"], body.botId, citations_only=citations_only)
                 return {"queued": True}
             return {"queued": False}
 

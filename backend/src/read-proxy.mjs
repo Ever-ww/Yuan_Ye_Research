@@ -49,6 +49,7 @@ export function createReadService(events) {
           return send(200, {
             enabled: saved.enabled, available: !!target,
             changed: !!target && saved.enabled && saved.botId !== target.botId,
+            needsCitationConsent: !!saved.needsCitationConsent,
             ...events.provider('read.paper.activity')?.(),
           })
         } catch { return send(503, {detail:'暂时无法读取小记自动补全设置。'}) }
@@ -62,8 +63,9 @@ export function createReadService(events) {
       } catch { return send(422, {detail:'无法读取确认信息。'}) }
       const target = events?.provider('read.paper.subscriber')
       if (path === automatic) {
-        if (body?.confirm !== true || typeof body.enabled !== 'boolean' || Object.keys(body).length !== 2)
-          return send(422, {detail:'请确认自动补全设置。'})
+        if (body?.confirm !== true || typeof body.enabled !== 'boolean' ||
+            (body.enabled ? body.includeCitations !== true || Object.keys(body).length !== 3 : Object.keys(body).length !== 2))
+          return send(422, {detail:'请确认自动补全包括为已有摘要的论文补充引用。'})
         if (!provider || (body.enabled && !target))
           return send(409, {detail:'请先在 Note 创建小记并开启「Read 新论文摘要」。'})
         try {

@@ -35,6 +35,7 @@
   font-size: 13px;
 }
 .rl-enrichment label + p { margin: 4px 0 0 23px; }
+.rl-enrichment button.rl-recheck { margin: 6px 0 0 23px; color: var(--rl-blue); font-size: 13px; }
 .rl-enrichment .rl-enrichment-files {
   border-radius: 6px;
   border: 1px solid var(--rl-border);

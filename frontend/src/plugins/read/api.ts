@@ -27,6 +27,7 @@ export interface Item {
 
 export type AutoSummary = {
   enabled: boolean; available: boolean; changed: boolean
+  needsCitationConsent?: boolean
   activePaper?: string; revision?: number; state?: 'idle' | 'waiting' | 'running' | 'blocked'
 }
 
@@ -184,8 +185,16 @@ export const api = {
   items: (signal?: AbortSignal) => request<Item[]>('/items', signal),
   autoSummary: (signal: AbortSignal) => request<AutoSummary>('/auto-summary', signal),
   setAutoSummary: (enabled: boolean, signal: AbortSignal) =>
-    request<{ enabled: boolean }>('/auto-summary', signal, { enabled, confirm: true }),
+    request<{ enabled: boolean }>('/auto-summary', signal, enabled
+      ? { enabled, confirm: true, includeCitations: true } : { enabled, confirm: true }),
   paperSubscription: (signal: AbortSignal) => request<{available: boolean}>('/paper-subscription', signal),
+  async checkNote(signal: AbortSignal) {
+    const response = await fetch('/api/note/agent/paper-status', {
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    })
+    if (!response.ok) throw Error('无法连接 Note。请在插件管理中检查 Note 和 Orca 是否已启动。')
+    return await response.json() as { bot: 'ready' | 'missing' | 'conflict' | 'unavailable'; papers: boolean }
+  },
   complete: (id: string, signal: AbortSignal) =>
     request<Item>('/items/' + encodeURIComponent(id) + '/complete', signal, {}),
   summarize: (id: string, signal: AbortSignal, includeCitations = false) =>

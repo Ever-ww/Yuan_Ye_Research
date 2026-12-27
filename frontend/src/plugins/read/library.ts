@@ -304,6 +304,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
 
   function publishMetadata(item: Item) {
     trackTask(item)
+    completion.sync()
     if (filter.value || search.value.trim()) {
       render()
       changed(items)
@@ -671,6 +672,7 @@ export function createLibrary(container: HTMLElement, open: (item: Item) => void
       const scroll = quiet ? info.querySelector('.rl-info')?.scrollTop : undefined
       items = [...entries].sort((a, b) => Number(a.kind === 'pdf') - Number(b.kind === 'pdf') || names.compare(a.name, b.name))
       byId = new Map(items.map(item => [item.id, item]))
+      completion.sync()
       children.clear()
       for (const item of items) {
         const siblings = children.get(item.parentId) ?? []

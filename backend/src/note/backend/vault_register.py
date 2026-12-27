@@ -28,18 +28,29 @@ AUTOMATION_GUIDES = {
     "29aafd23fb47cf8d02d63874c7282e8f9f2c068fb5f4b479ac9fcb1040fa4afa",
 }
 READ_SECTION = "## Read 选区个人笔记"
+# Stock guides with Read notes, including vaults created before Wiki or
+# before the paragraph on deleting a selection was added.
 READ_GUIDES = {
     "3f904dd4a6840f6e92a9077d0b00a01de652376704ccea32e2d3c32d2445544f",
     "8aa22844094adf3668a6ad278f30c6f725b29b44809d458ca03d2235c64f4db9",
+    "5c413fc09e41dda974bd339dc4d76fd7058c77a53403db9f7609cdd75bd81f7e",
+    "9fbaa94433e922eea2444848acac345d59c2397b9adb51c7247733d6bfec29b1",
+    "d344152c44bdf2c41a00ec0bb7a0822b2ab782b43fb2d8b4cc4e4e5df81db7f2",
 }
 CITATION_SECTION = "## 小记的论文引用"
-# Prior stock guides used one file per claim, first capped, then unbounded.
-# Each pair covers the templates with and without the Wiki section.
-PER_CLAIM_GUIDES = {
+# Stock citation sections, with and without Wiki. Replace only this section.
+CITATION_GUIDES = {
     "5d6ecccb0ee9fcffbeded7fd2a5180da408b94b9749d887075f236c1805a37b7",
     "e5802c66bf67b3738dfa7d293cbe2cb5bfdd4f670069dadde9498ec2dfb08393",
     "71892ca445dfabb65f13d19d1beed13fe081314839c0a3e9e9526d2e4e3b83c7",
     "d07afa23d7cd729411dd06c026e3df26814650d5eac3527d65e416f8abe8b557",
+    "9061c716bac543f0085e3507fd17690b6daf25d51e5664587eafbefc23456ae7",
+    "e9b828424ccf313ab1840b15152354b8ca7cd4d47c21edd26992524bf62b6ae0",
+    # Initial automatic backfill, also appended to stock vaults predating deletion.
+    "5dd665cd60986b37978b45a37d2259b885b6ce5195b12cd0cf67569b0b59fbf6",
+    "ecfe6f635253567e5cbc13a2d32ee25dc7ac71ac3e99232b80c3486dec15c675",
+    "6ea07d57020253cb5b3c8270a882d53e891e7e16a9363d6b64a912f9edbe5d4b",
+    "9e32b6b7e14d12e6725ce00cac844a3bad1b6a42f3605ea43e6d820c64da7bf8",
 }
 LOG_MARK = "<!-- YY:Note:logs -->"
 TABLE = re.compile(r"<!-- YY:Note:index ([0-9a-f]{64}) -->\r?\n(.*?)\r?\n<!-- /YY:Note:index -->", re.S)
@@ -101,7 +112,7 @@ def upgrade_guide(root, template):
     normalized = re.sub(r'(?m)^created: "\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d"$', 'created: "{{created}}"',
                         original.replace("\r\n", "\n"), count=1)
     digest = _digest(normalized)
-    if digest in PER_CLAIM_GUIDES:
+    if digest in CITATION_GUIDES:
         prefix, _, old = original.partition(CITATION_SECTION)
         section = template.read_text(encoding="utf-8").split(CITATION_SECTION, 1)[1]
         if old.startswith("\r\n"):
@@ -113,7 +124,10 @@ def upgrade_guide(root, template):
         if digest in guides:
             section = template.read_text(encoding="utf-8").split(heading, 1)[1]
             gap = "\n" if original.endswith("\n") else "\n\n"
-            _write(path, original, original + gap + heading + section)
+            suffix = gap + heading + section
+            if "\r\n" in original:
+                suffix = suffix.replace("\n", "\r\n")
+            _write(path, original, original + suffix)
             return True
     return False
 

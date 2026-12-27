@@ -1,14 +1,29 @@
 import { isPluginEnabled, openPlugin, openPluginSettings } from '../contract'
 import { api, type AutoSummary, type Item } from './api'
+import { noteTask } from './enrichment-dialog'
 
-// Visiting Read alone must not start Note for a library that has not opted in.
-async function checkNote(signal: AbortSignal) {
-  const response = await fetch('/api/note/agent/paper-status', {
-    cache: 'no-store', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-  })
-  if (!response.ok) throw Error('无法连接 Note。请在插件管理中检查 Note 和 Orca 是否已启动。')
-  return await response.json() as { bot: 'ready' | 'missing' | 'conflict' | 'unavailable'; papers: boolean }
+function pendingSummary(items: Item[]) {
+  let summaries = 0, citations = 0, active = 0, blocked = 0, complete = 0
+  for (const item of items) {
+    if (item.deleted || item.kind !== 'pdf') continue
+    const task = noteTask(item)
+    if (task === 'summary') summaries++
+    else if (task === 'citations') citations++
+    else if (item.noteState === 'waiting' || item.noteState === 'running') active++
+    else if (item.noteState === 'blocked') blocked++
+    else if (item.noteState === 'done') complete++
+  }
+  return [
+    summaries && summaries + ' 篇待整理摘要和引用',
+    citations && citations + ' 篇只需补引用',
+    active && active + ' 篇正在处理或排队',
+    blocked && blocked + ' 篇需在 Note 的「小记自动化」中核对',
+    complete && complete + ' 篇摘要和引用已齐全，自动跳过',
+  ].filter(Boolean).join('，') || '当前没有待补全的论文'
 }
+
+const scope = '小记将逐篇整理文献库，在 Note 的「论文」和「引用」目录保存笔记。已有摘要的论文只补引用，保留原笔记。摘要和引用齐全的论文不会重复提交。'
+const cost = '小记会将论文内容发送给模型，可能产生费用。'
 
 export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () => Item[], refresh: () => void) {
   const control = document.createElement('button')
@@ -28,9 +43,9 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
   function paint(state: AutoSummary) {
     current = state
     control.setAttribute('aria-checked', String(state.enabled))
-    control.title = state.enabled ? '管理历史论文自动补全' : '让小记为历史论文生成中文摘要和 Note 笔记'
+    control.title = state.enabled ? '管理历史论文自动补全' : '让小记为历史论文补全摘要和引用'
     message.textContent = !state.enabled ? '' : state.changed ? '小记已更换' : !state.available ? '等待小记'
-      : state.activePaper ? '正在整理' : state.state === 'blocked' ? '待核对' : ''
+      : state.activePaper ? '正在整理' : state.state === 'blocked' ? '待核对' : state.needsCitationConsent ? '仅摘要' : ''
   }
 
   // Read and Note do the work even when this panel is hidden. Only refresh
@@ -44,7 +59,7 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
       if (attempt !== generation || signal.aborted) return
       if (visit && state.enabled && !state.available && isPluginEnabled('note')) {
         paint(state)
-        await checkNote(signal).catch(() => {})
+        await api.checkNote(signal).catch(() => {})
         state = await api.autoSummary(signal)
         if (attempt !== generation || signal.aborted) return
       }
@@ -127,11 +142,15 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
         if (lifetime.aborted) return
         paint(state)
         if (state.enabled) {
-          description.textContent = (state.changed ? '小记已更换，请关闭后重新开启以确认使用新的小记。' :
-            !state.available ? '小记暂未连接，可在 Note 中检查小记和新论文订阅。' : '') +
-            '关闭后将停止提交后续历史论文。已提交的任务会继续，新论文订阅不受影响。'
+          const extend = state.needsCitationConsent && !state.changed && state.available
+          description.textContent = pendingSummary(items()) + '。\n' +
+            (state.changed ? '小记已更换，请关闭后重新开启以确认使用新的小记。' :
+              !state.available ? '小记暂未连接，可在 Note 中检查小记和新论文订阅。' :
+              extend ? '当前只自动整理未处理的论文。确认后，小记也会为已有摘要的论文补充引用，保留原笔记。' + cost : '') +
+            '关闭后停止提交后续历史论文，已提交的任务和新论文订阅不受影响。'
           if (!state.available) action('查看 Note 设置', () => noteSettings('create-xiaoji'), false)
-          action('关闭自动补全', () => save(false))
+          action('关闭自动补全', () => save(false), !extend)
+          if (extend) action('同时补充引用', () => save(true))
           return
         }
         if (!isPluginEnabled('note')) {
@@ -139,7 +158,7 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
           action('前往插件管理', () => { layer.close(); openPlugin(root, 'note') })
           return
         }
-        const note = await checkNote(lifetime)
+        const note = await api.checkNote(lifetime)
         if (lifetime.aborted) return
         if (note.bot === 'missing') {
           description.textContent = '需要先创建小记。小记会生成中文摘要，在 Note 中保存论文笔记和引用。创建后请返回 Read 确认开启。'
@@ -152,11 +171,7 @@ export function autoSummary(root: HTMLElement, signal: AbortSignal, items: () =>
           description.textContent = '请先在 Note 的「小记自动化」中开启「Read 新论文摘要」，再回来开启历史论文补全。'
           action('去 Note 开启订阅', () => noteSettings('xiaoji-automation'))
         } else {
-          const count = items().filter(item => item.kind === 'pdf' && !item.deleted && !item.noteState).length
-          description.textContent = '小记将为尚未整理的论文生成中文摘要，保留原文摘要，并在 Note 的「论文」和「引用」目录保存笔记和引用。' +
-            (count ? '当前有 ' + count + ' 篇论文尚未交给小记。' : '当前没有待自动补全的论文。') +
-            '已整理的论文不会重复提交。如需补充引用，请在「补全论文信息」中勾选小记。' +
-            '论文内容将发送给小记使用的模型，可能产生费用。'
+          description.textContent = pendingSummary(items()) + '。\n' + scope + '\n' + cost
           action('开启自动补全', () => save(true))
         }
       } catch (error) {

@@ -270,13 +270,17 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
 
     async def test_append_citation_rules_once_to_stock_guide_only(self):
         template = GUIDE.read_text(encoding="utf-8").replace("{{created}}", "2026-12-19T09:00:00+08:00")
-        previous = template.split("\n" + CITATION_SECTION)[0]
+        previous, section = template.split("\n" + CITATION_SECTION)
+        wiki = previous[previous.index("## 小记整理的 Wiki"):previous.index("## 每篇 Markdown")]
+        before_delete = previous[:previous.index("- 需要删除选段时")]
         guide = self.root / "AGENTS.md"
-        for before in (previous, previous.rstrip("\n")):
-            guide.write_text(before, encoding="utf-8")
+        for before in (previous, previous.rstrip("\n"), previous.replace(wiki, ""),
+                       before_delete, before_delete.replace(wiki, "")):
+            expected = before.rstrip("\n") + "\n\n" + CITATION_SECTION + section
+            guide.write_bytes(before.replace("\n", "\r\n").encode())
             self.plugin.on_app_startup()
             self.plugin.on_app_startup()
-            self.assertEqual(self.read(guide), template)
+            self.assertEqual(guide.read_bytes(), expected.replace("\n", "\r\n").encode())
             self.assertIn("小记的论文引用规则", self.read("logs.md"))
         custom = previous + "\n自定义整理规则\n"
         guide.write_text(custom, encoding="utf-8")
@@ -285,6 +289,12 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_guide_and_skill_describe_one_summary_and_one_citation_file(self):
         guide = self.read("AGENTS.md").split(CITATION_SECTION, 1)[1]
+        self.assertIn("确认开启「小记自动补全」", guide)
+        self.assertIn("「批量补全」默认勾选「请小记整理论文」，单篇默认不勾选", guide)
+        self.assertIn("点击「开始补全」时，只有该项处于勾选状态才授权小记", guide)
+        self.assertIn("取消勾选后，本次不向小记提交任务", guide)
+        self.assertIn("已有摘要但缺少引用的论文只补引用", guide)
+        self.assertIn("摘要和引用均已齐全时跳过", guide)
         skill = GUIDE.parents[1] / "skills" / "notediscovery-markdown" / "SKILL.md"
         # Avoid creating phantom backlinks to the placeholder in the live guide.
         self.assertNotIn("[[", guide)
@@ -297,9 +307,19 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
             for part in ("<!-- YY:Read引用 -->", "[[论文/同名|返回论文摘要]]", "[[引用/同名|查看全部引用]]"):
                 self.assertEqual(text.count(part), 1)
 
-    async def test_upgrade_both_per_claim_guide_versions_only_if_unedited(self):
+    async def test_upgrade_stock_citation_rules_only_if_unedited(self):
         created = "2026-12-19T09:00:00+08:00"
         template = GUIDE.read_text(encoding="utf-8").replace("{{created}}", created)
+        base = template[:template.index("- 用户在 Read 确认开启")]
+        automatic = base + (
+            "- 用户在 Read 确认开启「小记自动补全」或手动勾选「请小记整理论文」后，已有摘要但缺少引用的论文只补引用。"
+            "小记仅把原论文笔记作为链接目标，不读取或改写该笔记。Note 自动建立反向链接，Read 只更新引用条数和任务状态。"
+            "摘要和引用均已齐全时跳过。\n"
+        )
+        manual = base + (
+            "- 已整理的旧论文由用户在 Read 手动补引用。小记仅把原论文笔记作为链接目标，不读取或改写该笔记。"
+            "Note 自动建立反向链接，Read 只更新引用条数和任务状态。\n"
+        )
         previous = template[:template.index("- 从研究动机")] + (
             "- 从研究动机、方法、实验结果、对照和局限中完整提炼有原文依据的独立论点，不设目标条数或上限。"
             "合并同一论点的多处依据，不重复、不凑数，不照抄参考文献列表。没有可靠证据时停止并报告，留待核对。"
@@ -310,7 +330,7 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
             "二手结论标“转引待核”，定稿前查证原始出处。\n"
             "- 每条引用都链接到指定的论文笔记。新建论文笔记时，在“可引用证据”逐条链接实际生成的引用。"
             "YY 核对后向 Read 回填引用条数，保留原文摘要。\n"
-        ) + template[template.index("- 已整理的旧论文"):]
+        ) + manual[manual.index("- 已整理的旧论文"):]
         capped = previous[:previous.index("- 从研究动机")] + (
             "- 先从研究动机、方法、实验结果、对照和局限中提炼 3–6 条独立论点，在 `引用/` 下按指定编号从 01 连续写入，"
             "每条一个文件。证据不足可少于 3 条。没有可靠证据时停止并报告，留待核对，不凑数或照抄参考文献列表。\n"
@@ -319,10 +339,11 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
         wiki = template[template.index("## 小记整理的 Wiki"):template.index("## 每篇 Markdown")]
         existing = self.root / "引用" / "旧笔记 · 引用01.md"
         existing.write_bytes("人工核对过的原文".encode())
-        for stock in (capped, previous):
+        deletion = template[template.index("- 需要删除选段时"):template.index("\n" + CITATION_SECTION)]
+        for stock, omit in ((capped, ""), (previous, ""), (manual, ""), (automatic, ""), (automatic, deletion)):
             for remove, newline in (("", "\n"), (wiki, "\r\n")):
-                before = stock.replace(remove, "").replace("\n", newline).encode()
-                expected = template.replace(remove, "").replace("\n", newline).encode()
+                before = stock.replace(omit, "").replace(remove, "").replace("\n", newline).encode()
+                expected = template.replace(omit, "").replace(remove, "").replace("\n", newline).encode()
                 guide.write_bytes(before)
                 self.plugin.on_app_startup()
                 self.assertEqual(guide.read_bytes(), expected)
@@ -330,7 +351,8 @@ class ReadNotes(unittest.IsolatedAsyncioTestCase):
                 self.plugin.on_app_startup()
                 self.assertEqual(guide.read_bytes(), expected)
                 self.assertEqual(self.read("logs.md"), logs)
-        for custom in (previous + "\n手写备注\n", capped.replace("3–6", "3–9"),
+        for custom in (automatic + "\n手写备注\n", manual.replace("手动补引用", "手动核实后补引用"),
+                       previous + "\n手写备注\n", capped.replace("3–6", "3–9"),
                        previous.replace("每条写一个文件", "按我的习惯分组"),
                        previous.replace("机器学习", "我的领域"), previous.replace(created, "手写时间")):
             guide.write_bytes(custom.encode())

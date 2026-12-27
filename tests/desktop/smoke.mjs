@@ -184,7 +184,7 @@ async function checkRead(page, origin) {
   const auto = page.getByRole('switch', {name:'小记自动补全'})
   await page.locator('.rl-auto-summary:enabled').waitFor()
   assert.equal(await auto.getAttribute('aria-checked'), 'false')
-  assert.equal(await auto.getAttribute('title'), '让小记为历史论文生成中文摘要和 Note 笔记')
+  assert.equal(await auto.getAttribute('title'), '让小记为历史论文补全摘要和引用')
 
   const abstract = 'We study sparse attention models.'
   const pdf = samplePDF('Desktop paper')
@@ -212,6 +212,21 @@ async function checkRead(page, origin) {
   assert.ok(await note.isDisabled())
   assert.equal(await note.isChecked(), false)
   await dialog.getByRole('button', {name:'取消'}).click()
+  // Check the actual packaged batch dialog with an offline Bot. This probe
+  // is local to the test and must neither start Note nor submit the paper.
+  const probe = origin + '/api/note/agent/paper-status'
+  await page.route(probe, route => route.fulfill({json:{bot:'unavailable',papers:true}}))
+  await page.getByRole('button', {name:'批量补全'}).click()
+  await dialog.getByText('已选 1 / 1 篇').waitFor()
+  await dialog.getByRole('button', {name:'重新检测小记'}).waitFor()
+  assert.ok(await note.isChecked())
+  const confirm = dialog.getByRole('button', {name:'开始补全'})
+  assert.ok(await confirm.isDisabled())
+  await note.uncheck()
+  assert.ok(await confirm.isEnabled())
+  await dialog.getByRole('button', {name:'取消'}).click()
+  await page.unroute(probe)
+  assert.equal(await auto.getAttribute('aria-checked'), 'false')
   await checkRatingSettings(page, origin)
 }
 
