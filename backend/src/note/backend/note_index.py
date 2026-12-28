@@ -821,7 +821,15 @@ class _Resolver:
             return None
         target_lower = target.lower()
 
-        # 1. Relative to source folder (only for bare names with no slash).
+        # Mirror the preview's exact-path lookup. [[index]] denotes the root
+        # register even when the current folder has its own index.md.
+        if target in self.note_paths:
+            return target
+        if target + ".md" in self.note_paths:
+            return target + ".md"
+        if target_lower in self.note_paths_lower:
+            return self.note_paths_lower[target_lower]
+
         if source_folder and "/" not in target:
             relative_path = f"{source_folder}/{target}"
             relative_path_lower = relative_path.lower()
@@ -834,12 +842,6 @@ class _Resolver:
             if (relative_path_lower + ".md") in self.note_paths_lower:
                 return self.note_paths_lower[relative_path_lower + ".md"]
 
-        if target in self.note_paths:
-            return target if target.endswith(".md") else target + ".md"
-        if (target + ".md") in self.note_paths:
-            return target + ".md"
-        if target_lower in self.note_paths_lower:
-            return self.note_paths_lower[target_lower]
         if (target_lower + ".md") in self.note_paths_lower:
             return self.note_paths_lower[target_lower + ".md"]
         if target_lower in self.note_names:
@@ -874,7 +876,7 @@ class _Resolver:
         link_path_lower = link_path.lower()
         link_path_with_md_lower = link_path_with_md.lower()
         if link_path in self.note_paths:
-            return link_path if link_path.endswith(".md") else link_path + ".md"
+            return link_path
         if link_path_with_md in self.note_paths:
             return link_path_with_md
         if link_path_lower in self.note_paths_lower:

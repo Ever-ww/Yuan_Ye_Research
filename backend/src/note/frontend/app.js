@@ -310,6 +310,8 @@ function noteApp() {
         notesLoading: true,
         notesLoadingShowOverlay: false,
         _notesLoadingOverlayTimer: null,
+        _notesRequest: 0,
+        _indexRequest: 0,
 
         currentNote: '',
         currentNoteName: '',
@@ -1695,9 +1697,64 @@ function noteApp() {
         
         // ==================== END INTERNATIONALIZATION ====================
         
+        // lastSaved is a transient indicator. Compare the acknowledged text
+        // using the same newline normalization as NoteDiscovery's save route.
+        async matchesSavedNote() {
+            const { currentNote, noteContent, noteBaseHash } = this;
+            if (!currentNote) return true;
+            if (!noteBaseHash || !globalThis.crypto?.subtle) return false;
+            const bytes = new TextEncoder().encode(noteContent.replace(/\r\n?/g, '\n'));
+            const digest = await crypto.subtle.digest('SHA-256', bytes);
+            const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+            return this.currentNote === currentNote && this.noteContent === noteContent &&
+                this.noteBaseHash === noteBaseHash && noteBaseHash === hash;
+        },
+
+        // An external vault refresh can rewrite the root register. Keep the
+        // current pane and history in place instead of navigating to a note.
+        async refreshOpenIndex(request) {
+            const { noteContent, noteBaseHash } = this;
+            const current = () => this._indexRequest === request && this.currentNote === 'index.md' &&
+                !this.isSaving && !this._saveQueued && !this._saveConflictOpen && !this.hasPendingHistoryChanges;
+            const unchanged = () => current() && this.noteContent === noteContent && this.noteBaseHash === noteBaseHash;
+            if (!unchanged() || !await this.matchesSavedNote() || !unchanged()) return;
+            const response = await fetch('/api/notes/index.md', { cache: 'no-store' });
+            if (!response.ok || !unchanged()) return;
+            const data = await response.json();
+            if (!unchanged() || data.path !== 'index.md' || !data.hash || typeof data.content !== 'string') return;
+            this.backlinks = data.backlinks || [];
+            if (data.hash === noteBaseHash) return;
+
+            const { editor, previewContainer } = this._domCache;
+            const top = editor?.scrollTop;
+            const previewTop = previewContainer?.scrollTop;
+            const start = editor?.selectionStart;
+            const end = editor?.selectionEnd;
+            this.noteContent = data.content;
+            this.noteBaseHash = data.hash;
+            this.extractOutline(data.content);
+            this.parseMetadata();
+            if (this.statsPluginEnabled) this.calculateStats();
+            // The next user undo must not restore an obsolete generated table.
+            const last = this.undoHistory.at(-1);
+            if (last?.content === noteContent) last.content = data.content;
+            this.$nextTick(() => {
+                if (!current() || this.noteContent !== data.content || this.noteBaseHash !== data.hash) return;
+                if (editor) {
+                    editor.setSelectionRange(start, end);
+                    editor.scrollTop = top;
+                }
+                if (previewContainer) previewContainer.scrollTop = previewTop;
+            });
+        },
+
         // Load all notes. Pass {silent: true} from error-recovery paths so the
         // 800ms loading overlay never appears on background re-syncs.
         async loadNotes({ silent = false, refresh = false } = {}) {
+            const request = ++this._notesRequest;
+            const indexRequest = this.currentNote === 'index.md' ? ++this._indexRequest : 0;
+            // On browser reload the URL is known before loadItemFromURL runs.
+            const indexRoute = !this.currentNote && /^\/index(?:\.md)?$/.test(window.location?.pathname);
             this.notesLoading = true;
             clearTimeout(this._notesLoadingOverlayTimer);
             if (!silent) {
@@ -1708,19 +1765,23 @@ function noteApp() {
                 }, 800);
             }
             try {
-                const response = await fetch(refresh ? '/api/notes?refresh=true' : '/api/notes');
+                const response = await fetch(refresh || indexRequest || indexRoute ? '/api/notes?refresh=true' : '/api/notes');
                 const data = await response.json();
+                if (this._notesRequest !== request) return;
                 this.notes = data.notes;
                 this.allFolders = data.folders || [];
                 this.buildNoteLookupMaps();
                 this.buildFolderTree();
                 await this.loadTags();
+                if (indexRequest && this._notesRequest === request) await this.refreshOpenIndex(indexRequest);
             } catch (error) {
-                ErrorHandler.handle('load notes', error);
+                if (this._notesRequest === request) ErrorHandler.handle('load notes', error);
             } finally {
-                clearTimeout(this._notesLoadingOverlayTimer);
-                this.notesLoading = false;
-                this.notesLoadingShowOverlay = false;
+                if (this._notesRequest === request) {
+                    clearTimeout(this._notesLoadingOverlayTimer);
+                    this.notesLoading = false;
+                    this.notesLoadingShowOverlay = false;
+                }
             }
         },
         
@@ -2323,9 +2384,18 @@ function noteApp() {
             }
         },
 
-        // Navigate to a backlink (note that links to current note)
-        navigateToBacklink(backlinkPath) {
-            this.loadNote(backlinkPath);
+        // Register links work in both directions. Do not navigate over a
+        // pending edit, including one made while loading the destination.
+        async followNoteLink(path) {
+            if (path !== 'index.md' && this.currentNote !== 'index.md') return this.loadNote(path);
+            const { currentNote, noteContent, noteBaseHash } = this;
+            const unchanged = () => !this.isSaving && !this._saveQueued && !this._saveConflictOpen &&
+                this.currentNote === currentNote && this.noteContent === noteContent && this.noteBaseHash === noteBaseHash;
+            if (!await this.matchesSavedNote() || !unchanged()) {
+                this.toast('请先保存当前笔记再切换。', { type: 'warning' });
+                return;
+            }
+            return this.loadNote(path, true, '', unchanged);
         },
         
         // Unified filtering logic combining tags and text search
@@ -4689,10 +4759,13 @@ function noteApp() {
             event.preventDefault();
             
             // Parse href into note path and anchor (e.g., "note.md#section" -> notePath="note.md", anchor="section")
-            const decodedHref = decodeURIComponent(href);
-            const hashIndex = decodedHref.indexOf('#');
-            const rawPath = hashIndex !== -1 ? decodedHref.substring(0, hashIndex) : decodedHref;
-            const anchor = hashIndex !== -1 ? decodedHref.substring(hashIndex + 1) : null;
+            // A literal %23 belongs to the filename. Only a raw # begins a heading.
+            const hashIndex = href.indexOf('#');
+            const decode = value => {
+                try { return decodeURIComponent(value); } catch { return value; }
+            };
+            const rawPath = decode(hashIndex === -1 ? href : href.slice(0, hashIndex));
+            const anchor = hashIndex === -1 ? null : decode(href.slice(hashIndex + 1));
 
             // Root-relative hrefs like /folder/note are vault paths with a slash bolted
             // on, and vault paths carry none. Protocol-relative //host already returned
@@ -4755,7 +4828,7 @@ function noteApp() {
             
             if (targetNote) {
                 // Load the note, then scroll to anchor if present
-                this.loadNote(targetNote.path).then(() => {
+                this.followNoteLink(targetNote.path).then(() => {
                     if (anchor) {
                         // Small delay to ensure content is rendered
                         setTimeout(() => this.scrollToAnchor(anchor), 100);
@@ -4930,11 +5003,20 @@ function noteApp() {
         
         // Load a specific note
         async loadNote(notePath, updateHistory = true, searchQuery = '', shouldApply = null) {
+            const request = ++this._indexRequest;
             try {
                 // Close mobile sidebar when a note is selected
                 this.mobileSidebarOpen = false;
 
+                // Collect files written outside the editor even when opening
+                // the register directly from the tree or a note's backlink.
+                if (notePath === 'index.md' && this.currentNote !== notePath &&
+                    (this.currentNote || !/^\/index(?:\.md)?$/.test(window.location.pathname))) {
+                    await this.loadNotes({ silent: true, refresh: true });
+                    if (this._indexRequest !== request || (shouldApply && !shouldApply())) return;
+                }
                 const response = await fetch(`/api/notes/${encodeVaultPath(notePath)}`);
+                if (notePath === 'index.md' && this._indexRequest !== request) return;
                 // A link from the YY assistant must never replace an intervening edit.
                 if (shouldApply && (!shouldApply() || !response.ok)) {
                     this.toast('笔记已变化或链接已失效，请检查笔记后重试。', { type: 'warning' });
@@ -4958,6 +5040,7 @@ function noteApp() {
                 
                 const data = await response.json();
 
+                if (notePath === 'index.md' && this._indexRequest !== request) return;
                 if (shouldApply && !shouldApply()) return;
                 this.currentNote = notePath;
                 this._lastRenderedContent = ''; // Clear render cache for new note
@@ -6868,7 +6951,7 @@ function noteApp() {
                     // written in, so the href has to be absolute. Left as written when it
                     // resolves to nothing: that raw target is what the create-from-link
                     // prompt offers as the path of the new note.
-                    const hrefTarget = resolvedPath !== null ? '/' + resolvedPath + anchor : linkTarget;
+                    const hrefTarget = resolvedPath !== null ? '/' + encodeVaultPath(resolvedPath) + anchor : linkTarget;
                     
                     // Escape special chars: href needs quote escaping, text needs HTML escaping
                     const safeHref = hrefTarget.replace(/"/g, '%22');

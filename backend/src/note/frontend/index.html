@@ -1799,7 +1799,7 @@
                                 <div>
                                     <template x-for="(bl, index) in backlinks" :key="index">
                                         <button
-                                            @click="navigateToBacklink(bl.path)"
+                                            @click="followNoteLink(bl.path)"
                                             class="hover-accent w-full text-left px-3 py-2 text-sm border-b"
                                             style="color: var(--text-primary); border-color: var(--border-primary);"
                                             :title="bl.path"
@@ -1809,7 +1809,7 @@
                                                 <svg class="w-4 h-4 flex-shrink-0" style="color: var(--accent-primary);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
                                                 </svg>
-                                                <span class="font-medium truncate" x-text="bl.name"></span>
+                                                <span class="font-medium truncate" x-text="bl.path === 'index.md' ? '总索引' : bl.name"></span>
                                             </div>
                                             <!-- References/Context snippets -->
                                             <template x-for="(ref, refIdx) in bl.references.slice(0, 2)" :key="refIdx">
@@ -2991,6 +2991,12 @@
                             style="background-color: var(--bg-primary); min-height: 0;"
                             :style="viewMode === 'split' ? `width: ${100 - editorWidth}%;` : 'width: 100%;'"
                         >
+                            <button type="button" x-cloak
+                                x-show="currentNote && currentNote !== 'index.md' && backlinks.some(link => link.path === 'index.md')"
+                                @click="followNoteLink('index.md')"
+                                class="mx-6 mt-4 text-sm hover:underline"
+                                style="color: var(--accent-primary)"
+                            >← 返回总索引</button>
                             <!-- Note Properties/Metadata Panel -->
                             <div 
                                 x-show="getHasMetadata() && currentNote"
@@ -3103,7 +3109,7 @@
                             
                             <div 
                                 class="p-6 markdown-preview"
-                                :class="{ 'pt-2': getHasMetadata() && currentNote, 'readable-width': readableLineLength }"
+                                :class="{ 'pt-2': getHasMetadata() && currentNote, 'readable-width': readableLineLength, 'vault-register': currentNote === 'index.md' && noteContent.includes('YY:Note:index links ') }"
                                 x-html="renderedMarkdown"
                                 @click="handlePreviewClick($event)"
                             ></div>

@@ -1512,7 +1512,7 @@ def _extract_backlink_references(
     for line_num, line in enumerate(lines, 1):
         for match in re.finditer(r'\[\[([^\]|]+)(?:\|[^\]]+)?\]\]', line):
             link_target = match.group(1).strip().lower()
-            link_target_no_ext = link_target.replace('.md', '')
+            link_target_no_ext = link_target.removesuffix('.md')
             if link_target in wikilink_refs or link_target_no_ext in wikilink_refs:
                 start = max(0, match.start() - 30)
                 end = min(len(line), match.end() + 30)
@@ -1534,7 +1534,7 @@ def _extract_backlink_references(
             link_path = urllib.parse.unquote(link_path)
             if link_path.startswith('./'):
                 link_path = link_path[2:]
-            link_path_with_md = link_path if link_path.endswith('.md') else link_path + '.md'
+            link_path_with_md = link_path if link_path.lower().endswith('.md') else link_path + '.md'
 
             resolved_path = None
             if source_folder and not link_path.startswith('/'):
@@ -1571,15 +1571,18 @@ def get_backlinks(notes_dir: str, target_note_path: str) -> List[Dict]:
     candidate set; we only read the candidate files for line context."""
     target_path = target_note_path
     target_path_lower = target_path.lower()
-    target_path_no_ext_lower = target_path_lower.replace('.md', '')
+    target_path_no_ext_lower = target_path_lower.removesuffix('.md')
     wikilink_refs = {
         target_path_lower,
         target_path_no_ext_lower,
-        Path(target_path).stem.lower(),
     }
 
     ensure_index_built(notes_dir)
     idx = note_index.get_index()
+    # A bare [[index]] from the guide points at the root register. Do not
+    # also report it as a backlink for every subfolder's index.md.
+    if "/" not in target_path or not idx.get_note_record(Path(target_path).name):
+        wikilink_refs.add(Path(target_path).stem.lower())
     candidates = note_index.get_backlink_candidates(target_path)
     records = [(p, idx.get_note_record(p)) for p in candidates]
     records = [(p, r) for (p, r) in records if r is not None and r.type == "note" and p != target_path]

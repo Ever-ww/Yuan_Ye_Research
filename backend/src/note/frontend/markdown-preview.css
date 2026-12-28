@@ -222,6 +222,54 @@
     background-color: var(--bg-secondary);
 }
 
+/* The register often shares the available width with both chat and source. */
+.markdown-preview.vault-register {
+    container-type: inline-size;
+}
+.vault-register > table:first-of-type :is(td, th) {
+    overflow-wrap: anywhere;
+    padding: 0.55rem 0.7rem;
+    font-size: 0.875rem;
+}
+.vault-register > table:first-of-type td code {
+    white-space: normal;
+}
+.vault-register > table:first-of-type td:first-child a {
+    font-weight: 600;
+}
+@container (max-width: 640px) {
+    .vault-register > table:first-of-type,
+    .vault-register > table:first-of-type tbody {
+        display: block;
+    }
+    .vault-register > table:first-of-type thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+    .vault-register > table:first-of-type tbody tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding: 0.5rem 0.75rem;
+    }
+    .vault-register > table:first-of-type td {
+        border: 0;
+        padding: 0.15rem 0;
+    }
+    .vault-register > table:first-of-type td:nth-child(-n+2) {
+        grid-column: 1 / -1;
+    }
+    .vault-register > table:first-of-type td:nth-child(n+3) {
+        font-size: 0.75rem;
+        color: var(--text-tertiary);
+    }
+    .vault-register > table:first-of-type tr:not(:nth-last-child(-n+2)) td:last-child::after {
+        content: " 字节";
+    }
+}
+
 /* Horizontal rule */
 .markdown-preview hr {
     border: none;

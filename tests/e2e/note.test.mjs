@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -131,6 +131,30 @@ test('Note 首次建库、切换时同步思路、保护草稿、自动保存及
   await frame.getByText(/已保存/).first().waitFor()
   assert.deepEqual(await saved(), { saved: true })
   assert.equal((await readFile(join(data, '实验记录.md'), 'utf8')).replaceAll('\r\n', '\n'), content)
+  // An already open register must follow paper completion without reloading
+  // the page. Exercise the actual GFM renderer and both directions of navigation.
+  const notify = event => page.evaluate(({ event, target }) =>
+    document.querySelector('iframe').contentWindow.postMessage(event, target), { event, target: note })
+  await notify({ type: 'yy:note:open', path: 'index.md' })
+  const preview = frame.locator('.markdown-preview')
+  await preview.getByRole('link', { name: '实验记录', exact: true }).waitFor()
+  const name = '同名 (v2) [100%] #1 ' + 'paper_'.repeat(14) + '.md'
+  const paper = '---\ntitle: "检索 | 消融实验"\nyear: 2026\n---\n\n# 阅读摘要'
+  await writeFile(join(data, '论文', name), paper)
+  await writeFile(join(data, '引用', name), '---\ntitle: "证据"\n---\n\n# 原文摘录')
+  await notify({ type: 'yy:note:refresh' })
+  const back = frame.getByRole('button', { name: '← 返回总索引' })
+  for (const [label, title] of [['检索 | 消融实验 · 2026', '阅读摘要'], ['证据', '原文摘录']]) {
+    const target = preview.getByRole('link', { name: label, exact: true })
+    await target.waitFor()
+    assert.equal(await target.locator('xpath=ancestor::tr/td').count(), 4)
+    assert.ok(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await target.click()
+    await preview.getByRole('heading', { name: title }).waitFor()
+    await back.click()
+    await preview.getByRole('heading', { name: '文件索引' }).waitFor()
+  }
+  assert.equal(await readFile(join(data, '论文', name), 'utf8'), paper)
   await page.goto(note + '/')
   await page.getByText('实验记录', { exact: true }).first().click()
   await page.waitForFunction(value => document.querySelector('#note-editor')?.value === value, content)

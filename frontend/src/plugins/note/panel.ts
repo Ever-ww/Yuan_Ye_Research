@@ -69,9 +69,14 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
     }
   }
 
+  function resumeEditor() {
+    chat.resume()
+    frame?.contentWindow?.postMessage({ type: 'yy:note:refresh', indexOnly: true }, noteOrigin)
+  }
+
   const visibility = new MutationObserver(() => {
     void syncIdeas()
-    if (!container.hidden && frame && !frame.hidden) chat.resume()
+    if (!container.hidden && frame && !frame.hidden) resumeEditor()
   })
   visibility.observe(container, { attributes: true, attributeFilter: ['hidden'] })
 
@@ -98,8 +103,10 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle) {
       }
       status.hidden = true
       frame.hidden = false
-      chat.resume()
-      if (existing) void syncIdeas()
+      if (existing) {
+        resumeEditor()
+        void syncIdeas()
+      } else chat.resume()
     } catch (error) {
       if (current.signal.aborted) return
       if (frame) frame.hidden = true

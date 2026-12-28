@@ -27,16 +27,8 @@
 
   async function saved() {
     const app = window.Alpine?.$data(document.body)
-    if (!app || typeof app.saveNote !== 'function' || busy(app)) return false
-    if (!app.currentNote) return true
-    // lastSaved is a transient indicator. Compare against the last acknowledged
-    // content hash using NoteDiscovery's own newline normalization.
-    const { currentNote, noteContent } = app
-    const bytes = new TextEncoder().encode(noteContent.replace(/\r\n?/g, '\n'))
-    const digest = await crypto.subtle.digest('SHA-256', bytes)
-    const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
-    return !busy(app) && app.currentNote === currentNote && app.noteContent === noteContent &&
-      app.noteBaseHash === hash
+    return typeof app?.matchesSavedNote === 'function' && !busy(app) &&
+      await app.matchesSavedNote() && !busy(app)
   }
 
   window.addEventListener('message', async event => {
@@ -62,6 +54,7 @@
       if (typeof app?.loadNotes !== 'function') return
       try {
         if (type === 'yy:note:refresh') {
+          if (event.data.indexOnly && app.currentNote !== 'index.md') return
           await app.loadNotes({ silent: true, refresh: true })
           return
         }
