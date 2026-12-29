@@ -187,14 +187,34 @@
   .orca-actions button { padding-inline: 10px; }
 }
 .orca-official-status { color: var(--secondary); line-height: 1.6; }
-.orca-transfer { display: grid; gap: 8px; min-width: 0; }
-.orca-transfer > div, .orca-pair-wait {
+.orca-pair-wait {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
   font-size: 13px; line-height: 1.6;
 }
-.orca-transfer > div { justify-content: space-between; }
-.orca-transfer span + span, .orca-time { color: var(--secondary); font-variant-numeric: tabular-nums; }
-.orca-transfer progress { width: 100%; height: 8px; accent-color: var(--selected-ink); }
+.orca-transfer {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; row-gap: 8px; min-width: 0;
+  font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums;
+}
+.orca-transfer-size, .orca-time { color: var(--secondary); font-variant-numeric: tabular-nums; }
+.orca-transfer strong:not(:empty) { margin-left: 12px; color: var(--focus); font-size: 16px; line-height: 1.3; font-weight: 600; }
+.orca-transfer progress {
+  grid-column: 1 / -1; width: 100%; height: 8px;
+  appearance: none; overflow: hidden; border: 0; border-radius: 4px; background: var(--selected);
+}
+.orca-transfer progress::-webkit-progress-bar { background: transparent; }
+.orca-transfer progress::-webkit-progress-value { background: var(--focus); border-radius: 4px; }
+.orca-transfer progress::-moz-progress-bar { background: var(--focus); border-radius: 4px; }
+.orca-transfer progress:indeterminate::-webkit-progress-value { background: transparent; }
+.orca-transfer progress:indeterminate::-moz-progress-bar { background: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .orca-transfer progress[value]::-webkit-progress-value { transition: width .35s linear; }
+}
+@media (max-width: 480px) {
+  .orca-transfer { grid-template-columns: minmax(0, 1fr) auto; }
+  .orca-transfer-size { grid-column: 1 / -1; grid-row: 3; }
+  .orca-transfer-size:empty { display: none; }
+}
 .orca-pair .orca-pair-action[aria-busy=true] { opacity: 1; cursor: wait; }
 .orca-pair-action[aria-busy=true] svg { display: none; }
 .orca-status[data-operation]:not([data-operation=download]) .orca-status-title::before,

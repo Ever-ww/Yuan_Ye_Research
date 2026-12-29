@@ -97,7 +97,7 @@ try {
       'diary-prompt.mjs', 'markdown-binding.mjs', 'paper-subscription.mjs', 'paper-evidence.mjs', 'service.mjs',
       'skill-binding.mjs']],
   ]) for (const file of files) include(join('backend/src', dir, file))
-  for (const file of ['orca/windows.ps1', 'yy/skills/yy-note-read/SKILL.md',
+  for (const file of ['orca/windows.ps1', 'orca/download.ps1', 'yy/skills/yy-note-read/SKILL.md',
     'note/skills/notediscovery-markdown/SKILL.md', 'note/skills/yy-agent-diary/SKILL.md',
     'note/skills/yy-agent-diary/scripts/diary.mjs']) include(join('backend/src', file))
   // Keep the unpacked browser extension next to the launcher, outside the web root.

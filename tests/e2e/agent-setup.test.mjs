@@ -10,7 +10,10 @@ test('首次打开 Agent 时按本机状态下载、安装、启动并选择已�
     configFile: false,
     root: fileURLToPath(new URL('../../frontend/', import.meta.url)),
     publicDir: false,
-    optimizeDeps: { noDiscovery: true, include: [] },
+    // Bundle icons as in the desktop build so loading the setup panel doesn't
+    // require a separate browser request for every Lucide module.
+    cacheDir: fileURLToPath(new URL('../../.cache/vite-agent-setup/', import.meta.url)),
+    optimizeDeps: { noDiscovery: true, include: ['lucide'] },
     server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false },
     logLevel: 'error',
   })
@@ -102,18 +105,36 @@ test('首次打开 Agent 时按本机状态下载、安装、启动并选择已�
   await runAction('下载 Orca', 'download')
   assert.ok(await button('下载 Orca').isHidden())
   const progress = page.getByRole('progressbar', { name:'Orca 安装包下载进度' })
+  const percent = page.locator('.orca-transfer strong')
   await progress.waitFor()
   assert.equal(await progress.getAttribute('value'), null)
+  assert.equal(await progress.evaluate(el => getComputedStyle(el).appearance), 'none')
+  assert.equal(await percent.textContent(), '')
+  state.downloadProgress = { phase:'downloading', received:0, total:4194304 }
+  await page.getByText('0 B / 4.0 MB').waitFor()
+  assert.equal(await progress.getAttribute('value'), '0')
+  assert.equal(await percent.textContent(), '0%')
   state.downloadProgress = { phase:'downloading', received:1048576, total:4194304 }
-  await page.getByText('1.0 MB / 4.0 MB · 25%').waitFor()
+  await page.getByText('1.0 MB / 4.0 MB').waitFor()
+  assert.equal(await percent.textContent(), '25%')
   assert.equal(await progress.getAttribute('value'), '25')
+  assert.match(await progress.getAttribute('aria-valuetext'), /25%.*1\.0 MB \/ 4\.0 MB/)
   assert.ok(await page.locator('.orca-status-card').evaluate(el => el.scrollWidth <= el.clientWidth))
+  state.downloadProgress = { phase:'retrying', received:1048576, total:4194304 }
+  await page.getByText('正在重新连接').waitFor()
+  assert.equal(await progress.getAttribute('value'), '25')
+  assert.equal(await percent.textContent(), '25%')
+  state.downloadProgress = { phase:'downloading', received:2097152, total:4194304 }
+  await page.getByText('2.0 MB / 4.0 MB').waitFor()
+  assert.equal(await progress.getAttribute('value'), '50')
   state.downloadProgress = { phase:'retrying', received:0, total:null }
-  await page.getByText('正在切换下载方式').waitFor()
+  await page.getByText('正在重新连接').waitFor()
   assert.equal(await progress.getAttribute('value'), null)
+  assert.equal(await percent.textContent(), '')
   state.downloadProgress = { phase:'downloading', received:2097152, total:null }
-  await page.getByText('已下载 2.0 MB').waitFor()
+  await page.getByText('已下载 2.0 MB · 总大小未知').waitFor()
   assert.equal(await progress.getAttribute('value'), null)
+  assert.equal(await percent.textContent(), '')
   delete state.downloadProgress
   Object.assign(state, { operation: null, error: '安装包下载中断，请稍后再试。' })
   await page.getByText('安装包下载中断，请稍后再试。').waitFor()
@@ -121,9 +142,17 @@ test('首次打开 Agent 时按本机状态下载、安装、启动并选择已�
   await runAction('下载 Orca', 'download')
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.emulateMedia({ colorScheme: 'light' })
-  state.downloadProgress = { phase:'verifying', received:4194304, total:4194304 }
+  state.downloadProgress = { phase:'downloading', received:4194303, total:4194304 }
+  await page.getByText('99%', { exact:true }).waitFor()
+  state.downloadProgress = { phase:'verifying', received:4194304, total:null }
   await page.getByText('正在校验安装包签名').waitFor()
-  assert.equal(await progress.getAttribute('value'), null)
+  assert.ok(await heading('Orca 安装包已下载').isVisible())
+  assert.equal(await progress.getAttribute('value'), '100')
+  assert.equal(await percent.textContent(), '100%')
+  assert.ok(await button('安装 Orca').isHidden())
+  state.downloadProgress = { phase:'verifying', received:5242880, total:5242880 }
+  await page.getByText('5.0 MB / 5.0 MB').waitFor()
+  assert.equal(await progress.getAttribute('value'), '100')
   delete state.downloadProgress
   Object.assign(state, { operation: null, downloaded: true })
   await runAction('安装 Orca', 'install')

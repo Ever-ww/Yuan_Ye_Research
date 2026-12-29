@@ -150,7 +150,11 @@ export function mount(container: HTMLElement, lifecycle?: PluginLifecycle): () =
 
   function showProgress(operation: Operation, transfer?: OrcaStatus['downloadProgress']) {
     const [heading, description] = progress[operation]
-    show(heading, description)
+    if (operation === 'download' && transfer?.phase === 'verifying') {
+      show('Orca 安装包已下载', '签名校验通过后即可安装。')
+    } else {
+      show(heading, description)
+    }
     status.dataset.operation = operation
     if (operation === 'download') meter.update(transfer)
     actions.hidden = true

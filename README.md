@@ -70,7 +70,7 @@ YY 是在 Windows 本机运行的科研工作台。可以在桌面窗口或浏�
 | Note 独立环境 | [Python-Markdown](https://python-markdown.github.io/)、[PyYAML](https://pyyaml.org/)、[aiofiles](https://pypi.org/project/aiofiles/)、[cryptography](https://cryptography.io/)、[bcrypt](https://pypi.org/project/bcrypt/)、[ItsDangerous](https://itsdangerous.palletsprojects.com/)、[SlowAPI](https://pypi.org/project/slowapi/)、[Colorama](https://pypi.org/project/colorama/) | NoteDiscovery 声明的文本、文件、认证、限流与控制台依赖。具体功能按本机配置启用 |
 | 宿主、构建与测试 | [Node.js](https://nodejs.org/)、[npm CLI](https://github.com/npm/cli)、[TypeScript](https://github.com/microsoft/TypeScript)、[Vite](https://github.com/vitejs/vite)、[sirv](https://github.com/lukeed/sirv)、[Playwright](https://github.com/microsoft/playwright) | 运行工作台、安装前端依赖、类型检查、构建、提供静态文件和浏览器测试 |
 | Windows 桌面版 | [Electron](https://github.com/electron/electron)、[resedit](https://github.com/jet2jet/resedit-js)、[pe-library](https://github.com/jet2jet/pe-library-js) | 桌面窗口、托盘与打包时的程序图标和版本信息 |
-| 安装与打包 | [curl](https://curl.se/)、[uv](https://github.com/astral-sh/uv)、[pip](https://github.com/pypa/pip)、[PyInstaller](https://pyinstaller.org/) | 按需下载 Orca、准备 Python 环境、制作 Windows 便携包 |
+| 安装与打包 | [curl](https://curl.se/)、[uv](https://github.com/astral-sh/uv)、[pip](https://github.com/pypa/pip)、[PyInstaller](https://pyinstaller.org/) | 准备 Python 环境、制作 Windows 便携包。早期 Orca 下载使用 curl，现由 [Windows 下载脚本](backend/src/orca/download.ps1)显示进度并在断线时自动重连 |
 
 </details>
 

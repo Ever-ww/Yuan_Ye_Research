@@ -23,7 +23,11 @@ Windows 启动器和 Orca 适配层在 `%LOCALAPPDATA%\YY-Research\installation-
 - **手动配对**　打开[手动配对卡片](http://127.0.0.1:5173/index.html?plugin=agent&connection=manual)，粘贴 Orca 浏览器链接、访问链接或配对码，确认目标服务器后点「Connect」。点卡片右上角「返回本机连接」或按 Esc 可回到本机页。返回时会暂存本次输入，点「清空输入」、进入工作区或关闭页面后清除。清空输入不会删除 Orca 保存的服务器。
 - **重新连接**　原生工作区没有顶部提示或侧栏连接按钮。如果看到带有「Clear saved server」的 Orca 原生表单，再点一次左侧已选中的 **Agent** 即可返回本机连接页，也可以在「插件 → Agent」中点「打开连接页」。点「返回工作区」可回到原页面，保留未发送的草稿。
 
-下载时可以看到已接收的大小。服务器提供总大小时还会显示百分比。下载完成后会单独校验签名，校验通过才能安装。点击「连接本机 Orca」后，按钮会显示等待状态和耗时，期间无需重复点击。
+首次下载 Orca 时，进度条从左向右填充，显示百分比、已下载量和安装包总大小。无法确认总大小时，进度条保持静止，显示已下载量和「总大小未知」。到达 100% 后单独校验数字签名，通过后才可安装。
+
+网络中断或读取数据停滞 30 秒时，YY 会在同一次下载中自动重连，最多重试 3 次。只要持续收到数据，慢速下载可以超过 30 分钟。确认安装包未变化且服务器支持续传时，从已下载的位置继续。安装包变化或无法安全续传时从头下载。重试耗尽会清理本次临时文件，重新点击下载或重启 YY 后不复用旧断点。
+
+点击「连接本机 Orca」后，按钮会显示等待状态和耗时，期间无需重复点击。
 
 若希望保持普通桌面端运行，可取消切换，再用「已有配对？」或「手动配对」。启动、刷新和状态检测均不会申请新的授权。YY 只记录是否优先打开工作区，不读取跨域页面中的授权状态。链接交给原生网页后，实际连接结果以 Orca 为准。
 
@@ -101,7 +105,9 @@ YY 只提供技能说明位置和笔记库路径。Agent 按需用原生工具�
 
 状态中的 `available` 表示本机 Orca 自带网页就绪。另有 `supported`、`installed`、`running`、`downloaded`、`operation` 和可选的 `error`。网页就绪时直接返回可用，跳过安装包检查。`operation` 取值为 `null`、`download`、`install`、`start`、`desktop`、`switch-and-pair`、`stop` 或 `restart`。
 
-下载期间，`GET /api/orca/status` 还会提供 `downloadProgress`。其中 `phase` 为 `preparing`（准备）、`downloading`（下载）、`retrying`（尝试系统网络设置）或 `verifying`（校验签名）。`received` 和 `total` 的单位为字节，总大小未知时 `total` 为 `null`。下载结束后移除该字段。
+下载期间，`GET /api/orca/status` 还会提供 `downloadProgress`。其中 `phase` 为 `preparing`（准备）、`downloading`（下载）、`retrying`（重连）或 `verifying`（校验签名）。`received` 和 `total` 的单位为字节，重连时保留计数，总大小未知时 `total` 为 `null`。下载结束后移除该字段。
+
+Windows 下载入口为根目录的 `download-orca.cmd`，由 [download.ps1](download.ps1) 读取实际数据流。分段响应使用 `Content-Range` 的完整大小。普通响应使用 `Content-Length`，缺失时尝试用强 ETag 核对同一文件的 HEAD 长度。续传重新访问官方发布地址，使用 `If-Range`，仅在标识、总大小与字节区间一致时追加。重定向地址和响应头不进入状态接口或日志。
 
 启动器把本次启动的 PID 和进程创建时间写入当前项目的 `.cache/orca-serve.instance`。目录不可写时仅在当前 YY 进程内保留。停止和重启请求还需携带 `X-YY-Instance`，与管理面板查询到的身份匹配。Windows 在执行时再检查记录、会话、安装路径、签名、主窗口、启动参数和监听端口。遇到外部实例、过期记录或不能验证的状态，YY 不会终止进程。
 

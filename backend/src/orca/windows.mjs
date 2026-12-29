@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { lstat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -337,62 +337,34 @@ export function stopOwnedOrca(expected) {
   return stopInstance(expected, true)
 }
 
-// Measure only this invocation's random partial file. The locations in GitHub
-// redirects can contain signed URLs: consume lines in memory and keep only the
-// positive Content-Length of the final 200 response. Never log the pipe.
+// Only accept counters from the active writer. Redirects and ETags stay inside
+// the Windows helper, even across a reconnect.
 async function transferInstaller(report) {
   const child = spawn(join(system, 'cmd.exe'), ['/d', '/c', '.\\download-orca.cmd', '--for-workspace'], {
     ...options, env: { ...process.env, YY_ORCA_WATCH_DOWNLOAD: '1' }, stdio: ['ignore', 'pipe', 'ignore'],
   })
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
-  let partial, successful, sampling = false
-  let progress = { phase: 'downloading', received: 0, total: null }
-  report(progress)
+  let fileName, total = null
   lines.on('line', line => {
-    const file = /^YY_PART ((?:YY-\d+-\d+-)?orca-windows-setup(?:-arm64)?\.exe\.\d+-\d+\.part)$/.exec(line)
-    if (file && !partial && process.env.USERPROFILE) {
-      partial = join(process.env.USERPROFILE, 'Downloads', file[1])
-    } else if (line === 'YY_RETRY' || /^HTTP\/[\d.]+ \d{3}\b/i.test(line)) {
-      successful = /^HTTP\/[\d.]+ 200\b/i.test(line)
-      progress = { phase: line === 'YY_RETRY' ? 'retrying' : 'downloading', received: 0, total: null }
-      report(progress)
-    } else if (successful && /^content-length:\s*\d+\s*$/i.test(line)) {
-      const size = Number(line.slice(line.indexOf(':') + 1))
-      if (Number.isSafeInteger(size) && size > 0) {
-        progress.total = size
-        report(progress)
-      }
-    }
+    const file = /^YY_FILE ((?:YY-\d{1,5}-\d{1,5}-)?orca-windows-setup(?:-arm64)?\.exe)$/.exec(line)
+    if (file) fileName = file[1]
+    const update = /^YY_PROGRESS (downloading|retrying) (\d+) (\d+)$/.exec(line)
+    if (!update) return
+    const received = Number(update[2]), size = Number(update[3])
+    if (!Number.isSafeInteger(received) || !Number.isSafeInteger(size) || (size && received > size)) return
+    total = size || null
+    report({ phase: update[1], received, total })
   })
-  const timer = setInterval(async () => {
-    if (!partial || sampling) return
-    const current = progress
-    sampling = true
-    // The partial file may not exist yet or may already have been renamed.
-    const stat = await lstat(partial).catch(() => null)
-    sampling = false
-    if (current === progress && stat?.isFile()) {
-      current.received = stat.size
-      if (stat.size > 0) current.phase = 'downloading'
-      report(current)
-    }
-  }, 400)
-  let completed
   try {
     const [code] = await once(child, 'close')
-    if (code !== 0) throw failure('download-failed')
-    completed = progress
+    if (code !== 0 || !fileName || !process.env.USERPROFILE) throw failure('download-failed')
   } finally {
-    clearInterval(timer)
     lines.close()
-    progress = null
   }
-  // The final write and rename can occur between samples. Read the completed
-  // size even for a chunked response.
-  const path = partial?.replace(/\.\d+-\d+\.part$/, '')
-  const file = path && await lstat(path, { bigint: true }).catch(() => null)
-  report({ phase: 'verifying', received: file?.isFile() ? Number(file.size) : completed.received, total: completed.total })
-  if (file?.isFile()) return { fileName: basename(path), before: file }
+  const before = await lstat(join(process.env.USERPROFILE, 'Downloads', fileName), { bigint: true })
+  if (!before.isFile() || before.size <= 0n || (total && before.size !== BigInt(total))) throw failure('download-failed')
+  report({ phase: 'verifying', received: Number(before.size), total })
+  return { fileName, before }
 }
 
 export async function downloadOrca(report = () => {}) {
@@ -410,7 +382,7 @@ export async function downloadOrca(report = () => {}) {
     throw failure('download-failed')
   }
   const verified = await invoke('verify')
-  if (download && verified === download.fileName) await rememberInstallation({ download })
+  if (verified === download.fileName) await rememberInstallation({ download })
 }
 
 export async function installOrca() {

@@ -46,7 +46,7 @@ test('Windows 包可独立运行，重复启动复用同一工作台', { timeout
     assert.deepEqual(readFileSync(join(app,'scripts',file)), readFileSync(resolve(import.meta.dirname,'../../scripts',file)))
   }
   verifyPackageLicenses(root)
-  for (const file of ['download-orca.cmd','backend/src/orca/windows.mjs','backend/src/orca/service.mjs']) {
+  for (const file of ['download-orca.cmd','backend/src/orca/download.ps1','backend/src/orca/windows.mjs','backend/src/orca/service.mjs']) {
     assert.deepEqual(readFileSync(join(app,file)), readFileSync(resolve(import.meta.dirname,'../..',file)),file)
   }
   assert.match(readFileSync(join(root, '使用说明.txt'), 'utf8'), /fonts\\NOTICE\.md/)
